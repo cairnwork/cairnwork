@@ -49,8 +49,9 @@ from cairnwork.intake_request import (
     read_request,
     task_from_payload,
 )
+from cairnwork.intake_status import task_status
 from cairnwork.issue_task import check_import_paths, check_test_roots
-from cairnwork.journal import Journal, no_evidence
+from cairnwork.journal import Journal
 from cairnwork.lineage import require_on_main, verify_single_branch
 from cairnwork.notary import Notary
 from cairnwork.notary_migrate import refuse_unmigrated
@@ -323,33 +324,7 @@ class Intake:
             os.close(fd)
 
     def status(self, *, task_id: str | None = None, key: str | None = None) -> dict[str, Any]:
-        record = self.ledger.get(task_id=task_id, idempotency_key=key)
-        entries = self.journal.entries(record.task_id)
-        attempt = entries[-1].attempt_id if entries else ""
-        phases = [e for e in entries if e.attempt_id == attempt]
-        candidates = [e.detail for e in phases if e.phase == "CANDIDATE"]
-        verified = False
-        if candidates:
-            verdict = self.notary.verdict(
-                record.task_id, attempt, expected_candidate=candidates[-1]
-            )
-            verified = bool(verdict and verdict.verified)
-        held = self.ledger.unswept_attempt(record.task_id)  # its processes are not shown gone
-        return {
-            "unswept": {"attempt_id": held.attempt_id, "last_refusal": held.refusal}
-            if record.status in ("BOUND", "FAILED") and held
-            else None,
-            "task_id": record.task_id,
-            "idempotency_key": record.idempotency_key,
-            "owner": record.owner,
-            "status": record.status,
-            "attempt_id": attempt,
-            "phase": phases[-1].phase if phases else "",
-            "detail": phases[-1].detail if phases else "",
-            "uncomparable": no_evidence(phases),  # journaled by the owner, never the log (#234)
-            "candidate_commit": candidates[-1] if candidates else "",
-            "core_verified": verified,
-        }
+        return task_status(self.ledger, self.journal, self.notary, task_id=task_id, key=key)
 
     def cancel(self, task_id: str) -> dict[str, Any]:
         """Only a task that has not started can be cancelled; a running one finishes.
