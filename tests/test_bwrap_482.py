@@ -168,17 +168,17 @@ def test_a_path_that_cannot_be_named_gives_no_directory(host, monkeypatch):
 def test_opening_the_fixture_never_touches_a_directory_above_it(tmp_path):
     from tests.open_path_modes import open_path, restore
 
-    base = tmp_path / "base"
+    base = tmp_path / "outer" / "base"
     leaf = base / "a" / "b"
     leaf.mkdir(parents=True)
-    for d in (tmp_path, base, base / "a", leaf):
+    for d in (tmp_path, base.parent, base, base / "a", leaf):
         d.chmod(0o700)
     with pytest.raises(ValueError, match="not inside the fixture"):
-        open_path(base, leaf, tmp_path)  # the closed directory is an ancestor of the fixture
+        open_path(base, leaf, tmp_path)  # two levels above the fixture
     assert tmp_path.stat().st_mode & 0o777 == 0o700
-    saved = open_path(base, leaf, base / "a")
-    assert [d for d, _ in saved] == [leaf, base / "a"]
-    assert (leaf.stat().st_mode & 0o777, (base / "a").stat().st_mode & 0o777) == (0o711, 0o711)
-    assert base.stat().st_mode & 0o777 == 0o700
+    saved = open_path(base, leaf, base.parent)  # the directory it was created in: allowed
+    assert [d for d, _ in saved] == [leaf, base / "a", base, base.parent]
+    assert all(d.stat().st_mode & 0o777 == 0o711 for d, _ in saved)
+    assert tmp_path.stat().st_mode & 0o777 == 0o700
     restore(saved)
-    assert leaf.stat().st_mode & 0o777 == 0o700 and (base / "a").stat().st_mode & 0o777 == 0o700
+    assert all(d.stat().st_mode & 0o777 == 0o700 for d, _ in saved)

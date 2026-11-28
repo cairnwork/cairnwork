@@ -6,12 +6,13 @@ from pathlib import Path
 def open_path(base: Path, leaf: Path, closed: Path) -> list[tuple[Path, int]]:
     """chmod 0711 on ``leaf`` and each parent up to ``closed``; return the old modes to restore.
 
-    ``closed`` must be ``base`` or below it: a directory above the fixture belongs to the operator
-    and is never touched.
+    ``closed`` must be ``base``, below it, or the directory the fixture was created in
+    (``base.parent``: the user's home on CI, where it is the first closed directory); nothing
+    higher is ever touched. Callers restore the returned modes in a ``finally``.
     """
     base, leaf, closed = Path(base), Path(leaf), Path(closed)
-    if closed != base and base not in closed.parents:
-        raise ValueError(f"{closed} is not inside the fixture {base}")
+    if closed != base.parent and closed != base and base not in closed.parents:
+        raise ValueError(f"{closed} is not inside the fixture {base} or its parent")
     saved: list[tuple[Path, int]] = []
     for directory in (leaf, *leaf.parents):
         saved.append((directory, directory.stat().st_mode & 0o7777))
