@@ -187,8 +187,8 @@ def build_policy(
     ``mask_home_credentials`` true is the launching-account path: every existing credential is
     masked. False is the verifier account (#84): only credential paths it can reach are masked
     (``bwrap_reach``), since a tmpfs over an unresolvable path fails with EPERM (#358). Private
-    trees and socket masks always apply; on the account path an unreachable socket is skipped
-    (#482).
+    trees and socket masks always apply; on the account path an unreachable socket's closed
+    directory gets a tmpfs (#482, #1472).
     """
     real_home = _safe(home or Path.home())
     # read_roots are validated, never emitted: the root is already bound read-only (no extra scope
@@ -224,7 +224,7 @@ def build_policy(
     # root) and, off the owner path, only those the account uid can both reach and read.
     masks, mask_notes = _credential_masks(real_home, mask_home_credentials, writes, reads)
     flags += masks
-    # Mask existing daemon sockets at the canonical path; off the owner path only reachable (#482).
+    # Mask existing daemon sockets at the canonical path; off the owner path hide a closed dir.
     masked_socks: set[str] = set()
     for sock in _DANGEROUS_SOCKETS:
         real = _safe(sock) if os.path.exists(sock) else None
@@ -233,6 +233,8 @@ def build_policy(
         # Unreachable now is no proof for the run: a mode change before the mount (#1472) would
         # open it, so the first closed directory is hidden by a read-only tmpfs instead.
         closed = None if mask_home_credentials else first_unreachable_dir(os.path.dirname(real))
+        if closed in masked_socks:
+            continue
         if closed and any(r == closed or r.startswith(f"{closed}/") for r in (*reads, *writes)):
             closed = ""  # the tmpfs would hide a root bound above; as before, no mask (mount fails)
         if closed != "":

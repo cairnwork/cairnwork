@@ -114,3 +114,12 @@ def test_a_closed_directory_over_a_write_root_is_not_masked(host, sock, monkeypa
     lines = _policy(host, writes=(work,), owner=False)
     assert "--perms" not in lines
     assert _at(lines, "--ro-bind", "/dev/null", sock) == -1
+
+
+def test_two_sockets_under_one_closed_directory_share_one_tmpfs(host, sock, monkeypatch):
+    other = os.path.join(os.path.dirname(sock), "podman.sock")
+    open(other, "w").close()
+    monkeypatch.setattr(bwrap, "_DANGEROUS_SOCKETS", (sock, other))
+    closed = _real(host / "home")
+    _closed(monkeypatch, closed)
+    assert _policy(host, owner=False).count(closed) == 1
