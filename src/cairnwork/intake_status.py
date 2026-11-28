@@ -11,7 +11,7 @@ from cairnwork.ownership import OwnershipLedger
 
 
 def task_status(
-    ledger: OwnershipLedger,
+    ledger: Callable[[], OwnershipLedger],  # built at each use, as self.ledger was
     journal: Callable[[], Journal],  # after ledger.get, so an unknown task never opens it
     notary: Callable[[], Notary],  # called only when a candidate exists, as before the move
     *,
@@ -19,7 +19,7 @@ def task_status(
     key: str | None = None,
 ) -> dict[str, Any]:
     """Intake.status: one task as the Gateway shows it (moved out of intake.py, size cap)."""
-    record = ledger.get(task_id=task_id, idempotency_key=key)
+    record = ledger().get(task_id=task_id, idempotency_key=key)
     entries = journal().entries(record.task_id)
     attempt = entries[-1].attempt_id if entries else ""
     phases = [e for e in entries if e.attempt_id == attempt]
@@ -28,7 +28,7 @@ def task_status(
     if candidates:
         verdict = notary().verdict(record.task_id, attempt, expected_candidate=candidates[-1])
         verified = bool(verdict and verdict.verified)
-    held = ledger.unswept_attempt(record.task_id)  # its processes are not shown gone
+    held = ledger().unswept_attempt(record.task_id)  # its processes are not shown gone
     return {
         "unswept": {"attempt_id": held.attempt_id, "last_refusal": held.refusal}
         if record.status in ("BOUND", "FAILED") and held

@@ -325,7 +325,7 @@ class Intake:
 
     def status(self, *, task_id: str | None = None, key: str | None = None) -> dict[str, Any]:
         return task_status(
-            self.ledger, lambda: self.journal, lambda: self.notary, task_id=task_id, key=key
+            lambda: self.ledger, lambda: self.journal, lambda: self.notary, task_id=task_id, key=key
         )
 
     def cancel(self, task_id: str) -> dict[str, Any]:
