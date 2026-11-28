@@ -201,3 +201,62 @@ def test_the_passed_case_really_runs_nothing(name, tmp_path):
 @pytest.mark.parametrize("src", SINGLE_BLOCK)
 def test_dynamic_statement_shapes_are_blocked(src):
     assert is_static(src.encode())[0] is False
+
+
+# every ast node type that can bind a name: one source each (the name pytest in binding position)
+BINDERS = {
+    "Import": "import os as pytest\n",
+    "Import_dotted": "import pytest.mark\n",
+    "ImportFrom": "from os import pytest\n",
+    "ImportFrom_alias": "from os import path as pytest\n",
+    "Name_store": "pytest = 1\n",
+    "Name_del": "import pytest\ndel pytest\n",
+    "Name_for": "for pytest in []: pass\n",
+    "Name_with": "with open('x') as pytest: pass\n",
+    "Name_walrus": "(pytest := 1)\n",
+    "Name_comp": "[0 for pytest in []]\n",
+    "arg": "def f(pytest): pass\n",
+    "FunctionDef": "def pytest(): pass\n",
+    "AsyncFunctionDef": "async def pytest(): pass\n",
+    "ClassDef": "class pytest: pass\n",
+    "ExceptHandler": "try:\n    pass\nexcept E as pytest:\n    pass\n",
+    "MatchAs": "match 1:\n    case pytest:\n        pass\n",
+    "MatchStar": "match 1:\n    case [*pytest]:\n        pass\n",
+    "MatchMapping": "match 1:\n    case {**pytest}:\n        pass\n",
+    "Global": "def f():\n    global pytest\n",
+    "Nonlocal": "def f():\n    pytest = 1\n    def g():\n        nonlocal pytest\n",
+    "TypeVar": "def f[pytest](): pass\n",
+    "ParamSpec": "def f[**pytest](): pass\n",
+    "TypeVarTuple": "def f[*pytest](): pass\n",
+    "TypeAlias": "type pytest = int\n",
+    "second_import": "import pytest\nimport pytest\n",
+    "twice_in_one": "import pytest, os as pytest\n",
+    "nested_import": "def f():\n    import pytest\n",
+    "class_body_import": "class A:\n    import pytest\n",
+}
+_BINDING_FIELDS = {"name", "asname", "id", "arg", "rest", "names"}
+_NOT_BINDERS = {  # have a name-like field but bind nothing, or are covered by their parent
+    "alias", "keyword", "Attribute", "Constant", "Call", "ImportFrom", "Import", "Name",
+    "Global", "Nonlocal", "arg", "ExceptHandler", "MatchAs", "MatchStar", "MatchMapping",
+    "FunctionDef", "AsyncFunctionDef", "ClassDef", "TypeVar", "ParamSpec", "TypeVarTuple",
+}  # fmt: skip
+
+
+def test_the_binder_table_names_every_ast_class_that_can_bind():
+    import ast
+
+    named = {
+        n for n, c in vars(ast).items()
+        if isinstance(c, type) and issubclass(c, ast.AST) and _BINDING_FIELDS & set(c._fields)
+    }  # fmt: skip
+    assert named <= _NOT_BINDERS | {"TypeAlias"}, sorted(named - _NOT_BINDERS)
+
+
+@pytest.mark.parametrize("kind", sorted(BINDERS))
+def test_any_other_binding_of_the_name_pytest_is_never_static(kind):
+    assert is_static(BINDERS[kind].encode())[0] is False
+
+
+def test_the_one_plain_top_level_import_is_the_only_legal_binding():
+    assert is_static(b"import pytest\n\n\n@pytest.fixture\ndef f(): pass\n")[0] is True
+    assert is_static(b"import pytest, os\nimport re as pytest_re\n")[0] is True

@@ -159,28 +159,52 @@ def _parse(source: bytes):
         return None
 
 
+def _bound(node) -> list[str]:
+    """The names an AST node binds (the exhaustive list of binding node types, checked by a test
+    that walks every ``ast`` class with a name-like field)."""
+    if isinstance(node, ast.Import):
+        return [a.asname or a.name.split(".")[0] for a in node.names]
+    if isinstance(node, ast.ImportFrom):
+        return [a.asname or a.name for a in node.names]
+    if isinstance(node, ast.Name):
+        return [] if isinstance(node.ctx, ast.Load) else [node.id]
+    if isinstance(node, ast.arg):
+        return [node.arg]
+    if isinstance(node, ast.Global | ast.Nonlocal):
+        return list(node.names)
+    if isinstance(node, ast.MatchMapping):
+        return [node.rest] if node.rest else []
+    named = (
+        ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.ExceptHandler,
+        ast.MatchAs, ast.MatchStar, *(getattr(ast, n) for n in _TYPE_PARAMS if hasattr(ast, n)),
+    )  # fmt: skip
+    if isinstance(node, named):
+        return [node.name] if isinstance(node.name, str) else []
+    return []
+
+
+_TYPE_PARAMS = ("TypeVar", "ParamSpec", "TypeVarTuple")
+
+
 def _binds_pytest(tree) -> bool:
-    """True when anything but a plain ``import pytest`` binds the name ``pytest`` (an alias, a
-    from-import, a class or def name, an assignment or an argument, at any depth): the rule trusts
-    ``pytest.*`` only by that name, so a rebinding would hand it user code."""
+    """The rule trusts ``pytest.*`` by its name, so the name may be bound exactly once, by a
+    top-level, unaliased ``import pytest``. Any other node that binds it, at any depth, is a
+    refusal."""
+    allowed = None
+    for stmt in tree.body:
+        if isinstance(stmt, ast.Import) and any(
+            a.name == "pytest" and a.asname is None for a in stmt.names
+        ):
+            allowed = stmt
+            break
+    spent = False
     for node in ast.walk(tree):
-        if isinstance(node, ast.Import):  # only this statement may bind it, and only unaliased
-            for a in node.names:
-                if a.name.split(".")[0] == "pytest" and a.asname is None and a.name != "pytest":
-                    return True
-                if a.asname == "pytest":
-                    return True
-        elif isinstance(node, ast.ImportFrom):
-            if any((a.asname or a.name) == "pytest" for a in node.names):
-                return True
-        elif isinstance(node, ast.Name) and node.id == "pytest":
-            if not isinstance(node.ctx, ast.Load):
-                return True
-        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
-            if node.name == "pytest":
-                return True
-        elif isinstance(node, ast.arg) and node.arg == "pytest":
-            return True
+        if "pytest" not in _bound(node):
+            continue
+        if node is allowed and not spent and _bound(node).count("pytest") == 1:
+            spent = True  # the one permitted binding (a second one is a refusal)
+            continue
+        return True
     return False
 
 
