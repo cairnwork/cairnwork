@@ -7,6 +7,7 @@ import copy
 from collections import Counter
 from collections.abc import Sequence
 
+from cairnwork.candidate_alias_indirect import imported_writer_names
 from cairnwork.candidate_alias_writes import (
     _exclusive_imported_names,
     _imported_names,
@@ -310,7 +311,7 @@ def _has_write(tree: ast.Module) -> bool:
         tree,
         frozenset({"NamedTemporaryFile", "copyfileobj"}),
         frozenset({"tempfile", "shutil"}),
-    )
+    ) | imported_writer_names(tree)
     fileios = _exclusive_imported_names(tree, frozenset({"FileIO"}), frozenset({"io"}))
     flag_openers = _imported_names(tree, frozenset({"open"}), frozenset({"shelve", "dbm"}))
     modules = _module_aliases(tree)
@@ -366,7 +367,7 @@ def runtime_shadow_added(old: bytes | None, new: bytes) -> bool:
         new_tree,
         frozenset({"NamedTemporaryFile", "copyfileobj"}),
         frozenset({"tempfile", "shutil"}),
-    )
+    ) | imported_writer_names(new_tree)
     fileios = _exclusive_imported_names(new_tree, frozenset({"FileIO"}), frozenset({"io"}))
     flag_openers = _imported_names(new_tree, frozenset({"open"}), frozenset({"shelve", "dbm"}))
     modules = _module_aliases(new_tree)

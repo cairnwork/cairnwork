@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import re
 
+from cairnwork.candidate_alias_indirect import has_indirect_writer
 from cairnwork.candidate_alias_targets import target_binding_values
 
 _WRITE_ATTRS = frozenset(
@@ -22,6 +23,7 @@ _WRITE_ATTRS = frozenset(
         "link",
         "extract",
         "extractall",
+        "touch",
     }
 )
 
@@ -381,6 +383,8 @@ def _is_write_statement(
     flag_openers: frozenset[str],
 ) -> bool:
     names = _writer_names(openers, writers, fileios)
+    if has_indirect_writer(node, modules, names, writers):
+        return True
     return any(
         _is_writer_assign(part, modules, names)
         or _binds_writer_by_target(part, modules, names)
