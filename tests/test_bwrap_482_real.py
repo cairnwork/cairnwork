@@ -125,7 +125,7 @@ def test_account_run_hides_the_unreachable_socket_and_cannot_read_owner_credenti
     assert closed
     assert str(rd / "docker.sock") not in lines
     assert _find(lines, ["--perms", "0555", "--tmpfs", closed]) >= 0
-    started = _account_run(base, ["/bin/true"])
+    started = _account_run(base, ["/bin/true"], policy.text)
     assert started.returncode == 0, started.stderr.decode(errors="replace")
     # The #1472 race: modes open after the policy was built; the tmpfs must still hide it.
     real_rd = Path(os.path.realpath(rd))
@@ -133,7 +133,7 @@ def test_account_run_hides_the_unreachable_socket_and_cannot_read_owner_credenti
         d.chmod(0o711)  # o+x down the path, as if the mode changed after the policy was built
         if str(d) == closed:
             break
-    seen = _account_run(base, ["/usr/bin/test", "-e", str(rd / "docker.sock")])
+    seen = _account_run(base, ["/usr/bin/test", "-e", str(rd / "docker.sock")], policy.text)
     assert seen.returncode != 0, "the socket is still visible inside the run"
     read = _account_run(base, ["/bin/cat", str(cred)])
     assert read.returncode != 0
