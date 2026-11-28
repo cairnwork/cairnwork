@@ -199,7 +199,7 @@ Candidate code runs confined by an OS sandbox; when no working backend exists no
       on its path the account cannot enter is hidden by an empty read-only tmpfs (#1472), so a
       mode change after the check cannot open the socket. It stays unmasked only when no such
       directory can be named (a link or stat error) or when that directory is or holds a read or
-      write root.
+      write root. The mount uses bubblewrap's --perms; a bubblewrap too old to accept it fails the run closed, and the minimum version is not checked.
 
   Only paths that exist are masked. Write roots that are `/`, a system or temp directory, `$HOME`
   or an ancestor of `$HOME` are refused.

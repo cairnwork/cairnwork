@@ -236,7 +236,7 @@ def build_policy(
         if closed in masked_socks:
             continue
         if closed and any(r == closed or r.startswith(f"{closed}/") for r in (*reads, *writes)):
-            closed = ""  # the tmpfs would hide a root bound above; as before, no mask (mount fails)
+            closed = ""  # tmpfs would hide a root bound above: no mask, as before (#1472)
         if closed != "":
             masked_socks.update({real, closed or real})
             flags += (

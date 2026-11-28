@@ -123,3 +123,62 @@ def test_two_sockets_under_one_closed_directory_share_one_tmpfs(host, sock, monk
     closed = _real(host / "home")
     _closed(monkeypatch, closed)
     assert _policy(host, owner=False).count(closed) == 1
+
+
+# --- review round 1 on #1930: must-pass inputs ---------------------------------------------------
+
+
+def test_a_read_root_under_the_closed_directory_is_not_masked(host, sock, monkeypatch):
+    work = host / "home" / "work"
+    work.mkdir()
+    _closed(monkeypatch, _real(host / "home"))
+    assert "--perms" not in _policy(host, reads=(work,), owner=False)
+
+
+def test_a_write_root_equal_to_the_closed_directory_is_not_masked(host, sock, monkeypatch):
+    rd = host / "home" / ".rd"  # not $HOME itself: that write root is refused as too broad
+    _closed(monkeypatch, _real(rd))
+    assert "--perms" not in _policy(host, writes=(rd,), owner=False)
+
+
+def test_a_write_root_beside_the_closed_directory_does_not_suppress_the_mask(
+    host, sock, monkeypatch
+):
+    """``<closed>X/w`` only shares a prefix with ``<closed>``: it is not below it."""
+    beside = host / "homeX" / "w"
+    beside.mkdir(parents=True)
+    closed = _real(host / "home")
+    _closed(monkeypatch, closed)
+    lines = _policy(host, writes=(beside,), owner=False)
+    assert _at(lines, "--perms", "0555", "--tmpfs", closed) >= 0
+
+
+def test_a_path_that_cannot_be_named_gives_no_directory(host, monkeypatch):
+    from cairnwork_sandbox import bwrap_reach
+
+    (host / "home" / "d").mkdir()
+    (host / "link").symlink_to(host / "home")
+    (host / "file").write_text("")
+    _closed(monkeypatch, "/nowhere")
+    assert bwrap_reach.first_unreachable_dir(str(host / "link" / "d")) == ""  # symlink
+    assert bwrap_reach.first_unreachable_dir(str(host / "home" / "gone" / "x")) == ""  # missing
+    assert bwrap_reach.first_unreachable_dir(str(host / "file" / "x")) == ""  # not a directory
+
+
+def test_opening_the_fixture_never_touches_a_directory_above_it(tmp_path):
+    from tests.open_path_modes import open_path, restore
+
+    base = tmp_path / "base"
+    leaf = base / "a" / "b"
+    leaf.mkdir(parents=True)
+    for d in (tmp_path, base, base / "a", leaf):
+        d.chmod(0o700)
+    with pytest.raises(ValueError, match="not inside the fixture"):
+        open_path(base, leaf, tmp_path)  # the closed directory is an ancestor of the fixture
+    assert tmp_path.stat().st_mode & 0o777 == 0o700
+    saved = open_path(base, leaf, base / "a")
+    assert [d for d, _ in saved] == [leaf, base / "a"]
+    assert (leaf.stat().st_mode & 0o777, (base / "a").stat().st_mode & 0o777) == (0o711, 0o711)
+    assert base.stat().st_mode & 0o777 == 0o700
+    restore(saved)
+    assert leaf.stat().st_mode & 0o777 == 0o700 and (base / "a").stat().st_mode & 0o777 == 0o700

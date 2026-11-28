@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 from fixture_tree import world_dir
+from open_path_modes import open_path, restore
 
 from cairnwork.mask_recheck import MaskChanged, guard
 from cairnwork.verifier_account import VerifierAccount
@@ -109,6 +110,10 @@ def _account_run(base: Path, argv: list[str], text: str = "") -> subprocess.Comp
         )
 
 
+def _block(closed: str) -> list[str]:
+    return ["--perms", "0555", "--tmpfs", closed]
+
+
 def _find(lines: list[str], block: list[str]) -> int:
     return next((i for i in range(len(lines)) if lines[i : i + len(block)] == block), -1)
 
@@ -124,17 +129,22 @@ def test_account_run_hides_the_unreachable_socket_and_cannot_read_owner_credenti
     closed = bwrap.first_unreachable_dir(os.path.realpath(rd))
     assert closed
     assert str(rd / "docker.sock") not in lines
-    assert _find(lines, ["--perms", "0555", "--tmpfs", closed]) >= 0
+    assert _find(lines, _block(closed)) >= 0
     started = _account_run(base, ["/bin/true"], policy.text)
     assert started.returncode == 0, started.stderr.decode(errors="replace")
-    # The #1472 race: modes open after the policy was built; the tmpfs must still hide it.
-    real_rd = Path(os.path.realpath(rd))
-    for d in (real_rd, *real_rd.parents):
-        d.chmod(0o711)  # o+x down the path, as if the mode changed after the policy was built
-        if str(d) == closed:
-            break
-    seen = _account_run(base, ["/usr/bin/test", "-e", str(rd / "docker.sock")], policy.text)
-    assert seen.returncode != 0, "the socket is still visible inside the run"
+    # The #1472 race: the modes open after the policy was built; the tmpfs must still hide it.
+    sock_path = str(rd / "docker.sock")
+    probe = ["/bin/sh", "-c", 'test -d "$1" && ! test -e "$2"', "sh", closed, sock_path]
+    without = lines[: _find(lines, _block(closed))] + lines[_find(lines, _block(closed)) + 4 :]
+    saved = open_path(base, Path(os.path.realpath(rd)), Path(closed))
+    try:
+        seen = _account_run(base, probe, policy.text)
+        control = _account_run(base, ["/usr/bin/test", "-e", sock_path], "\n".join(without))
+    finally:
+        restore(saved)
+    assert seen.returncode == 0, seen.stderr.decode(errors="replace")
+    # Same state without the tmpfs block (main's policy): the opened socket is visible.
+    assert control.returncode == 0, control.stderr.decode(errors="replace")
     read = _account_run(base, ["/bin/cat", str(cred)])
     assert read.returncode != 0
     assert b"owner-secret" not in read.stdout + read.stderr
@@ -160,7 +170,7 @@ def test_account_run_fails_with_the_unreachable_mask(account_tree, monkeypatch):
     mask = ["--ro-bind", "/dev/null", str(rd / "docker.sock")]
     at = next((i for i in range(len(lines)) if lines[i : i + 3] == mask), -1)
     assert at >= 0, policy.text
-    tmp = _find(base_lines, ["--perms", "0555", "--tmpfs", closed])  # the socket's own block
+    tmp = _find(base_lines, _block(closed))  # the socket's own block
     assert tmp >= 0
     assert lines[:at] + lines[at + 3 :] == base_lines[:tmp] + base_lines[tmp + 4 :]
     failed = _account_run(base, ["/bin/true"], policy.text)
