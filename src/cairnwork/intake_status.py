@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from cairnwork.journal import Journal, no_evidence
@@ -12,7 +13,7 @@ from cairnwork.ownership import OwnershipLedger
 def task_status(
     ledger: OwnershipLedger,
     journal: Journal,
-    notary: Notary,
+    notary: Callable[[], Notary],  # called only when a candidate exists, as before the move
     *,
     task_id: str | None = None,
     key: str | None = None,
@@ -25,7 +26,7 @@ def task_status(
     candidates = [e.detail for e in phases if e.phase == "CANDIDATE"]
     verified = False
     if candidates:
-        verdict = notary.verdict(record.task_id, attempt, expected_candidate=candidates[-1])
+        verdict = notary().verdict(record.task_id, attempt, expected_candidate=candidates[-1])
         verified = bool(verdict and verdict.verified)
     held = ledger.unswept_attempt(record.task_id)  # its processes are not shown gone
     return {
