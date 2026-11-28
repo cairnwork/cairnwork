@@ -26,6 +26,7 @@ from cairnwork.deferred_overlay import TestCommitRejected
 from cairnwork.gitcmd import run_git_bytes
 from cairnwork.issue_task import test_target
 from cairnwork.runtime_reach import CODE, check_runtime_reach
+from cairnwork.static_module import static_closure
 from cairnwork.verifier_spec import VerifierSpec
 from cairnwork.verifiers import run_verifiers
 
@@ -167,11 +168,18 @@ SIGNAL = re.compile(rb"sys|path|plugin|importlib|import_module|__import__|exec|e
 
 
 def _quiet(task, dropped: tuple[str, ...]) -> bool:
-    """True when no dropped file's base text shows a sys.path or plugin signal (unreadable: no)."""
+    """True when no dropped file's base text shows a sys.path or plugin signal and each file (with
+    the base files its imports reach) is static by the default-deny rule (#1834); unreadable: no."""
     try:
-        return not any(
-            SIGNAL.search(run_git_bytes(task.repo, "show", f"{task.base_commit}:{p}"))
-            for p in dropped
+        known = _base_paths(task)
+        if known is None:
+            return False
+
+        def read(p: str) -> bytes:
+            return run_git_bytes(task.repo, "show", f"{task.base_commit}:{p}")
+
+        return not any(SIGNAL.search(read(p)) for p in dropped) and all(
+            static_closure(p, frozenset(known), read) for p in dropped
         )
     except Exception:  # noqa: BLE001 - unreadable is never quiet
         return False

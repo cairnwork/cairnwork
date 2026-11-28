@@ -50,10 +50,11 @@ def test_row_1_a_broken_first_file_and_many_edits_still_load_the_helper(project,
 
 @pytest.mark.parametrize("bad", [True, False])
 def test_row_3_two_edits_a_broken_one_and_the_helper_user(project, tmp_path, bad):
+    # #1834 後，被丟掉的檔間接引到動態 helper 即拒；此列原為 must-pass，layer1 裁定改，見 PR。
     base = _vend_base()
     edit = ["tests/m/test_00.py", "tests/m/test_zz.py"]
     out = _run(project, tmp_path, base, edit=edit, bad=bad, replace={"tests/m/test_00.py": OK})
-    (refused if bad else accepted)(out)
+    refused(out)
 
 
 @pytest.mark.parametrize("helper", [PATHLIB, "def test_h():\n    assert True\n"])
