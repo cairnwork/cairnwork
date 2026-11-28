@@ -88,3 +88,21 @@ def test_a_writer_added_after_the_path_edit_is_flagged_too():
 def test_the_indirect_tables_cover_every_value_writer_of_the_call_detector():
     assert writes._WRITER_VALUES <= indirect.WRITER_ATTRS
     assert writes._WRITE_ATTRS <= indirect.WRITER_ATTRS
+
+
+def _flagged(body: str) -> bool:
+    return runtime_shadow_added(None, (PATH_EDIT + body + "\n").encode())
+
+
+def test_a_star_imported_writer_is_flagged():
+    for call in ("rename('a', 'b')", "replace('a', 'b')", "symlink('a', 'b')", "link('a', 'b')"):
+        assert _flagged("from os import *\n" + call) is True, call
+    assert _flagged("from os import *\nw = [link]") is True
+    assert _flagged("from os import *\nlistdir('.')") is False
+
+
+def test_a_module_opener_used_as_a_value_is_flagged():
+    value = "list(map({}.open, ['deep/x.py'], ['w']))"
+    for module in ("io", "codecs", "builtins", "gzip", "bz2", "lzma", "tarfile"):
+        assert _flagged(f"import {module}\n" + value.format(module)) is True, module
+    assert _flagged("import io\nio.open('data.txt')") is False

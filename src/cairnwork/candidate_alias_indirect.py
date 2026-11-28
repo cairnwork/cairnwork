@@ -41,7 +41,10 @@ WRITER_ATTRS = frozenset(
 )
 # Constructors and openers that write depending on arguments: refused as a value.
 OPENER_ATTRS = frozenset({"GzipFile", "BZ2File", "LZMAFile", "ZipFile", "fdopen"})
-OPEN_MODULES = frozenset({"os", "shelve", "dbm", AMBIGUOUS})
+OPEN_MODULES = frozenset(
+    {"os", "shelve", "dbm", AMBIGUOUS}
+    | {"io", "builtins", "codecs", "gzip", "bz2", "lzma", "tarfile"}
+)
 FROM_MODULES = frozenset({"shutil", "os", "tempfile"})
 _LOADERS = frozenset({"import_module", "__import__"})
 _WRITER_MODULES = frozenset(
@@ -66,6 +69,7 @@ def imported_writer_names(tree: ast.Module) -> frozenset[str]:
             bound = alias.asname or alias.name
             if alias.name == "*" and node.module == "os":
                 names.add(STAR_OS)
+                names.update(STAR_PREFIX + attr for attr in WRITER_ATTRS - {"FileIO"})
             elif alias.name == "*" and node.module in FROM_MODULES:
                 names.update(STAR_PREFIX + attr for attr in WRITER_ATTRS - {"FileIO"})
             elif node.module in FROM_MODULES and alias.name in WRITER_ATTRS - {"FileIO"}:
