@@ -109,6 +109,10 @@ def _account_run(base: Path, argv: list[str], text: str = "") -> subprocess.Comp
         )
 
 
+def _find(lines: list[str], block: list[str]) -> int:
+    return next((i for i in range(len(lines)) if lines[i : i + len(block)] == block), -1)
+
+
 @pytest.mark.verifier_account
 def test_account_run_hides_the_unreachable_socket_and_cannot_read_owner_credentials(account_tree):
     """Verifier account (other uid, cannot enter the owner's 0700 home): the socket gets no
@@ -117,10 +121,18 @@ def test_account_run_hides_the_unreachable_socket_and_cannot_read_owner_credenti
     base, rd, cred = account_tree
     policy = bwrap.BACKEND.policy((), (), home=base / "home", mask_home_credentials=False)
     lines = policy.text.splitlines()
+    closed = bwrap.first_unreachable_dir(os.path.realpath(rd))
+    assert closed
     assert str(rd / "docker.sock") not in lines
-    assert "--tmpfs" in lines
+    assert _find(lines, ["--perms", "0555", "--tmpfs", closed]) >= 0
     started = _account_run(base, ["/bin/true"])
     assert started.returncode == 0, started.stderr.decode(errors="replace")
+    # The #1472 race: modes open after the policy was built; the tmpfs must still hide it.
+    real_rd = Path(os.path.realpath(rd))
+    for d in (real_rd, *real_rd.parents):
+        d.chmod(0o711)  # o+x down the path, as if the mode changed after the policy was built
+        if str(d) == closed:
+            break
     seen = _account_run(base, ["/usr/bin/test", "-e", str(rd / "docker.sock")])
     assert seen.returncode != 0, "the socket is still visible inside the run"
     read = _account_run(base, ["/bin/cat", str(cred)])
@@ -136,6 +148,8 @@ def test_account_run_fails_with_the_unreachable_mask(account_tree, monkeypatch):
     base, rd, _cred = account_tree
     honest = bwrap.BACKEND.policy((), (), home=base / "home", mask_home_credentials=False)
     socket_dir, real_reach = os.path.realpath(rd), bwrap.first_unreachable_dir
+    closed = real_reach(socket_dir)
+    assert closed
     monkeypatch.setattr(
         bwrap,
         "first_unreachable_dir",
@@ -146,8 +160,9 @@ def test_account_run_fails_with_the_unreachable_mask(account_tree, monkeypatch):
     mask = ["--ro-bind", "/dev/null", str(rd / "docker.sock")]
     at = next((i for i in range(len(lines)) if lines[i : i + 3] == mask), -1)
     assert at >= 0, policy.text
-    tmp = base_lines.index("--tmpfs")  # the honest policy's [--perms 0555 --tmpfs <dir>] block
-    assert lines[:at] + lines[at + 3 :] == base_lines[: tmp - 2] + base_lines[tmp + 2 :]
+    tmp = _find(base_lines, ["--perms", "0555", "--tmpfs", closed])  # the socket's own block
+    assert tmp >= 0
+    assert lines[:at] + lines[at + 3 :] == base_lines[:tmp] + base_lines[tmp + 4 :]
     failed = _account_run(base, ["/bin/true"], policy.text)
     assert failed.returncode != 0
     assert b"docker.sock" in failed.stderr, failed.stderr.decode(errors="replace")
