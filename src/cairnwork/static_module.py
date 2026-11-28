@@ -14,12 +14,15 @@ third-party module and runs the same code on main.
 """
 
 import ast
+import re
 from collections.abc import Callable
 from pathlib import PurePosixPath
 
 MAX_DEPTH = 4
 MAX_FILES = 64
 _PYTEST_CALLS = frozenset({"mark", "fixture", "param"})
+_COOKIE = re.compile(rb"^[ \t\f]*#.*?coding[:=]")  # PEP 263: the source may be decoded otherwise
+_OPAQUE_EXT = (".pyc", ".pyo", ".so", ".pyd", ".dll", ".dylib")
 
 
 def _const(node) -> bool:
@@ -118,6 +121,10 @@ def _stmt_ok(stmt, imports: list) -> bool:
             return False
         imports.append((stmt.level, stmt.module or "", names))
         return True
+    if isinstance(stmt, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) and (
+        stmt.name.startswith("__")  # a module-level __getattr__ or __dir__ runs on import use
+    ):
+        return False
     if isinstance(stmt, ast.FunctionDef | ast.AsyncFunctionDef):
         return (
             all(_pytest(d) for d in stmt.decorator_list)
@@ -142,6 +149,8 @@ def _stmt_ok(stmt, imports: list) -> bool:
 
 
 def _parse(source: bytes):
+    if any(_COOKIE.match(line) for line in source.split(b"\n", 2)[:2]):
+        return None
     try:
         text = source.decode("ascii")  # a look-alike character is never plain
         return ast.parse(text)
@@ -189,6 +198,32 @@ def _targets(known: frozenset, here: str, level: int, module: str, names: tuple)
     return out
 
 
+def _opaque(known: frozenset, here: str, level: int, module: str, names: tuple) -> bool:
+    """True when an import names a base entry the ``.py`` resolver cannot read: a symlink (file or
+    directory, which has no ``.py`` suffix) or a compiled module."""
+    parts = [p for p in module.split(".") if p]
+    root = ""
+    if level:
+        up = list(PurePosixPath(here).parent.parts)
+        up = up[: len(up) - (level - 1)] if level > 1 else up
+        root = "/".join(up)
+    tails = [parts[: i + 1] for i in range(len(parts))] + [[*parts, n] for n in names]
+    for tail in tails:
+        stem = "/".join(([root] if root else []) + tail)
+        for path in known:
+            hit = path == stem or (not level and path.endswith("/" + stem))
+            if hit:
+                return True
+            base = path.rsplit("/", 1)[-1]
+            want = stem.rsplit("/", 1)[-1] + "."
+            same_dir = (
+                path.rsplit("/", 1)[0] == stem.rsplit("/", 1)[0] if "/" in stem else "/" not in path
+            )
+            if base.startswith(want) and base.endswith(_OPAQUE_EXT) and (same_dir or not level):
+                return True
+    return False
+
+
 def static_closure(start: str, known: frozenset, read: Callable[[str], bytes]) -> bool:
     """True when ``start`` and every base file its imports reach (depth and count capped) are
     static. A read fault, a cap or any dynamic file is False (fail closed)."""
@@ -208,5 +243,7 @@ def static_closure(start: str, known: frozenset, read: Callable[[str], bytes]) -
         if not ok:
             return False
         for level, module, names in imports:
+            if _opaque(known, path, level, module, names):
+                return False
             todo.extend((t, depth + 1) for t in _targets(known, path, level, module, names))
     return True
