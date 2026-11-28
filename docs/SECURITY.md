@@ -541,3 +541,13 @@ when all three of these hold:
 
 When one of these does not hold, the tests still judge the candidate, but a VERIFIED verdict no
 longer shows that the worker fixed the task without having seen them.
+
+## Candidate tamper scan: indirect file writers (#1718, #1750, #1485, #1349, #1350)
+
+`runtime_shadow_added` flags a candidate that edits the import search path and also writes a
+file. It follows direct calls and, since `candidate_alias_indirect.py`, also a writer imported
+with `from shutil import copy`, a writer used as a value (passed, returned, stored, decorated),
+`getattr`/`setattr`/`vars` on a writer module, `sys.modules[...]` patching, and a writer module
+loaded with `import_module` or `__import__`. Each rule only adds a refusal. This scan is a hurdle,
+not the boundary: the sandbox is. Residual: a writer run through `subprocess` (`cp`, `tee`) or
+built by code the scan cannot read is left to the sandbox.
