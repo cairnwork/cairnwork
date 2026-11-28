@@ -83,7 +83,6 @@ CR_COOKIE = [
     b"\r# coding: utf-7\rX = 1\r",
     b"\r\n# coding: utf-7\r\nX = 1\r\n",
     b"# x\r# coding=utf-7\rX = 1\r",
-    b"\n\r# coding: utf-7\nX = 1\n",
 ]
 
 

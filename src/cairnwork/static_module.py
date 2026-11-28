@@ -148,7 +148,7 @@ def _stmt_ok(stmt, imports: list) -> bool:
 
 
 def _parse(source: bytes):
-    if any(_COOKIE.match(line) for line in re.split(rb"\r\n|\r|\n", source, 2)[:2]):
+    if any(_COOKIE.match(line) for line in re.split(rb"\r\n|\r|\n", source, maxsplit=2)[:2]):
         return None
     try:
         text = source.decode("ascii")  # a look-alike character is never plain
