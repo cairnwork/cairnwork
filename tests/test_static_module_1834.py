@@ -260,3 +260,31 @@ def test_any_other_binding_of_the_name_pytest_is_never_static(kind):
 def test_the_one_plain_top_level_import_is_the_only_legal_binding():
     assert is_static(b"import pytest\n\n\n@pytest.fixture\ndef f(): pass\n")[0] is True
     assert is_static(b"import pytest, os\nimport re as pytest_re\n")[0] is True
+
+
+_PAYLOAD_FN = b"def {n}(f):\n    open('ran', 'w').write('x')\n"
+FROM_IMPORTS = {  # the target is static itself (payload only inside the function body)
+    "sibling": ("from . import pytest\n",
+                {"pkg/pytest.py": _PAYLOAD_FN.replace(b"{n}", b"fixture")}),
+    "subpackage": ("from .h import pytest\n", {"pkg/h/__init__.py": b"",
+                   "pkg/h/pytest.py": _PAYLOAD_FN.replace(b"{n}", b"fixture")}),
+    "absolute": ("from pkg.h import pytest\n", {"pkg/h/__init__.py": b"",
+                "pkg/h/pytest.py": _PAYLOAD_FN.replace(b"{n}", b"fixture")}),
+    "with_others": ("from . import h, pytest\n", {"pkg/h.py": b"X = 1\n",
+                    "pkg/pytest.py": _PAYLOAD_FN.replace(b"{n}", b"fixture")}),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("kind", sorted(FROM_IMPORTS))
+def test_pytest_from_import_is_refused_by_the_binding_rule_alone(kind, tmp_path):
+    head, extra = FROM_IMPORTS[kind]
+    start = (head + "\n@pytest.fixture\ndef g(): pass\n").encode()
+    files = _case(**{"pkg/__init__.py": b"", SRC: start, **extra})
+    assert all(is_static(data)[0] for data in extra.values())
+    assert is_static(start)[0] is False
+    assert _closure(files) is False
+    assert (tmp_path / "ran").exists() is False
+    _materialize(tmp_path, files)
+    code = "import sys; sys.path.insert(0, '.'); import pkg.t"
+    subprocess.run([sys.executable, "-c", code], cwd=tmp_path, capture_output=True, timeout=30)
+    assert (tmp_path / "ran").exists()  # the payload really runs on import
