@@ -12,7 +12,7 @@ from cairnwork.ownership import OwnershipLedger
 
 def task_status(
     ledger: OwnershipLedger,
-    journal: Journal,
+    journal: Callable[[], Journal],  # after ledger.get, so an unknown task never opens it
     notary: Callable[[], Notary],  # called only when a candidate exists, as before the move
     *,
     task_id: str | None = None,
@@ -20,7 +20,7 @@ def task_status(
 ) -> dict[str, Any]:
     """Intake.status: one task as the Gateway shows it (moved out of intake.py, size cap)."""
     record = ledger.get(task_id=task_id, idempotency_key=key)
-    entries = journal.entries(record.task_id)
+    entries = journal().entries(record.task_id)
     attempt = entries[-1].attempt_id if entries else ""
     phases = [e for e in entries if e.attempt_id == attempt]
     candidates = [e.detail for e in phases if e.phase == "CANDIDATE"]
