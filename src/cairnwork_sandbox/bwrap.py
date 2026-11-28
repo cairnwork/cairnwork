@@ -233,6 +233,8 @@ def build_policy(
         # Unreachable now is no proof for the run: a mode change before the mount (#1472) would
         # open it, so the first closed directory is hidden by a read-only tmpfs instead.
         closed = None if mask_home_credentials else first_unreachable_dir(os.path.dirname(real))
+        if closed and any(r == closed or r.startswith(f"{closed}/") for r in (*reads, *writes)):
+            closed = ""  # the tmpfs would hide a root bound above; as before, no mask (mount fails)
         if closed != "":
             masked_socks.update({real, closed or real})
             flags += (

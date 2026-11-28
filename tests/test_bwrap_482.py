@@ -104,3 +104,13 @@ def test_an_unreachable_socket_gets_a_read_only_tmpfs_over_its_closed_directory(
 def test_owner_mode_never_uses_the_directory_mask(host, sock, monkeypatch):
     _closed(monkeypatch, _real(host / "home"))
     assert "--perms" not in _policy(host, owner=True)
+
+
+def test_a_closed_directory_over_a_write_root_is_not_masked(host, sock, monkeypatch):
+    """Codex round 1: the tmpfs must not hide a root bound above it; that case keeps the skip."""
+    work = host / "home" / "work"
+    work.mkdir()
+    _closed(monkeypatch, _real(host / "home"))
+    lines = _policy(host, writes=(work,), owner=False)
+    assert "--perms" not in lines
+    assert _at(lines, "--ro-bind", "/dev/null", sock) == -1
