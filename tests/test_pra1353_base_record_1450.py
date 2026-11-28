@@ -174,6 +174,31 @@ def test_ci_records_in_the_trusted_venv_step_and_verifies_in_the_gate_step(job):
     assert steps[verify - 160 : verify].count("pra1353-trusted/.venv/bin/python") == 1
 
 
+@pytest.mark.parametrize("job", ["test", "test-macos-shard"])
+def test_ci_runs_the_recorder_from_the_base_sha_blob_not_the_pr_checkout_1484(job):
+    """The recorder and the verifier are the base commit's copy, in the trusted directory: a PR
+    that edits tests/pra1353_base_record.py cannot change what records or verifies the install."""
+    steps = _jobs((ROOT / ".github/workflows/ci.yml").read_text())[job]
+    build = steps.find("- name: Trusted #1353 gate venv")
+    gate_step = steps.find("- name: Sealed #1353 witness gate")
+    sync = steps.find("uv sync --locked")
+    assert 0 < build < gate_step < sync
+    trusted_step, gate_text = steps[build:gate_step], steps[gate_step:sync]
+    blob = 'git cat-file blob "${BASE_SHA}:tests/pra1353_base_record.py"'
+    assert trusted_step.count(blob) == 1
+    assert '> "$trusted/pra1353_base_record.py"' in trusted_step
+    # every run of the recorder, in either step, names the trusted copy
+    runs = re.findall(r"[^\n]*pra1353_base_record\.py[^\n]*", trusted_step + gate_text)
+    runs = [r for r in runs if "cat-file" not in r]
+    assert len(runs) == 2
+    for line in runs:
+        assert "GITHUB_WORKSPACE" not in line and "tests/pra1353_base_record.py" not in line
+        assert (
+            "pra1353-trusted/pra1353_base_record.py" in line
+            or "$trusted/pra1353_base_record.py" in line
+        )
+
+
 def test_a_symlink_to_a_directory_inside_the_trees_is_part_of_the_digest(tmp_path):
     """os.walk lists such a link among the directories without entering it: retargeting it, or
     swapping an empty directory for one, must still change the digest."""
