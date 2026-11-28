@@ -27,6 +27,7 @@ from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
+from cairnwork.safe_kill import safe_killpg
 from experimental.local_worker.toolcall import REFUSED_EXIT as REFUSED_EXIT  # re-exported
 from experimental.local_worker.toolcall import ToolCall as ToolCall
 from experimental.local_worker.toolcall import _clip
@@ -110,7 +111,7 @@ def _signal(proc: subprocess.Popen, kill: bool) -> None:
 
 def _kill_group(proc: subprocess.Popen) -> None:
     try:
-        os.killpg(proc.pid, signal.SIGKILL)
+        safe_killpg(proc.pid, signal.SIGKILL)
     except (PermissionError, ProcessLookupError):
         pass  # gone already, or setuid sudo refuses the Owner's signal (the caller sweeps the run)
 

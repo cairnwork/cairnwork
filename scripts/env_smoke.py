@@ -46,6 +46,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from cairnwork.gitcmd import _child_env as _git_env
+from cairnwork.safe_kill import safe_killpg
 from cairnwork.verifiers import parse_verifier, run_verifiers
 from cairnwork.verify_context import VerifyContext
 from cairnwork.workspace import create_attempt_clone, remove_attempt_clone
@@ -121,7 +122,7 @@ def _bare_is_green(probe: RepoProbe, commit: str, run_root: Path, timeout: int) 
         # the test backgrounded would survive. killpg(pid) still reaches the group while a member
         # lives; suppress only the case where the whole group is already gone.
         with contextlib.suppress(ProcessLookupError):
-            os.killpg(process.pid, signal.SIGKILL)
+            safe_killpg(process.pid, signal.SIGKILL)
         process.wait()
         remove_attempt_clone(run_root, clone_id)
 

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-import os
 import signal
 import subprocess
 import tempfile
+
+from cairnwork.safe_kill import safe_killpg
 
 
 def spawn_worker(argv, cwd):
@@ -20,7 +21,7 @@ def spawn_worker(argv, cwd):
             proc.wait()
         finally:
             try:
-                os.killpg(proc.pid, signal.SIGKILL)
+                safe_killpg(proc.pid, signal.SIGKILL)
             except (ProcessLookupError, PermissionError):
                 pass
         out_file.seek(0)
