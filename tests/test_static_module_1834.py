@@ -10,7 +10,10 @@ import pytest
 
 from cairnwork.static_module import is_static, static_closure
 
+RAN_B = b"import pathlib\npathlib.Path('ran').write_text('x')\n"
 P7 = b"# +AAo-" + b"import pathlib; pathlib.Path('ran').write_text('x')\n"
+P_FIX = RAN_B + b"def fixture(f): pass\n"
+P_PARAM = RAN_B + b"def param(x): pass\n"
 RAN = "import pathlib\npathlib.Path('ran').write_text('x')\n"
 REL = b"from . import h\n"
 
@@ -78,6 +81,29 @@ BLOCK = {
     "pytest_from_alias": _case(**{SRC: b"from h import y as pytest\n", "h.py": b"y = 1\n"}),
     "pytest_assign": _case(**{SRC: b"import pytest\npytest = 1\n"}),
     "pytest_in_class_body": _case(**{SRC: b"import pytest\nclass A:\n    pytest = 1\n"}),
+    "pytest_from_sibling": _case(
+        **{
+            SRC: b"from . import pytest\n\n@pytest.fixture\ndef g(): pass\n",
+            "pkg/pytest.py": P_FIX,
+        }
+    ),
+    "pytest_from_subpackage": _case(
+        **{
+            SRC: b"from .h import pytest\nX = pytest.param(1)\n",
+            "pkg/h/__init__.py": b"",
+            "pkg/h/pytest.py": P_PARAM,
+        }
+    ),
+    "pytest_from_absolute": _case(
+        **{
+            SRC: b"from pkg.h import pytest\nX = pytest.param(1)\n",
+            "pkg/h/__init__.py": b"",
+            "pkg/h/pytest.py": P_PARAM,
+        }
+    ),
+    "pytest_from_with_others": _case(
+        **{SRC: b"from h import a, pytest\n", "h.py": b"a = pytest = 1\n"}
+    ),
     "symlinked_start": {SRC: (b"X = 1\n", "120000")},
 }
 PASS = {

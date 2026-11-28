@@ -164,9 +164,14 @@ def _binds_pytest(tree) -> bool:
     from-import, a class or def name, an assignment or an argument, at any depth): the rule trusts
     ``pytest.*`` only by that name, so a rebinding would hand it user code."""
     for node in ast.walk(tree):
-        if isinstance(node, ast.alias):
-            bound = node.asname or node.name.split(".")[0]
-            if bound == "pytest" and not (node.name == "pytest" and node.asname is None):
+        if isinstance(node, ast.Import):  # only this statement may bind it, and only unaliased
+            for a in node.names:
+                if a.name.split(".")[0] == "pytest" and a.asname is None and a.name != "pytest":
+                    return True
+                if a.asname == "pytest":
+                    return True
+        elif isinstance(node, ast.ImportFrom):
+            if any((a.asname or a.name) == "pytest" for a in node.names):
                 return True
         elif isinstance(node, ast.Name) and node.id == "pytest":
             if not isinstance(node.ctx, ast.Load):
