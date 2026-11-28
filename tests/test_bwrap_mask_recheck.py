@@ -131,7 +131,7 @@ def test_account_mode_counts_only_what_the_account_can_reach(
 ):
     sock = tmp_path / "daemon.sock"
     monkeypatch.setattr(bwrap, "_DANGEROUS_SOCKETS", (str(sock),))
-    monkeypatch.setattr(bwrap, "account_may_traverse", lambda directory: reach)
+    monkeypatch.setattr(bwrap, "first_unreachable_dir", lambda directory: None if reach else "")
     if raises:
         with pytest.raises(MaskChanged, match=r"daemon\.sock"):
             _run(home, lambda: sock.write_text(""), owner=False)

@@ -22,8 +22,14 @@ def sock(host, monkeypatch):
 
 
 def _reach(monkeypatch, answer):
+    """answer True: the directory is reachable (None); False: unknown, so nothing is masked ("")."""
     seen = []
-    monkeypatch.setattr(bwrap, "account_may_traverse", lambda d: seen.append(d) or answer)
+
+    def first_unreachable(d):
+        seen.append(d)
+        return None if answer else ""
+
+    monkeypatch.setattr(bwrap, "first_unreachable_dir", first_unreachable)
     return seen
 
 
@@ -62,3 +68,39 @@ def test_links_over_the_cap_are_refused(host, monkeypatch):
     _links(host, 6)
     with pytest.raises(SandboxError, match="more than 5 links"):
         _policy(host)
+
+
+# --- #1472: an unreachable socket is hidden by masking its first closed directory ----------------
+
+
+def _closed(monkeypatch, directory):
+    """Every directory is enterable except ``directory`` (a real path): the account's view."""
+    from cairnwork_sandbox import bwrap_reach
+
+    monkeypatch.setattr(bwrap_reach, "_may_enter", lambda path, info: path != str(directory))
+
+
+def test_first_unreachable_dir_is_the_first_closed_one_on_the_path(host, monkeypatch):
+    from cairnwork_sandbox import bwrap_reach
+
+    deep = host / "home" / "a" / "b"
+    deep.mkdir(parents=True)
+    _closed(monkeypatch, _real(host / "home" / "a"))
+    assert bwrap_reach.first_unreachable_dir(_real(deep)) == _real(host / "home" / "a")
+    assert bwrap_reach.first_unreachable_dir(_real(host / "home")) is None
+
+
+def test_an_unreachable_socket_gets_a_read_only_tmpfs_over_its_closed_directory(
+    host, sock, monkeypatch
+):
+    closed = _real(host / "home")
+    _closed(monkeypatch, closed)
+    lines = _policy(host, owner=False)
+    assert _at(lines, "--ro-bind", "/dev/null", sock) == -1
+    assert _at(lines, "--perms", "0555", "--tmpfs", closed) >= 0  # hidden even if the mode opens
+    assert _at(lines, "--perms", "0555", "--tmpfs", closed) > _at(lines, "--ro-bind", "/", "/")
+
+
+def test_owner_mode_never_uses_the_directory_mask(host, sock, monkeypatch):
+    _closed(monkeypatch, _real(host / "home"))
+    assert "--perms" not in _policy(host, owner=True)
