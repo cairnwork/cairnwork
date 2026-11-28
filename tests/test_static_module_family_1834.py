@@ -68,3 +68,12 @@ def test_plain_helper_with_unrelated_entries_stays_static():
         "tests/data/blob.bin": b"",
     }
     assert _closure("tests/test_x.py", files) is True
+
+
+def test_a_pycache_bytecode_of_a_relative_import_is_not_static():
+    files = {
+        "tests/pkg/__init__.py": b"X = 1\n",
+        "tests/pkg/t.py": b"from . import helper\n",
+        "tests/pkg/__pycache__/helper.cpython-312.pyc": b"",
+    }
+    assert _closure("tests/pkg/t.py", files) is False

@@ -20,7 +20,6 @@ from pathlib import PurePosixPath
 
 MAX_DEPTH = 4
 MAX_FILES = 64
-_PYTEST_CALLS = frozenset({"mark", "fixture", "param"})
 _COOKIE = re.compile(rb"^[ \t\f]*#.*?coding[:=]")  # PEP 263: the source may be decoded otherwise
 _OPAQUE_EXT = (".pyc", ".pyo", ".so", ".pyd", ".dll", ".dylib")
 
@@ -215,12 +214,8 @@ def _opaque(known: frozenset, here: str, level: int, module: str, names: tuple) 
             if hit:
                 return True
             base = path.rsplit("/", 1)[-1]
-            want = stem.rsplit("/", 1)[-1] + "."
-            same_dir = (
-                path.rsplit("/", 1)[0] == stem.rsplit("/", 1)[0] if "/" in stem else "/" not in path
-            )
-            if base.startswith(want) and base.endswith(_OPAQUE_EXT) and (same_dir or not level):
-                return True
+            if base.startswith(stem.rsplit("/", 1)[-1] + ".") and base.endswith(_OPAQUE_EXT):
+                return True  # any directory, __pycache__ included: refuse what cannot be read
     return False
 
 
