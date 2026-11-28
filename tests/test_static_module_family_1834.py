@@ -77,3 +77,26 @@ def test_a_pycache_bytecode_of_a_relative_import_is_not_static():
         "tests/pkg/__pycache__/helper.cpython-312.pyc": b"",
     }
     assert _closure("tests/pkg/t.py", files) is False
+
+
+CR_COOKIE = [
+    b"\r# coding: utf-7\rX = 1\r",
+    b"\r\n# coding: utf-7\r\nX = 1\r\n",
+    b"# x\r# coding=utf-7\rX = 1\r",
+    b"\n\r# coding: utf-7\nX = 1\n",
+]
+
+
+@pytest.mark.parametrize("src", CR_COOKIE)
+def test_a_cookie_after_cr_or_mixed_line_ends_is_dynamic(src):
+    assert is_static(src)[0] is False
+
+
+def test_pycache_with_a_static_sibling_and_package_init_is_not_static():
+    files = {
+        "tests/__init__.py": b"X = 1\n",
+        "tests/helper.py": b"X = 1\n",
+        "tests/__pycache__/helper.cpython-312.pyc": b"",
+        "tests/test_x.py": b"from . import helper\n",
+    }
+    assert _closure("tests/test_x.py", files) is False
