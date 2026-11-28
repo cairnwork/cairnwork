@@ -16,6 +16,7 @@ LEGACY_PREFIX = "\0legacy_module_alias:"
 STAR_OS = "\0star_os"
 LOADER_PREFIX = "\0loader:"
 IMPORTED_PREFIX = "\0imported:"
+STAR_PREFIX = "\0star_writer:"
 
 WRITER_ATTRS = frozenset(
     {
@@ -65,6 +66,8 @@ def imported_writer_names(tree: ast.Module) -> frozenset[str]:
             bound = alias.asname or alias.name
             if alias.name == "*" and node.module == "os":
                 names.add(STAR_OS)
+            elif alias.name == "*" and node.module in FROM_MODULES:
+                names.update(STAR_PREFIX + attr for attr in WRITER_ATTRS - {"FileIO"})
             elif node.module in FROM_MODULES and alias.name in WRITER_ATTRS - {"FileIO"}:
                 names.add(bound)
             elif alias.name in _LOADERS and node.module in {"importlib", "builtins"}:
@@ -158,6 +161,9 @@ def has_indirect_writer(
     called = {id(part.func) for part in ast.walk(node) if isinstance(part, ast.Call)}
     star_os = STAR_OS in writers
     for part in ast.walk(node):
+        if isinstance(part, ast.Name) and isinstance(part.ctx, ast.Load):
+            if STAR_PREFIX + part.id in names:
+                return True  # ``from shutil import *`` binds writers without naming them
         if isinstance(part, ast.Call):
             if _loads_writer_module(part, names) or _reflects_module(part, modules, names):
                 return True

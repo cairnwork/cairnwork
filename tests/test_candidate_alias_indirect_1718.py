@@ -49,6 +49,10 @@ MUST_REFUSE = {
     "ambiguous_module_value": "import shutil\nshutil = None\nw = shutil.copy",
     "self_rebound_module_value": "import shutil\nshutil = shutil\nm = [shutil.copy]",
     "star_os_open": "from os import *\nopen('deep/foo.py', flags=577)",
+    "star_shutil_rebound": "from shutil import *\nw = copy\nw('a', 'b')",
+    "star_shutil_list": "from shutil import *\nl = [copy]\nl[0]('a', 'b')",
+    "star_shutil_direct": "from shutil import *\ncopy('a', 'b')",
+    "star_tempfile_rebound": "from tempfile import *\nw = NamedTemporaryFile\nw('a')",
 }
 
 MUST_PASS = {
@@ -57,6 +61,7 @@ MUST_PASS = {
     "getattr_non_writer_module": "import math\ngetattr(math, 'pi')",
     "import_module_other": "import importlib\nm = importlib.import_module('json')",
     "from_other_name": "from shutil import which\nwhich('git')",
+    "star_shutil_other_name": "from shutil import *\nwhich('git')",
     "isinstance_check": "import io\nx = isinstance(3, int)",
     "os_path_join": "import os\np = os.path.join('a', 'b')",
 }
