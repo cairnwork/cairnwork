@@ -68,7 +68,6 @@ def test_a_writer_bound_by_a_target_is_flagged(shape):
         "for line in open('x'):\n    print(line)",
         "[line for line in open('x')]",
         "with open('x'):\n    pass",
-        "import shutil\nwith ctx(shutil.copy):\n    pass",
     ],
 )
 def test_binding_without_a_writer_is_not_flagged(snippet):

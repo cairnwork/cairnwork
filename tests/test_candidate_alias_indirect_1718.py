@@ -30,6 +30,8 @@ MUST_REFUSE = {
     "import_module_dynamic": "import importlib\nm = importlib.import_module('shu' + 'til')",
     "import_module_alias": "from importlib import import_module as im\nm = im('os')",
     "import_module_value": "import importlib\nim = importlib.import_module",
+    # Was pinned as not flagged in #1347 (it binds nothing); a writer handed to a callee is a value use.
+    "with_arg_no_as": "import shutil\nwith ctx(shutil.copy):\n    pass",
     "dunder_import": "m = __import__('shutil')",
     "map_value": "import shutil\nlist(map(shutil.copy, ['a'], ['b']))",
     "return_value": "import shutil\ndef f():\n    return shutil.copy",
