@@ -243,6 +243,7 @@ def test_each_path_signal_word_in_a_dropped_file_refuses(task, monkeypatch, word
 
 def test_a_dropped_file_with_no_signal_word_is_accepted(task, monkeypatch):
     monkeypatch.setattr(bfn, "run_git_bytes", lambda *a: b"import no_such_module\n")
+    monkeypatch.setattr(bfn, "_base_modes", lambda t: {"tests/sib/test_s.py": "100644"})
     Runs(monkeypatch, [None, _record(task)])
     check(task, ("tests/sib/test_s.py",))
 
