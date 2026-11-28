@@ -159,11 +159,31 @@ def _parse(source: bytes):
         return None
 
 
+def _binds_pytest(tree) -> bool:
+    """True when anything but a plain ``import pytest`` binds the name ``pytest`` (an alias, a
+    from-import, a class or def name, an assignment or an argument, at any depth): the rule trusts
+    ``pytest.*`` only by that name, so a rebinding would hand it user code."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.alias):
+            bound = node.asname or node.name.split(".")[0]
+            if bound == "pytest" and not (node.name == "pytest" and node.asname is None):
+                return True
+        elif isinstance(node, ast.Name) and node.id == "pytest":
+            if not isinstance(node.ctx, ast.Load):
+                return True
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            if node.name == "pytest":
+                return True
+        elif isinstance(node, ast.arg) and node.arg == "pytest":
+            return True
+    return False
+
+
 def is_static(source: bytes) -> tuple[bool, list]:
     """(static, imports): ``imports`` holds (level, module, names) for each import statement."""
     tree = _parse(source)
     imports: list = []
-    if tree is None or not _body_ok(tree.body, imports):
+    if tree is None or _binds_pytest(tree) or not _body_ok(tree.body, imports):
         return False, []
     return True, imports
 

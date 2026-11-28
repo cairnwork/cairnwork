@@ -50,15 +50,34 @@ BLOCK = {
     ),
     "sourceless_package_init": _case(**{SRC: REL, "pkg/h/__init__.pyc": b"x"}),
     "dynamic_init_up_the_chain": _case(
-        **{
-            "a/__init__.py": RAN.encode(),
-            "a/b/__init__.py": b"",
-            "a/b/t.py": REL,
-            "a/b/h.py": b"Y = 1\n",
-        }
+        **{"pkg/__init__.py": RAN.encode(), SRC: REL, "pkg/h.py": b"Y = 1\n"}
     ),
     "dynamic_helper": _case(**{SRC: REL, "pkg/h.py": RAN.encode()}),
     "augassign": _case(**{SRC: REL, "pkg/h.py": b"X = 1\nX += 1\n"}),
+    "pytest_class": _case(
+        **{
+            SRC: b"class pytest(object):\n    def fixture(f):\n        X\n\n"
+            b"@pytest.fixture\ndef g(): pass\n"
+        }
+    ),
+    "pytest_as_alias": _case(
+        **{
+            SRC: b"from . import h as pytest\n\n@pytest.fixture\ndef g(): pass\n",
+            "pkg/h.py": b"X = 1\n",
+        }
+    ),
+    "pytest_abs_alias": _case(
+        **{SRC: b"import h as pytest\nX = pytest.param(1)\n", "h.py": b"X = 1\n"}
+    ),
+    "pytest_nested_mark": _case(
+        **{
+            SRC: b"class pytest(object):\n    class mark(object):\n"
+            b"        def skip(f): pass\n\n@pytest.mark.skip\ndef g(): pass\n"
+        }
+    ),
+    "pytest_from_alias": _case(**{SRC: b"from h import y as pytest\n", "h.py": b"y = 1\n"}),
+    "pytest_assign": _case(**{SRC: b"import pytest\npytest = 1\n"}),
+    "pytest_in_class_body": _case(**{SRC: b"import pytest\nclass A:\n    pytest = 1\n"}),
     "symlinked_start": {SRC: (b"X = 1\n", "120000")},
 }
 PASS = {
@@ -132,7 +151,16 @@ def test_plain_source_helpers_stay_quiet(name):
 
 
 @pytest.mark.parametrize(
-    "name", ["utf7", "cr_cookie", "crlf_cookie", "symlink_file", "symlink_dir", "dynamic_helper"]
+    "name",
+    [
+        "utf7",
+        "cr_cookie",
+        "crlf_cookie",
+        "dynamic_init_up_the_chain",
+        "symlink_file",
+        "symlink_dir",
+        "dynamic_helper",
+    ],
 )
 def test_the_blocked_case_really_runs_code_on_import(name, tmp_path):
     files = BLOCK[name]
