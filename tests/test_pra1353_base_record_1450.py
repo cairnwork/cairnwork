@@ -183,13 +183,15 @@ def test_ci_runs_the_recorder_from_the_base_sha_blob_not_the_pr_checkout_1484(jo
     gate_step = steps.find("- name: Sealed #1353 witness gate")
     sync = steps.find("uv sync --locked")
     assert 0 < build < gate_step < sync
-    trusted_step, gate_text = steps[build:gate_step], steps[gate_step:sync]
+    trusted_step = steps[build:gate_step]
     blob = 'git cat-file blob "${BASE_SHA}:tests/pra1353_base_record.py"'
     assert trusted_step.count(blob) == 1
     assert '> "$trusted/pra1353_base_record.py"' in trusted_step
-    # every run of the recorder, in either step, names the trusted copy
-    runs = re.findall(r"[^\n]*pra1353_base_record\.py[^\n]*", trusted_step + gate_text)
-    runs = [r for r in runs if "cat-file" not in r]
+    # every mention of the recorder in the WHOLE job is the base blob copy or a run of the trusted
+    # copy (no run from the PR checkout anywhere, in any step)
+    runs = [
+        r for r in re.findall(r"[^\n]*pra1353_base_record\.py[^\n]*", steps) if "cat-file" not in r
+    ]
     assert len(runs) == 2
     for line in runs:
         assert "GITHUB_WORKSPACE" not in line and "tests/pra1353_base_record.py" not in line
@@ -197,6 +199,7 @@ def test_ci_runs_the_recorder_from_the_base_sha_blob_not_the_pr_checkout_1484(jo
             "pra1353-trusted/pra1353_base_record.py" in line
             or "$trusted/pra1353_base_record.py" in line
         )
+    assert steps.count("tests/pra1353_base_record.py") == 1  # only the cat-file blob line
 
 
 def test_a_symlink_to_a_directory_inside_the_trees_is_part_of_the_digest(tmp_path):
