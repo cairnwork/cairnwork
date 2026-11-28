@@ -182,3 +182,23 @@ def test_opening_the_fixture_never_touches_a_directory_above_it(tmp_path):
     assert tmp_path.stat().st_mode & 0o777 == 0o700
     restore(saved)
     assert all(d.stat().st_mode & 0o777 == 0o700 for d, _ in saved)
+
+
+def test_opening_refuses_a_leaf_outside_the_fixture_or_a_closed_dir_off_the_path(tmp_path):
+    from tests.open_path_modes import open_path
+
+    base = tmp_path / "fixture"
+    (base / "a" / "b").mkdir(parents=True)
+    (tmp_path / "victim" / "subdir").mkdir(parents=True)
+    (base / "other").mkdir()
+    before = [d.stat().st_mode for d in (tmp_path, tmp_path / "victim", base)]
+    with pytest.raises(ValueError, match="not inside the fixture"):
+        open_path(base, tmp_path / "victim" / "subdir", tmp_path)
+    with pytest.raises(ValueError, match="on the path"):
+        open_path(base, base / "a" / "b", base / "other")
+    assert before == [d.stat().st_mode for d in (tmp_path, tmp_path / "victim", base)]
+    from tests.open_path_modes import restore
+
+    saved = open_path(base, base / "a" / "b", base)  # the must-pass input
+    assert [d for d, _ in saved] == [base / "a" / "b", base / "a", base]
+    restore(saved)

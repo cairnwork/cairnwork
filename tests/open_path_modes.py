@@ -11,8 +11,12 @@ def open_path(base: Path, leaf: Path, closed: Path) -> list[tuple[Path, int]]:
     higher is ever touched. Callers restore the returned modes in a ``finally``.
     """
     base, leaf, closed = Path(base), Path(leaf), Path(closed)
-    if closed != base.parent and closed != base and base not in closed.parents:
-        raise ValueError(f"{closed} is not inside the fixture {base} or its parent")
+    if leaf != base and base not in leaf.parents:
+        raise ValueError(f"{leaf} is not inside the fixture {base}")
+    chain = [leaf, *leaf.parents]
+    chain = chain[: chain.index(base.parent) + 1]
+    if closed not in chain:
+        raise ValueError(f"{closed} is not inside the fixture {base} or its parent, on the path")
     saved: list[tuple[Path, int]] = []
     for directory in (leaf, *leaf.parents):
         saved.append((directory, directory.stat().st_mode & 0o7777))
