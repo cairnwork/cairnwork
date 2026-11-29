@@ -53,6 +53,39 @@ def _plain_call(call: ast.Call) -> bool:
     return True
 
 
+_RESULT_READS = frozenset({"parameters", "return_annotation"})
+
+
+def _misused_results(nodes: list[ast.AST]) -> set[int]:
+    """ids of ``inspect.signature(...)``/``inspect.Signature(...)`` calls whose result is used for
+    more than a plain read: a method on it (``.replace(parameters=...)``, ``.bind``) may run code
+    handed in, and a name bound to it cannot be followed. Allowed: ``.parameters`` and
+    ``.return_annotation``, being returned, an argument, or a bare statement."""
+    made = {
+        id(n): id(n.func)
+        for n in nodes
+        if isinstance(n, ast.Call)
+        and isinstance(n.func, ast.Attribute)
+        and isinstance(n.func.value, ast.Name)
+        and n.func.value.id == "inspect"
+        and n.func.attr in {"signature", "Signature"}
+    }
+    bad: set[int] = set()
+    for p in nodes:
+        for c in ast.iter_child_nodes(p):
+            if id(c) not in made:
+                continue
+            if isinstance(p, ast.Attribute):
+                ok = p.attr in _RESULT_READS
+            else:
+                ok = isinstance(p, (ast.Return, ast.Expr)) or (
+                    isinstance(p, ast.Call) and c in p.args
+                )
+            if not ok:
+                bad.add(made[id(c)])
+    return bad
+
+
 def _evaluates(node: ast.AST) -> bool:
     """``from_callable`` or an ``eval_str`` keyword anywhere: annotation strings may be run."""
     if isinstance(node, ast.Attribute):
@@ -73,6 +106,7 @@ def benign_imports(tree: ast.AST) -> set[int]:
     bad: set[str] = set()
     ok_loads: set[int] = set()  # Name loads that are the receiver of a safe attribute read
     bad_calls = {id(n.func) for n in nodes if isinstance(n, ast.Call) and not _plain_call(n)}
+    bad_calls |= _misused_results(nodes)
     called = {id(n.func) for n in nodes if isinstance(n, ast.Call)}
     if any(_evaluates(n) for n in nodes):
         return set()

@@ -27,6 +27,8 @@ PASSES = {
     "follow_wrapped": (
         "import inspect\n\ndef a(f):\n    return inspect.signature(f, follow_wrapped=False)\n"
     ),
+    "arity_len": "import inspect\n\ndef a(f):\n    return len(inspect.signature(f).parameters)\n",
+    "ret_annotation": "import inspect\n\nr = inspect.signature(f).return_annotation\n",
     "both": "import inspect\nimport types\n\nt = types.MethodType\ns = inspect.Signature\n",
 }
 BLOCKS = {
@@ -95,6 +97,12 @@ BLOCKS = {
     "rv_os_as": "import inspect\nimport os as inspect\ninspect.signature\n",
     "rv_except": "import inspect\ntry:\n    pass\nexcept E as inspect:\n    inspect.signature\n",
     "rv_match": "import inspect\nmatch x:\n    case inspect:\n        pass\ninspect.signature\n",
+    "res_replace": "import inspect\n\ninspect.signature(f).replace(parameters=p)\n",
+    "res_replace_ret": "import inspect\n\ninspect.signature(f).replace(return_annotation=1)\n",
+    "res_bind": "import inspect\n\ninspect.signature(f).bind(1)\n",
+    "res_bind_partial": "import inspect\n\ninspect.signature(f).bind_partial(1)\n",
+    "res_assigned": "import inspect\n\ns = inspect.signature(f)\ns.replace(parameters=p)\n",
+    "res_sig_replace": "import inspect\n\ninspect.Signature(p).replace(parameters=q)\n",
 }
 
 
@@ -125,3 +133,24 @@ def test_exposure_not_wider_than_repr_len() -> None:
     plain = "def f(x):\n    return repr(x), len(x)\n"
     assert scan_sys_path_blob(sig.encode()) is False
     assert scan_sys_path_blob(plain.encode()) is False
+
+
+_EVIL = (
+    "class Evil:\n    @property\n    def __signature__(self):\n        import sys\n"
+    "        sys.path.insert(0, 'x')\n"
+)
+EQUIVALENT = {  # same exposure: the evil object runs its own property or iterator
+    "signature": "import inspect\n\ndef f(e):\n    return inspect.signature(e)\n",
+    "attr": "def f(e):\n    return e.__signature__\n",
+    "iter": "def f(e):\n    return list(e)\n",
+    "wrapped": "def f(e):\n    return e.__wrapped__\n",
+    "signature_class": "import inspect\n\ndef f(e):\n    return inspect.Signature(e)\n",
+}
+
+
+@pytest.mark.parametrize("src", EQUIVALENT.values(), ids=EQUIVALENT.keys())
+def test_caller_side_exposure_same_without_inspect(src: str) -> None:
+    """The evil object is defined elsewhere (that file is scanned and True). A file that only
+    passes an object in is False with or without ``inspect``: same exposure as main."""
+    assert scan_sys_path_blob(_EVIL.encode()) is True
+    assert scan_sys_path_blob(src.encode()) is False
