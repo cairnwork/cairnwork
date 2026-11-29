@@ -89,7 +89,7 @@ def _check(ctx, task, paths: tuple[str, ...], targets, run_id: str) -> Collected
             "DEFERRED_TESTS_COLLECT_FAILED",
             f"pytest's collect-only run on the test commit gave no usable record ({why}: timeout,"
             " crash, output over the cap or no report), so Cairnwork cannot tell which tests it"
-            " adds; rerun the task",
+            " adds; rerunning will not change this result",
         )
     before = _collect_all(ctx, task.base_commit, on_base, f"{run_id}b") if on_base else NONE
     if before is None:  # the base's own run failed: the old ids are unknown, the static rule stays
