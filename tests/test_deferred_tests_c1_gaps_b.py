@@ -180,3 +180,12 @@ def test_tests_that_all_pass_on_the_base_have_no_teeth_and_show_the_exit_codes()
     assert dt.base_comparison(runs, frozenset({target})) == dt.Comparison(
         "NO_TEETH", "TESTS_DO_NOT_FAIL_ON_BASE", "pytest exit codes [0, 0]"
     )
+
+
+def test_a_merge_whose_first_parent_is_not_the_only_parent_is_refused(repo):
+    base = git(repo, "rev-parse", "HEAD")
+    other = base_of(repo, {"src/c.py": "z = 1\n"})
+    tree = git(repo, "rev-parse", f"{other}^{{tree}}")
+    merge = git(repo, "commit-tree", tree, "-p", base, "-p", other, "-m", "m")
+    err = refusal(dt.test_paths, repo, base, merge)
+    assert str(err) == "TEST_COMMIT_NOT_ON_BASE: its only parent must be the base"
