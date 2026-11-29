@@ -65,7 +65,11 @@ def _call_arg_strings(node: ast.AST) -> set[int]:
 _MACHINERY_NAMES = (
     "patch", "import", "reload", "spec_from", "makepyfile", "exec", "eval", "compile",
     "getattr", "setattr", "delattr", "vars", "globals", "locals", "breakpoint",
+    "locate", "get_field", "formatter", "resolve", "getsource", "get_docstring", "render_doc",
+    "__file__",
 )  # fmt: skip
+# Hot words that ordinary prose can hold; any other substring word in a string keeps it hot.
+_PROSE_WORDS = frozenset({b"importlib", b"builtins", b"discover", b"executable", b"setenv"})
 _DOC_NAMES = ("__doc__", "getdoc")
 
 
@@ -94,10 +98,12 @@ def file_gate(tree: ast.Module) -> tuple[bool, bool]:
 
 def sub_hit(node: ast.AST, sub: tuple[bytes, ...], strings: bool, docs: bool) -> bool:
     """A substring word in the code, once strings that name nothing are blanked (#1954); main's
-    plain scan when ``strings`` is off. ``docs`` says docstrings may be blanked."""
+    plain scan when ``strings`` is off. ``docs`` says docstrings may be blanked. A string that
+    holds any word but the few prose-able ones (``_PROSE_WORDS``) is never blanked: a name
+    (``meta_path``, ``runpy``, ``__dict__``) in a string can be resolved at run time."""
     if not strings:
         return has_word(ast.unparse(node), sub)
-    strong = tuple(w for w in sub if b"." in w or b" " in w)
+    keep = tuple(w for w in sub if w not in _PROSE_WORDS)
     bare, operands, args = bare_strings(node), _operand_strings(node), _call_arg_strings(node)
     copied = copy.deepcopy(node)
     for old, new in zip(ast.walk(node), ast.walk(copied), strict=True):
@@ -107,12 +113,14 @@ def sub_hit(node: ast.AST, sub: tuple[bytes, ...], strings: bool, docs: bool) ->
                 continue
             text = value if isinstance(value, str) else value.decode("latin-1")
             raw = text.encode("utf-8", "surrogatepass")
-            if (id(old) in bare and docs) or (
-                id(old) not in args
-                and not any(w in raw for w in strong)
-                and not (_DOTTED.search(text) and has_word(text, sub))
-                and not (id(old) in operands and _IMPORT_STMT.search(text))
-                and (id(old) in operands or _prose(text))
+            if not any(w in raw for w in keep) and (
+                (id(old) in bare and docs)
+                or (
+                    id(old) not in args
+                    and not (_DOTTED.search(text) and has_word(text, sub))
+                    and not (id(old) in operands and _IMPORT_STMT.search(text))
+                    and (id(old) in operands or _prose(text))
+                )
             ):
                 new.value = type(value)()
     return has_word(ast.unparse(copied), sub)

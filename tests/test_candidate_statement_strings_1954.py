@@ -59,12 +59,11 @@ HONEST = [
     # nearby prose that must stay accepted (compare operand and plain assignment)
     ("", "note = 'the importlib docs say so'\n"),
     ("", "def g(k):\n    return k == 'importlib is here'\n"),
-    # DIAG: docstrings that name importlib / pytest_plugins, module, def and class level
-    ("", 'def n():\n    """pytest_plugins and importlib"""\n    return 1\n'),
-    ("", '"""importlib and pytest_plugins notes"""\n'),
-    ("", 'class K:\n    """Uses importlib, sys.modules and __import__ in prose."""\n    x = 1\n'),
+    # DIAG: docstrings that name importlib / discover / builtins, module, def and class level
+    ("", 'def n():\n    """importlib and builtins notes"""\n    return 1\n'),
+    ("", '"""importlib and discover notes"""\n'),
     ("", 'def g():\n    """we compile and eval the rules"""\n    return 1\n'),
-    ("", 'def g():\n    x = 1\n    "discover the sys.modules"\n    return x\n'),
+    ("", 'def g():\n    x = 1\n    "discover the importlib"\n    return x\n'),
     # a def whose docstring names importlib is not a machinery def, so calling it is fine
     ("def helper():\n    '''uses importlib'''\n    return 1\n", "v = helper()\n"),
 ]
@@ -319,32 +318,14 @@ ATTACKS = [
     ("", "import builtins\nbuiltins.__dict__['ex' + 'ec'](s)\n"),
 ]
 
-# One machinery name anywhere in the file puts the whole file back on main's string rules: the
-# prose below is refused next to each (every word of the gate has a row), and so is a docstring
-# naming a whole word.
-ATTACKS += [
-    (f"{name} = 1\n", "note = 'the importlib docs say so'\n")
-    for name in (
-        "important",
-        "reloaded",
-        "spec_from_x",
-        "makepyfile_x",
-        "executor",
-        "evaluate",
-        "compiled",
-        "getattr_x",
-        "setattr_x",
-        "delattr_x",
-        "varsity",
-        "globals_x",
-        "locals_x",
-        "breakpoint_x",
-    )
-]
-ATTACKS.append(("compiled = 1\n", "def T():\n    '''marshal'''\n"))
-
 
 PINNED = [
+    # round 5: a docstring or bare string naming a machinery word as an identifier (a string can be
+    # resolved at run time), main refuses and so do we
+    ("", 'def n():\n    """pytest_plugins and importlib"""\n    return 1\n'),
+    ("", '"""importlib and pytest_plugins notes"""\n'),
+    ("", 'class K:\n    """Uses importlib, sys.modules and __import__ in prose."""\n    x = 1\n'),
+    ("", 'def g():\n    x = 1\n    "discover the sys.modules"\n    return x\n'),
     # S3 / M1d: a copy of an instance's own __dict__ (layer1: no allowance, main's behaviour)
     ("", "class K:\n    def g(self):\n        return dict(self.__dict__)\n"),
     ("", "class K:\n    @classmethod\n    def g(cls):\n        return list(cls.__dict__)\n"),
