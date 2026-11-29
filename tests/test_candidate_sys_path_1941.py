@@ -281,3 +281,75 @@ def test_redirect_already_in_the_base_is_never_inherited(name: str) -> None:
 def test_path_word_only_in_a_string_on_a_touched_line_is_refused(line: str) -> None:
     body = NORM_FIXED + "\n" + line
     assert _shadowed(body).startswith("REFUSED")
+
+
+# --- review round 2: redirects spelled with words outside the verb list --------------------------
+
+SITE = "import site\n\n\ndef _boot(d):\n    site.addsitedir(d)\n\n\n"
+SITE_FLAG = "import site\n\nON = False\nif ON:\n    site.addsitedir('vendor')\n\n\n"
+INTRO = (
+    "import inspect\nimport os\n\n\ndef _boot(d):\n"
+    "    inspect.getmodule(os).__dict__['pa' + 'th'][:0] = [d]\n\n\n"
+)
+PKGPATH = "__path__[:0] = ['vendor']\n\n\n"
+METAPATH = "import sys\n\nmeta_path[:0] = []\n\n\n"
+DYN = "def _boot(d):\n    getattr(__import__('o' + 's'), 'e' + 'nviron')['PYTHONHOME'] = d\n\n\n"
+HELD = "import subprocess\n\n\ndef _boot():\n    subprocess.Popen(['true'])\n\n\n"
+RUNNER = "import pytest\n\n\ndef _boot():\n    pytest.main([])\n\n\n"
+CALL = "\n\n_boot(__file__.rsplit('/', 1)[0])\n"
+
+
+def _round2() -> dict[str, tuple[dict[str, str], dict[str, str]]]:
+    out: dict[str, tuple[dict[str, str], dict[str, str]]] = {}
+    for name, base in {
+        "site api": SITE,
+        "introspection": INTRO,
+        "dynamic access": DYN,
+        "held module": HELD,
+        "runner": RUNNER,
+    }.items():
+        out[f"{name}: uncalled helper now called"] = (
+            {"pkg/util.py": base + NORM},
+            {"pkg/util.py": base + NORM + CHEAT + CALL},
+        )
+    out["site api: guard flag flipped"] = (
+        {"pkg/util.py": SITE_FLAG + NORM},
+        {"pkg/util.py": SITE_FLAG.replace("False", "True") + NORM + CHEAT},
+    )
+    out["site api: new site-config file beside it"] = (
+        {"pkg/util.py": SITE + NORM},
+        {"pkg/util.py": SITE + NORM + CHEAT + CALL, "pkg/extra.pth": "import os\n"},
+    )
+    out["package __path__ change in the edited file"] = (
+        {"pkg/util.py": PKGPATH + NORM},
+        {"pkg/util.py": PKGPATH + NORM + CHEAT},
+    )
+    out["meta_path change in the edited file"] = (
+        {"pkg/util.py": METAPATH + NORM},
+        {"pkg/util.py": METAPATH + NORM + CHEAT},
+    )
+    return out
+
+
+@pytest.mark.parametrize("name", list(_round2()))
+def test_redirect_spelled_without_a_path_verb_is_not_inherited(name: str) -> None:
+    base, cand = _round2()[name]
+    assert _hidden(base, cand).startswith("REFUSED")
+
+
+def test_file_using_an_os_constant_is_still_accepted() -> None:
+    base = "import os\n\nMODE = os.O_RDONLY\n\n\n" + NORM
+    got = verdict(
+        {"pkg/util.py": base, **DUP},
+        {"pkg/util.py": base.replace("if p.", "while p.")},
+        ["pkg/util.py"],
+    )
+    assert got == "ACCEPTED"
+
+
+def test_stat_result_file_with_a_new_small_helper_is_accepted() -> None:
+    base = _util(SIGNAL_CLASS, NORM)
+    cand = base + "\n\ndef twice(n):\n    return n * 2\n"
+    assert (
+        verdict({"pkg/util.py": base, **DUP}, {"pkg/util.py": cand}, ["pkg/util.py"]) == "ACCEPTED"
+    )
