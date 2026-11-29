@@ -215,3 +215,69 @@ def test_caller_side_exposure_same_without_inspect(src: str) -> None:
     passes an object in is False with or without ``inspect``: same exposure as main."""
     assert scan_sys_path_blob(_EVIL.encode()) is True
     assert scan_sys_path_blob(src.encode()) is False
+
+
+# Round 5 (tests only): function-local imports with forbidden uses. Each row has its
+# import inside a def, so the module-level rule cannot be what blocks it.
+_T = "def target() -> \"__imp\" \"ort__('s' 'ys').pa\" \"th.insert(0, '/x')\": pass\n"
+_M = "match h(len):\n    case object(from_callable=fc):\n        fc(target, **{'eval_str': True})\n"
+_EV = "**{'eval_' 'str': True}"
+LOCAL_BLOCKS = [
+    _T
+    + "def run():\n    import inspect\n    match inspect.Signature:\n        case type(from_callable=fc):\n            fc(target, **{'eval_str': True})\nrun()\n",
+    _T + "def h(x):\n    import inspect\n    return inspect.signature(x)\n" + _M,
+    _T
+    + "def h(x):\n    import inspect\n    return inspect.signature(x, follow_wrapped=False)\n"
+    + _M,
+    _T
+    + "def g(s):\n    match s:\n        case object(from_callable=fc):\n            fc(target, **{'eval_str': True})\ndef run():\n    import inspect\n    g(inspect.signature(len))\nrun()\n",
+    _T
+    + "def h():\n    import inspect\n    yield inspect.signature(len)\nmatch next(h()):\n    case object(from_callable=fc):\n        fc(target, **{'eval_str': True})\n",
+    _T
+    + f"def run():\n    class C:\n        import inspect\n    C.inspect.get_annotations(target, {_EV})\nrun()\n",
+    _T
+    + f"def run():\n    class C:\n        def m(self):\n            pass\n        import inspect\n    return C.inspect.get_annotations(target, {_EV})\nrun()\n",
+    _T
+    + f"def run():\n    import inspect\n    sig = inspect.signature\n    sig(target, {_EV})\nrun()\n",
+    _T + f"def run():\n    import inspect\n    inspect.signature.__call__(target, {_EV})\nrun()\n",
+    _T
+    + f"import functools\ndef run():\n    import inspect\n    functools.partial(inspect.signature, {_EV})(target)\nrun()\n",
+    "def r(f):\n    import inspect\n    return inspect.signature(f).parameters\nx.from_callable(f)\n",
+    "def r(f):\n    import inspect\n    return inspect.signature(f).parameters\nget_annotations(f, eval_str=True)\n",
+    "def r(f, g):\n    import inspect\n    return inspect.signature(f, globals=g).parameters\n",
+    "def r(f, g):\n    import inspect\n    return inspect.signature(f, locals=g).parameters\n",
+    "def r(f):\n    import inspect\n    return inspect.signature(f, True).parameters\n",
+    "def r(f, g):\n    import inspect\n    return inspect.isclass(f, g)\n",
+    "def run():\n    import inspect\n    return inspect.isclass(1)\ndef f(inspect):\n    return inspect.isclass(1)\n",
+    "def run():\n    import inspect\n    return inspect.isclass(1)\ng = lambda inspect: inspect.isclass(1)\n",
+    "def run():\n    import inspect\n    return inspect.isclass(1)\ndef inspect():\n    pass\n",
+    "def run():\n    import inspect\n    return inspect.isclass(1)\nclass inspect:\n    pass\n",
+    "def run():\n    global inspect\n    import inspect\n    return inspect.isclass(1)\n",
+    "def run():\n    import inspect\n    return inspect.isclass(1)\ndef g():\n    global inspect\n    return inspect.isclass(1)\n",
+    "def run():\n    import inspect\n    def b():\n        nonlocal inspect\n        inspect = 1\n    return b\n",
+    "def run():\n    import inspect\n    try:\n        pass\n    except E as inspect:\n        inspect.isclass(1)\n",
+    "def run(x):\n    import inspect\n    match x:\n        case {**inspect}:\n            pass\n    inspect.isclass(1)\n",
+    "def run():\n    import inspect\n    import os as inspect\n    inspect.isclass(1)\n",
+    "import os as inspect\ndef run():\n    import inspect\n    inspect.isclass(1)\n",
+    "from m import y as inspect\ndef run():\n    import inspect\n    inspect.isclass(1)\n",
+    "def run():\n    import inspect\n    def g(x=inspect.currentframe()):\n        pass\n",
+    "async def run():\n    import inspect\n    return inspect.currentframe()\n",
+    "def run():\n    import inspect\n    class C:\n        inspect = inspect\n    return C.inspect\n",
+]
+LOCAL_PASSES = [
+    "async def run(f):\n    import inspect\n    return inspect.signature(f).parameters\n",
+    "def run():\n    import inspect\n    return lambda f: inspect.signature(f).parameters\n",
+    "class C:\n    def m(self, f):\n        import inspect\n        return inspect.signature(f).parameters\n",
+    "def run():\n    import inspect\n    class C:\n        x = inspect.isclass\n    return C\n",
+    "def run(f):\n    import inspect\n    return inspect.signature(f).parameters['x'].replace\n",
+]
+
+
+@pytest.mark.parametrize("src", LOCAL_BLOCKS, ids=range(len(LOCAL_BLOCKS)))
+def test_function_local_forbidden_use_blocks(src):
+    assert scan_sys_path_blob(src.encode()) is True
+
+
+@pytest.mark.parametrize("src", LOCAL_PASSES, ids=range(len(LOCAL_PASSES)))
+def test_function_local_safe_shape_passes(src):
+    assert scan_sys_path_blob(src.encode()) is False
