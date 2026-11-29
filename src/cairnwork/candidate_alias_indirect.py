@@ -166,10 +166,6 @@ def _reflects_module(call: ast.Call, modules: dict[str, str], names: frozenset[s
         or _path_class(target, modules, names)
         or (isinstance(target, ast.Call) and _loads_writer_module(target, names))
     )
-    if func.id == "getattr" and len(call.args) > 1:
-        name = call.args[1]
-        if isinstance(name, ast.Constant) and name.value in WRITER_ATTRS | {"open"}:
-            return True  # ``getattr(<anything>, 'write_text')``
     if not on_module:
         return False
     if func.id in {"setattr", "delattr", "vars"}:
@@ -214,6 +210,16 @@ def _patches_through_modules_table(target: ast.AST) -> bool:
     )
 
 
+def _names_a_writer(call: ast.Call) -> bool:
+    """A writer name as a string argument: ``getattr(x, 'write_text')``,
+    ``attrgetter('write_text')``, ``methodcaller('touch')``, ``partial(getattr, p, 'open')``.
+    The name alone is enough."""
+    args = [*call.args, *(kw.value for kw in call.keywords)]
+    return any(
+        isinstance(arg, ast.Constant) and arg.value in WRITER_ATTRS | {"open"} for arg in args
+    )
+
+
 def has_indirect_writer(
     node: ast.AST, modules: dict[str, str], names: frozenset[str], writers: frozenset[str]
 ) -> bool:
@@ -227,6 +233,8 @@ def has_indirect_writer(
                 return True  # ``from shutil import *`` binds writers without naming them
         if isinstance(part, ast.Call):
             if _loads_writer_module(part, names) or _reflects_module(part, modules, names):
+                return True
+            if _names_a_writer(part):
                 return True
             if star_os and isinstance(part.func, ast.Name) and part.func.id == "open":
                 return True  # ``from os import *`` rebinds ``open`` to ``os.open`` (flags)
