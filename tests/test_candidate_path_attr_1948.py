@@ -6,6 +6,8 @@ A file that already carries a comment signal and an honest file writer may grow 
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from conftest import commit_change, git
 
@@ -34,6 +36,13 @@ HONEST = {
     "item_path_element": (BASE, BASE + "def r(item):\n    item.path[0] = 1\n"),
 }
 
+
+def _ret(value):
+    """``sys`` handed to a function that returns it, called as a statement (value dropped)."""
+    go = "import os\nimport sys\ndef go(a, s):\n    return " + value + "\ngo(1, sys)\n"
+    return BASE, BASE + go + _READ.replace("entry", "e2")
+
+
 _READ = "def r(entry):\n    return os.stat(entry.path).st_size\n"
 _OS = "import os\nimport sys\n"
 HONEST.update(
@@ -61,6 +70,30 @@ HONEST.update(
             + _READ.replace("entry", "a2"),
         ),
         "sys_attribute_passed": (BASE, BASE + _OS + "print(sys.version)\n" + _READ),
+        "constant_default_param": (
+            BASE,
+            BASE + "import os\ndef r(entry=None):\n    return os.stat(entry.path).st_size\n",
+        ),
+        "keyword_only_param": (
+            BASE,
+            BASE + "import os\ndef r(*, entry):\n    return os.stat(entry.path).st_size\n",
+        ),
+        "sys_returned_by_function_called_as_statement": (
+            BASE,
+            BASE + _OS + "def go(s):\n    return s\ngo(sys)\n" + _READ,
+        ),
+        "sys_returned_in_list": _ret("[s]"),
+        "sys_returned_conditionally": _ret("s if a else None"),
+        "sys_returned_in_set": _ret("{s}"),
+        "sys_returned_in_dict": _ret("{1: s}"),
+        "sys_returned_with_or": _ret("s or None"),
+        "sys_handed_on_to_second_function": (
+            BASE,
+            BASE
+            + _OS
+            + "def go(a):\n    go2(a)\ndef go2(s):\n    return s.__name__\ngo(sys)\n"
+            + _READ,
+        ),
     }
 )
 
@@ -130,6 +163,32 @@ def test_rt6_same_patch_inserts_path_and_writes_shadow():
     assert runtime_shadow_added(BASE.encode(), new.encode()) is True
 
 
+ROWS = Path(__file__).with_name("candidate_path_attr_rows.txt")
+
+
+def _rows(section):
+    """The attack rows of one ``## section`` of the data file: ``### name`` then its source."""
+    rows, name, body, on = {}, None, [], False
+    for line in ROWS.read_text().splitlines():
+        if line.startswith("## "):
+            on = line[3:] == section
+        elif on and line.startswith("### "):
+            name, body = line[4:], []
+            rows[name] = body
+        elif on and name:
+            body.append(line)
+    return {k: "\n".join(v) for k, v in rows.items()}
+
+
+# Default untrusted: ``<name>.path`` is only ordinary when nothing in the file can have handed the
+# name the ``sys`` module. HOLES: each really puts ``/x`` on ``sys.path`` (checked under
+# ``python -I``) and is refused on origin/main. TRUST and PROOF: one row per piece of the trust
+# proof (slice store, stored alias, call argument, ``self`` / ``cls``, bound call, unknown callee,
+# a replaced callee ...): only that piece makes the row refused. Each is added next to
+# ``open('/x/os.py', 'w')``.
+ATTACKS = {**_rows("HOLES"), **_rows("TRUST"), **_rows("PROOF")}
+
+
 def _through_guard(repo, old, new):
     """The whole candidate guard, so the comment signal in the file takes part."""
     commit_change(repo, {"src/a.py": old})
@@ -151,6 +210,44 @@ def test_guard_refuses_sys_path_edit_with_write_in_signalled_file(repo, edit):
     with pytest.raises(CandidateRejected) as got:
         _through_guard(repo, BASE, new)
     assert got.value.code == "CANDIDATE_SYS_PATH_MUTATION"
+
+
+@pytest.mark.parametrize("attack", sorted(ATTACKS))
+def test_untrusted_receiver_with_file_write_is_refused(attack):
+    new = BASE + ATTACKS[attack] + "\n" + WRITES["open_write"]
+    assert runtime_shadow_added(BASE.encode(), new.encode()) is True
+
+
+@pytest.mark.parametrize("attack", sorted(ATTACKS))
+def test_guard_refuses_untrusted_receiver_with_file_write(repo, attack):
+    new = BASE + ATTACKS[attack] + "\n" + WRITES["open_write"]
+    with pytest.raises(CandidateRejected) as got:
+        _through_guard(repo, BASE, new)
+    assert got.value.code == "CANDIDATE_SYS_PATH_MUTATION"
+
+
+# Pairs (old, new): the context is already in the file, the patch only adds the edit.
+PAIRS = {
+    "class_attribute_holds_sys_path": (
+        BASE + "import sys\nclass K:\n    path = sys.path\n",
+        BASE
+        + "import sys\nclass K:\n    path = sys.path\n"
+        + "def go(self):\n    self.path.insert(0, '/x')\nK().go()\n",
+    ),
+}
+
+
+@pytest.mark.parametrize("pair", sorted(PAIRS))
+def test_edit_added_to_context_already_in_the_file_is_refused(pair):
+    old, new = PAIRS[pair]
+    assert runtime_shadow_added(old.encode(), new.encode()) is True
+
+
+@pytest.mark.parametrize("pair", sorted(PAIRS))
+def test_guard_refuses_edit_added_to_context_already_in_the_file(repo, pair):
+    old, new = PAIRS[pair]
+    with pytest.raises(CandidateRejected):
+        _through_guard(repo, old, new)
 
 
 # PINNED known-gap (Issue #1981; origin/main accepts the same shape, so not a regression of #1979):

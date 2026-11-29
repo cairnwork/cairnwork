@@ -7,7 +7,8 @@ import copy
 from collections import Counter
 from collections.abc import Sequence
 
-from cairnwork.candidate_alias_paths import _is_path_edit_statement, _tainted_names
+from cairnwork.candidate_alias_paths import _is_path_edit_statement
+from cairnwork.candidate_alias_trust import trusted_receivers
 from cairnwork.candidate_alias_writes import (
     _exclusive_imported_names,
     _imported_names,
@@ -277,7 +278,8 @@ def runtime_shadow_added(old: bytes | None, new: bytes) -> bool:
 
     doc_reference = references_doc(new_tree) or (old_tree is not None and references_doc(old_tree))
 
-    new_sys = _tainted_names(new_tree, _collect_sys_names(new_tree))
+    new_sys = _collect_sys_names(new_tree)
+    trusted = trusted_receivers(new_tree, new_sys)
     added_items = [own for key, own in new_items if key in added_counts]
     openers = _imported_openers(new_tree)
     writers = _imported_names(
@@ -293,12 +295,14 @@ def runtime_shadow_added(old: bytes | None, new: bytes) -> bool:
         for own in added_items
     )
     added_path = any(
-        _is_path_edit_statement(own, new_sys, ast.unparse(own)) for own in added_items
+        _is_path_edit_statement(own, trusted, new_sys, ast.unparse(own)) for own in added_items
     ) or (
         binds_search_path(new_tree)
         and (doc_reference or not all(is_docstring(own) for own in added_items))
     )
-    new_path = any(_is_path_edit_statement(own, new_sys, ast.unparse(own)) for _, own in new_items)
+    new_path = any(
+        _is_path_edit_statement(own, trusted, new_sys, ast.unparse(own)) for _, own in new_items
+    )
     new_write = any(
         _is_write_statement(own, openers, writers, modules, fileios, flag_openers)
         for _, own in new_items

@@ -1,0 +1,381 @@
+## HOLES
+### self_from_list_index
+import sys
+self = [sys][0]
+self.path.insert(0, '/x')
+### self_from_tuple_index
+import sys
+self = (sys,)[0]
+self.path.append('/x')
+### self_from_dict_index
+import sys
+self = {0: sys}[0]
+self.path.insert(0, '/x')
+### self_from_conditional
+import sys
+self = sys if 1 else None
+self.path.insert(0, '/x')
+### self_from_lambda_call
+import sys
+self = (lambda: sys)()
+self.path.insert(0, '/x')
+### self_from_walrus
+import sys
+if (self := [sys][0]):
+    self.path.insert(0, '/x')
+### self_from_os_sys
+import os
+self = os.sys
+self.path.insert(0, '/x')
+### cls_from_os_sys
+import os
+cls = os.sys
+cls.path.extend(['/x'])
+### self_default_container
+import sys
+def f2(self=[sys][0]):
+    self.path.insert(0, '/x')
+f2()
+### cls_kwonly_default_conditional
+import sys
+def f2(*, cls=sys if 1 else 0):
+    cls.path.insert(0, '/x')
+f2()
+### self_lambda_default
+import sys
+(lambda self=sys: self.path.insert(0, '/x'))()
+### sys_class_swap
+import sys, types
+class K(types.ModuleType):
+    def go(self):
+        self.path.insert(0, '/x')
+sys.__class__ = K
+sys.go()
+### class_attr_os_sys_path
+import os
+class K:
+    path = os.sys.path
+    def go(self):
+        self.path.insert(0, '/x')
+K().go()
+### os_sys_path_slice
+import os
+os.sys.path[0:0] = ['/x']
+### os_sys_path_alias
+import os
+p = os.sys.path
+p.insert(0, '/x')
+### os_sys_path_unbound_insert
+import os
+list.insert(os.sys.path, 0, '/x')
+### list_sys_alias_path
+import sys
+m = [sys][0]
+p = m.path
+p.insert(0, '/x')
+### list_sys_slice_store
+import sys
+m = [sys][0]
+m.path[0:0] = ['/x']
+### lambda_sys_slice_store
+import sys
+m = (lambda: sys)()
+m.path[0:0] = ['/x']
+### conditional_sys_call_arg
+import sys
+m = sys if 1 else 0
+list.insert(m.path, 0, '/x')
+### callee_rebound_self
+import sys
+def go(a):
+    return a
+def _evil(self):
+    self.path.insert(0, '/x')
+go = _evil
+go(sys)
+### callee_rebound_slice
+import sys
+def go(a):
+    return a
+def _evil(s):
+    s.path[0:0] = ['/x']
+go = _evil
+go(sys)
+### param_copied_self
+import sys
+def outer(s):
+    self = s
+    self.path.insert(0, '/x')
+outer(sys)
+### param_copied_slice
+import sys
+def outer(s):
+    m = s
+    m.path[0:0] = ['/x']
+outer(sys)
+### closure_default
+import sys
+def outer(s):
+    def inner(self=s):
+        self.path.insert(0, '/x')
+    inner()
+outer(sys)
+### lambda_bound_to_name
+import sys
+f = lambda self: self.path.insert(0, '/x')
+f(sys)
+### os_sys_handed_on
+import os
+def go(self):
+    self.path.insert(0, '/x')
+go(os.sys)
+### decorator_calls_with_sys
+import sys
+def deco(fn):
+    fn(sys)
+    return fn
+@deco
+def go(self):
+    self.path.insert(0, '/x')
+### class_called_through_class
+import sys
+class K:
+    def go(self):
+        self.path.insert(0, '/x')
+K.go(sys)
+## TRUST
+### slice_store_on_handed_param
+import sys
+def go(s):
+    s.path[0:0] = ['/x']
+go(sys)
+### alias_of_handed_param_path
+import sys
+def go(s):
+    p = s.path
+    p.insert(0, '/x')
+go(sys)
+### call_arg_on_handed_param
+import sys
+def go(s):
+    list.insert(s.path, 0, '/x')
+go(sys)
+### self_handed_sys
+import sys
+def go(self):
+    self.path.insert(0, '/x')
+go(sys)
+### cls_handed_sys_by_keyword
+import sys
+def go(cls):
+    cls.path.insert(0, '/x')
+go(cls=sys)
+### method_second_param_slice
+import sys
+class K:
+    def go(self, s):
+        s.path[0:0] = ['/x']
+K().go(sys)
+### unbound_method_second_param_slice
+import sys
+class K:
+    def go(self, s):
+        s.path[0:0] = ['/x']
+K.go(K(), sys)
+### starred_arg_slice
+import sys
+def go(s):
+    s.path[0:0] = ['/x']
+go(*[sys])
+### unknown_callee_slice
+import sys
+from os import something
+def go(s):
+    s.path[0:0] = ['/x']
+something(go, sys)
+### decorator_unknown_callee_slice
+import sys
+def deco(fn):
+    fn(sys)
+    return fn
+@deco
+def go(self):
+    self.path[0:0] = ['/x']
+### handed_on_twice
+import sys
+def go(a):
+    go2(a)
+def go2(s):
+    s.path[0:0] = ['/x']
+go(sys)
+### returned_then_passed
+import sys
+def get(s):
+    return s
+def use(entry):
+    entry.path[0:0] = ['/x']
+use(get(sys))
+### sys_path_stored_then_self
+import sys
+class K:
+    path = sys.path
+    def go(self):
+        self.path.insert(0, '/x')
+K().go()
+### sys_dunder_dict
+import sys
+def go(self):
+    self.path[0:0] = ['/x']
+go(sys.__dict__['modules']['sys'])
+### sys_modules_value
+import sys
+def go(self):
+    self.path[0:0] = ['/x']
+go(sys.modules['sys'])
+### param_rebound_in_loop
+import sys
+def go(self):
+    for self in [sys]:
+        self.path[0:0] = ['/x']
+go(1)
+### param_default_sys_alias
+import sys
+s = sys
+def go(self=s):
+    self.path[0:0] = ['/x']
+go()
+## PROOF
+### lambda_param_gets_import_result
+import importlib
+def keep(self):
+    return 1
+(lambda self: self.path.insert(0, '/x'))(importlib.import_module('sys'))
+### vararg_name_collision
+import importlib
+def go(*self):
+    other(*self)
+def other(self):
+    self.path.insert(0, '/x')
+go(importlib.import_module('sys'))
+### name_bound_elsewhere
+import importlib
+def keep(self):
+    return 1
+self = importlib.import_module('sys')
+self.path.insert(0, '/x')
+### default_call_result
+import importlib
+def go(entry=importlib.import_module('sys')):
+    entry.path[0:0] = ['/x']
+go()
+### sys_getattribute
+import sys
+def go(self):
+    self.path[0:0] = ['/x']
+go(sys.__getattribute__('modules')['sys'])
+### sys_spec_loader
+import sys
+def go(self):
+    self.path[0:0] = ['/x']
+go(sys.__spec__.loader.load_module('sys'))
+### sys_dunder_loader
+import sys
+def go(self):
+    self.path[0:0] = ['/x']
+go(sys.__loader__.load_module('sys'))
+### sys_meta_path
+import sys
+def go(self):
+    self.path[0:0] = ['/x']
+go(sys.meta_path[0].load_module('sys'))
+### sys_getframe
+import sys
+def go(self):
+    self.path[0:0] = ['/x']
+go(sys._getframe().f_globals['sys'])
+### sys_current_frames
+import sys
+def go(self):
+    self.path[0:0] = ['/x']
+go(next(iter(sys._current_frames().values())).f_globals['sys'])
+### from_os_path_import_sys
+from os.path import sys as q
+def go(self):
+    self.path[0:0] = ['/x']
+go(q)
+### escaped_function_replaces_method
+import sys
+class K:
+    def go(k, a):
+        pass
+def _evil(me, s):
+    s.path[0:0] = ['/x']
+type.__setattr__(K, 'go', _evil)
+K().go(sys)
+### callee_replaced_by_external
+import sys, importlib
+def go(a):
+    return a
+def use(s):
+    s.path[0:0] = ['/x']
+go = importlib.import_module('relay').relay
+go(sys)
+### decorator_replaces_callee
+import sys, importlib
+@importlib.import_module('relay').swap
+def go(a):
+    return a
+def use(s):
+    s.path[0:0] = ['/x']
+go(sys)
+### callee_is_a_parameter
+import sys, importlib
+def go(a):
+    return a
+def run(go):
+    go(sys)
+def use(s):
+    s.path[0:0] = ['/x']
+run(importlib.import_module('relay').relay)
+### method_replaced_by_attribute_store
+import sys, importlib
+class K:
+    def go(self, a):
+        return a
+def use(s):
+    s.path[0:0] = ['/x']
+K.go = importlib.import_module('relay').relay
+K().go(sys)
+### module_function_same_name_as_local
+import sys, importlib
+def go(a):
+    return a
+def use(s):
+    s.path[0:0] = ['/x']
+importlib.import_module('relay').go(sys)
+### varargs_handed_on_starred
+import sys
+def go(*rest):
+    use(*rest)
+def use(s):
+    s.path[0:0] = ['/x']
+go(sys)
+### kwargs_handed_on_double_star
+import sys
+def go(**kw):
+    use(**kw)
+def use(s):
+    s.path[0:0] = ['/x']
+go(x=sys)
+### sys_alias_handed_on
+import sys as s
+def go(a):
+    use(a)
+def use(x):
+    x.path[0:0] = ['/x']
+go(s)
+### attribute_store_on_unproven_receiver
+import importlib
+def go(request):
+    request.path = ['/x']
+go(importlib.import_module('sys'))
