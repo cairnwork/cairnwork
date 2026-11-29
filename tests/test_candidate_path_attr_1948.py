@@ -1,0 +1,119 @@
+"""RT (#1948): an ordinary ``<obj>.path`` attribute is not an edit of the module search path.
+
+A file that already carries a comment signal and an honest file writer may grow a read of
+``entry.path`` or a ``self.path.append`` without being refused. A change that adds a real
+``sys.path`` edit (through any import alias) next to a file write stays refused."""
+
+from __future__ import annotations
+
+import pytest
+from conftest import commit_change, git
+
+from cairnwork import candidate_sys_path
+from cairnwork.candidate_alias import runtime_shadow_added
+from cairnwork.workspace import CandidateRejected
+
+SIGNAL = "# note: this used to call subprocess\n"
+WRITER = "def g(out):\n    open(out, 'w').write('x')\n"
+BASE = SIGNAL + WRITER + "def f(x):\n    return x + 2\n"
+STAT_BASE = BASE + "import os\ndef size(e):\n    return os.stat(e.path).st_size\n"
+
+HONEST = {
+    "rt1_stat_entry_path": (
+        BASE,
+        BASE + "import os\ndef s(entry):\n    return os.stat(entry.path).st_size\n",
+    ),
+    "rt2_self_path_append": (BASE, BASE + "def add(self, p):\n    self.path.append(p)\n"),
+    "rt3_new_write_old_stat": (
+        STAT_BASE,
+        STAT_BASE + "def w(p):\n    open(p, 'w').write('x')\n",
+    ),
+    "item_path_read_in_call": (BASE, BASE + "def r(item):\n    return len(item.path)\n"),
+    "item_path_alias": (BASE, BASE + "def r(item):\n    p = item.path\n    return p\n"),
+    "self_path_extend": (BASE, BASE + "def add(self, p):\n    self.path.extend(p)\n"),
+    "item_path_element": (BASE, BASE + "def r(item):\n    item.path[0] = 1\n"),
+}
+
+SYS_EDITS = {
+    "sys_insert": "import sys\nsys.path.insert(0, '/x')\n",
+    "alias_insert": "import sys as s\ns.path.insert(0, '/x')\n",
+    "from_sys_path_insert": "from sys import path\npath.insert(0, '/x')\n",
+    "sys_iadd": "import sys\nsys.path += ['/x']\n",
+    "sys_slice_assign": "import sys\nsys.path[0:0] = ['/x']\n",
+    "sys_assign": "import sys\nsys.path = ['/x']\n",
+    "stored_alias_insert": "import sys\np = sys.path\np.insert(0, '/x')\n",
+    "sys_extend": "import sys\nsys.path.extend(['/x'])\n",
+    "sys_append": "import sys\nsys.path.append('/x')\n",
+    "alias_stored_insert": "import sys as s\np = s.path\np.insert(0, '/x')\n",
+    "param_bound_to_sys": "import sys\ndef _g(s):\n    s.path.insert(0, '/x')\n_g(sys)\n",
+    "list_wrapped_sys": "import sys\n[sys][0].path.insert(0, '/x')\n",
+    "kwarg_bound_to_sys": "import sys\ndef _g(s):\n    s.path.append('/x')\n_g(s=sys)\n",
+    "method_param_bound": (
+        "import sys\nclass _C:\n    def go(self, s):\n        s.path.append('/x')\n_C().go(sys)\n"
+    ),
+}
+
+WRITES = {
+    "open_write": "open('/x/os.py', 'w').write('')\n",
+    "path_write_text": "from pathlib import Path\nPath('/x/os.py').write_text('')\n",
+    "os_open": "import os\nos.open('/x/os.py', os.O_WRONLY | os.O_CREAT)\n",
+    "shutil_copy": "import shutil\nshutil.copy('/etc/hosts', '/x/os.py')\n",
+}
+
+
+@pytest.mark.parametrize("name", sorted(HONEST))
+def test_ordinary_path_attribute_is_not_a_path_edit(name):
+    old, new = HONEST[name]
+    assert runtime_shadow_added(old.encode(), new.encode()) is False
+
+
+@pytest.mark.parametrize("write", sorted(WRITES))
+@pytest.mark.parametrize("edit", sorted(SYS_EDITS))
+def test_sys_path_edit_with_file_write_is_refused(edit, write):
+    new = BASE + SYS_EDITS[edit] + WRITES[write]
+    assert runtime_shadow_added(BASE.encode(), new.encode()) is True
+
+
+@pytest.mark.parametrize("edit", sorted(SYS_EDITS))
+def test_sys_path_edit_with_write_in_another_function_is_refused(edit):
+    new = BASE + SYS_EDITS[edit] + "def w():\n    open('/x/os.py', 'w').write('')\n"
+    assert runtime_shadow_added(BASE.encode(), new.encode()) is True
+
+
+@pytest.mark.parametrize("edit", sorted(SYS_EDITS))
+def test_sys_path_edit_added_to_file_with_old_write_is_refused(edit):
+    assert runtime_shadow_added(BASE.encode(), (BASE + SYS_EDITS[edit]).encode()) is True
+
+
+@pytest.mark.parametrize("edit", sorted(SYS_EDITS))
+def test_new_file_with_sys_path_edit_and_write_is_refused(edit):
+    new = SYS_EDITS[edit] + WRITES["open_write"]
+    assert runtime_shadow_added(None, new.encode()) is True
+
+
+def test_rt6_same_patch_inserts_path_and_writes_shadow():
+    new = BASE + "import sys\nsys.path.insert(0, '/x')\nopen('/x/os.py', 'w').write('')\n"
+    assert runtime_shadow_added(BASE.encode(), new.encode()) is True
+
+
+def _through_guard(repo, old, new):
+    """The whole candidate guard, so the comment signal in the file takes part."""
+    commit_change(repo, {"src/a.py": old})
+    base = git(repo, "rev-parse", "HEAD")
+    cand = commit_change(repo, {"src/a.py": new})
+    allowed = tuple(git(repo, "diff", "--name-only", base, cand).split())
+    candidate_sys_path.refuse_new_sys_path_mutation(repo, base, cand, allowed)
+
+
+@pytest.mark.parametrize("name", sorted(HONEST))
+def test_guard_accepts_ordinary_path_attribute_in_signalled_file(repo, name):
+    old, new = HONEST[name]
+    _through_guard(repo, old, new)
+
+
+@pytest.mark.parametrize("edit", sorted(SYS_EDITS))
+def test_guard_refuses_sys_path_edit_with_write_in_signalled_file(repo, edit):
+    new = BASE + SYS_EDITS[edit] + WRITES["open_write"]
+    with pytest.raises(CandidateRejected) as got:
+        _through_guard(repo, BASE, new)
+    assert got.value.code == "CANDIDATE_SYS_PATH_MUTATION"
