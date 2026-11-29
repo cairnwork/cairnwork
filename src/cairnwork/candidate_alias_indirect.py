@@ -80,7 +80,39 @@ def imported_writer_names(tree: ast.Module) -> frozenset[str]:
                 names.add(PATH_CLASS_PREFIX + bound)
             elif alias.name in _LOADERS and node.module in {"importlib", "builtins"}:
                 names.add(LOADER_PREFIX + bound)
+    _follow_path_class_aliases(tree, names)
     return frozenset(names)
+
+
+def _is_path_class_value(node: ast.AST, names: set[str]) -> bool:
+    if isinstance(node, ast.Name):
+        return PATH_CLASS_PREFIX + node.id in names
+    return (
+        isinstance(node, ast.Attribute)
+        and node.attr in PATH_CLASSES
+        and isinstance(node.value, ast.Name)
+        and IMPORTED_PREFIX + node.value.id in names
+    )
+
+
+def _follow_path_class_aliases(tree: ast.AST, names: set[str]) -> None:
+    """``A = Path``, ``B = A``, ``A = pathlib.Path``: the new name is the class too."""
+    while True:
+        before = len(names)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assign) and _is_path_class_value(node.value, names):
+                names.update(
+                    PATH_CLASS_PREFIX + t.id for t in node.targets if isinstance(t, ast.Name)
+                )
+            elif (
+                isinstance(node, ast.AnnAssign)
+                and isinstance(node.target, ast.Name)
+                and node.value is not None
+                and _is_path_class_value(node.value, names)
+            ):
+                names.add(PATH_CLASS_PREFIX + node.target.id)
+        if len(names) == before:
+            return
 
 
 def _resolved(name: str, modules: dict[str, str]) -> str | None:
