@@ -28,23 +28,22 @@ def param_reads(tree: ast.AST, never: Collection[str] = ()) -> set[int]:
     return found
 
 
-def _visit(node: ast.AST, bound: frozenset[str], found: set[int], never: frozenset[str]) -> None:
-    if isinstance(node, _FUNCTIONS):
-        outer = [node.args.defaults, node.args.kw_defaults, _annotations(node)]
-        outer.append(getattr(node, "decorator_list", []))
-        for part in outer:
-            for sub in part:
-                if sub is not None:
-                    _visit(sub, bound, found, never)
-        body = node.body if isinstance(node.body, list) else [node.body]
-        own = (bound | (_params(node.args) - never)) - _rebound(body)
-        for stmt in body:
-            _visit(stmt, own, found, never)
-        return
-    if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in bound:
-        found.add(id(node))
-    for child in ast.iter_child_nodes(node):
-        _visit(child, bound, found, never)
+def _visit(root: ast.AST, bound: frozenset[str], found: set[int], never: frozenset[str]) -> None:
+    """Walk with an explicit stack: a deeply nested source must not hit the recursion limit."""
+    stack: list[tuple[ast.AST, frozenset[str]]] = [(root, bound)]
+    while stack:
+        node, bound = stack.pop()
+        if isinstance(node, _FUNCTIONS):
+            outer = [node.args.defaults, node.args.kw_defaults, _annotations(node)]
+            outer.append(getattr(node, "decorator_list", []))
+            stack.extend((sub, bound) for part in outer for sub in part if sub is not None)
+            body = node.body if isinstance(node.body, list) else [node.body]
+            own = (bound | (_params(node.args) - never)) - _rebound(body)
+            stack.extend((stmt, own) for stmt in body)
+            continue
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in bound:
+            found.add(id(node))
+        stack.extend((child, bound) for child in ast.iter_child_nodes(node))
 
 
 def _annotations(node: ast.AST) -> list[ast.expr]:
