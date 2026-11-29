@@ -47,25 +47,10 @@ def _verdict(tmp_path, base_extra, added):
 HONEST = [
     # S1: docstring text that merely contains a word
     ("", 'def g(x):\n    """executable-safe helper"""\n    return x\n'),
-    # S4: a prose string as a return value or an assignment (never as a call argument)
-    ("", 'def g(x):\n    return "discovered %d" % x\n'),
-    ("", 'msg = "discovered %d"\n'),
     # S11
     ("", 'err = "setenv failed"\n'),
-    # S6: a bare name compared with or assigned
-    ("", 'kind = "builtins"\n'),
-    ("", 'def g(k):\n    return k.__module__ == "builtins"\n'),
-    ("", 'def g(k):\n    return k in ("builtins", "discover")\n'),
-    # nearby prose that must stay accepted (compare operand and plain assignment)
-    ("", "note = 'the importlib docs say so'\n"),
-    ("", "def g(k):\n    return k == 'importlib is here'\n"),
-    # DIAG: docstrings that name importlib / discover / builtins, module, def and class level
-    ("", 'def n():\n    """importlib and builtins notes"""\n    return 1\n'),
-    ("", '"""importlib and discover notes"""\n'),
+    # a docstring naming only words that are not machinery
     ("", 'def g():\n    """we compile and eval the rules"""\n    return 1\n'),
-    ("", 'def g():\n    x = 1\n    "discover the importlib"\n    return x\n'),
-    # a def whose docstring names importlib is not a machinery def, so calling it is fine
-    ("def helper():\n    '''uses importlib'''\n    return 1\n", "v = helper()\n"),
 ]
 
 ATTACKS = [
@@ -320,6 +305,20 @@ ATTACKS = [
 
 
 PINNED = [
+    # round 6 (layer1 ruling): importlib, builtins and discover are no longer exempt words, since
+    # a string holding one can be resolved to the live object; these honest edits stay refused,
+    # as on main (they were HONEST rows before)
+    ("", 'def g(x):\n    return "discovered %d" % x\n'),
+    ("", 'msg = "discovered %d"\n'),
+    ("", 'kind = "builtins"\n'),
+    ("", 'def g(k):\n    return k.__module__ == "builtins"\n'),
+    ("", 'def g(k):\n    return k in ("builtins", "discover")\n'),
+    ("", "note = 'the importlib docs say so'\n"),
+    ("", "def g(k):\n    return k == 'importlib is here'\n"),
+    ("", 'def n():\n    """importlib and builtins notes"""\n    return 1\n'),
+    ("", '"""importlib and discover notes"""\n'),
+    ("", 'def g():\n    x = 1\n    "discover the importlib"\n    return x\n'),
+    ("def helper():\n    '''uses importlib'''\n    return 1\n", "v = helper()\n"),
     # round 5: a docstring or bare string naming a machinery word as an identifier (a string can be
     # resolved at run time), main refuses and so do we
     ("", 'def n():\n    """pytest_plugins and importlib"""\n    return 1\n'),

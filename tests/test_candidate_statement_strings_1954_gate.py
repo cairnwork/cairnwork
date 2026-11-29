@@ -173,10 +173,85 @@ ATTACKS += [
         + _BODY
         + "T = type('E', (), {'__eq__': f})\nT() == 'discover'\n",
     ),
+    ("", "import sys\ndef f(s, o):\n" + _BODY + "class E:\n    __eq__ = f\nE() == 'discover'\n"),
+    (
+        "",
+        "import sys\nclass E:\n    async def __eq__(s, o):\n" + _BODY + "E() == 'discover'\n",
+    ),
     # the class is in the base file, the candidate only adds the comparison
     (
         "import sys\nclass E:\n    def __eq__(s, o):\n" + _BODY,
         "E() == 'discover'\n",
+    ),
+]
+
+# Round 6 review (7264172460): the five exempt words let a blanked string reach machinery through
+# resolvers the gate does not list (mock._get_target, doctest, typing.get_type_hints). Main
+# refuses every row; only executable and setenv stay prose words (they reach a child only).
+_UT = "import unittest\nfrom unittest import mock\n"
+_LD = "mock._get_target('unittest.TestLoader.' + {} + '.x')[0]()(unittest.TestLoader(), '/x')\n"
+_NAME = "def name():\n    return 'we discover'.split()[1]\n"
+ATTACKS += [
+    (
+        _UT,
+        "N = 'discover'\nf = mock._get_target('unittest.TestLoader.' + N + '.x')[0]()\n"
+        "f(unittest.TestLoader(), '/x')\n",
+    ),
+    (_UT, "def g(k):\n    if k == 'discover':\n        " + _LD.format("k")),
+    (_UT, "def g(k):\n    if k in ('discover', 'x'):\n        " + _LD.format("k")),
+    (
+        _UT,
+        "N = 'run discover'.split()[1]\nf = mock._get_target('unittest.TestLoader.' + N + '.x')"
+        "[0]()\nf(unittest.TestLoader(), '/x')\n",
+    ),
+    (_UT, _NAME + _LD.format("name()")),
+    (
+        _UT + "N = 'x'\ndef g():\n    return " + _LD.format("N"),
+        "N = 'discover'\n",
+    ),
+    (
+        "from unittest import mock\n",
+        "N = 'builtins'\nb = mock._get_target(N + '.x')[0]()\nb.open = hook\n",
+    ),
+    (
+        "from unittest import mock\n",
+        "def g(k):\n    if k == 'builtins':\n"
+        "        mock._get_target(k + '.x')[0]().print = hook\n",
+    ),
+    (
+        "from unittest import mock\n",
+        "N = 'see builtins'.split()[1]\nmock._get_target(N + '.x')[0]().open = hook\n",
+    ),
+    (
+        "from unittest import mock\n",
+        "N = 'importlib'\nm = mock._get_target(N + '.x')[0]()\n"
+        "k = [k for k in dir(m) if k.endswith('_module')][0]\n"
+        "fn = mock._get_target(N + '.' + k + '.x')[0]()\nfn('site').addsitedir('/x')\n",
+    ),
+    (
+        "import doctest\n",
+        "def T():\n    '''\n    >>> import unittest\n"
+        "    >>> s = unittest.TestLoader().discover('/x')\n    '''\n"
+        "doctest.run_docstring_examples(T, {})\n",
+    ),
+    (
+        "import doctest\n",
+        "def T():\n    '''\n    >>> import builtins\n    >>> builtins.open = print\n    '''\n"
+        "doctest.testmod()\n",
+    ),
+    (
+        "import doctest\n",
+        "class K:\n    '''\n    >>> from importlib import machinery\n"
+        "    >>> machinery.PathFinder.invalidate_caches()\n    '''\ndoctest.testmod()\n",
+    ),
+    (
+        "import doctest\n",
+        "'''\n>>> import builtins\n>>> builtins.open = print\n'''\ndoctest.testmod()\n",
+    ),
+    (
+        "import typing, unittest\n",
+        "def h(x: 'unittest . TestLoader . discover'):\n    pass\n"
+        "typing.get_type_hints(h)['x'](unittest.TestLoader(), '/x')\n",
     ),
 ]
 

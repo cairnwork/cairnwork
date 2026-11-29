@@ -68,8 +68,8 @@ _MACHINERY_NAMES = (
     "locate", "get_field", "formatter", "resolve", "getsource", "get_docstring", "render_doc",
     "__file__",
 )  # fmt: skip
-# Hot words that ordinary prose can hold; any other substring word in a string keeps it hot.
-_PROSE_WORDS = frozenset({b"importlib", b"builtins", b"discover", b"executable", b"setenv"})
+# Hot words that only reach a child process; a string holding any other word stays hot (#1978).
+_PROSE_WORDS = frozenset({b"executable", b"setenv"})
 _DOC_NAMES = ("__doc__", "getdoc")
 # Methods that receive a compared or tested operand: a custom one runs code on the "prose" string.
 _COMPARE_METHODS = frozenset(

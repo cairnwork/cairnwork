@@ -28,11 +28,12 @@ makepyfile, exec, eval, compile, getattr/setattr/delattr, vars, globals, locals,
 locate, get_field, Formatter, resolve, getsource, get_docstring, render_doc, __file__)
 is a string that names nothing not matched: a bare string statement (docstring), a string that
 is a comparison operand or an assignment value, or plain prose (blanks, no code punctuation),
-unless it holds any word but importlib, builtins, discover, executable or setenv (a name such
-as ``meta_path``, ``runpy`` or ``__dict__`` in a string can be resolved at run time), a dotted
+unless it holds any word but executable or setenv, which reach a child process only (a name such
+as ``meta_path``, ``importlib`` or ``__dict__`` in a string can be resolved at run time), a dotted
 name with a word in it, or an import statement.
 Strings in a call's arguments and whole-word strings stay hot. Any other file, and any file
-that reads a ``__doc__`` (``getdoc``) for its docstrings, keeps main's rules on the whole file.
+that reads a ``__doc__`` (``getdoc``) for its docstrings, or names a comparison or containment
+method (``__eq__``, ``__contains__``, ...), keeps main's rules on the whole file.
 Residual (#1954): shell command strings (``os.system('python -m importlib x')``) in a file with
 no machinery name no longer hit: a child process leaves this one alone.
 """
