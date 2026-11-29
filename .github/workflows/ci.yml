@@ -156,10 +156,10 @@ jobs:
   test-macos-shard:
     name: test-macos-shard (${{ matrix.shard }})
     needs: docs-only
-    # !cancelled(): a failed or skipped docs-only job must not skip the shards; only an explicit
+    # cancelled() == false (the strict workflow syntax test forbids a leading `!`): a failed or skipped docs-only job must not skip the shards; only an explicit
     # docs_only == 'true' from a docs-only job that itself succeeded does (fail closed: unclear
     # means the shards run).
-    if: ${{ !cancelled() && (needs.docs-only.result != 'success' || needs.docs-only.outputs.docs_only != 'true') && (github.event_name == 'pull_request' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) }}
+    if: ${{ cancelled() == false && (needs.docs-only.result != 'success' || needs.docs-only.outputs.docs_only != 'true') && (github.event_name == 'pull_request' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) }}
     strategy:
       fail-fast: false
       matrix:

@@ -210,7 +210,7 @@ def test_the_workflow_wiring_is_pinned() -> None:
     assert "gh api" not in docs and "pull-requests" not in docs and "pulls/" not in docs
     shard = job("test-macos-shard")
     assert "    needs: docs-only\n" in shard
-    assert "!cancelled() && (needs.docs-only.result != 'success' ||" in shard
+    assert "cancelled() == false && (needs.docs-only.result != 'success' ||" in shard
     assert "needs.docs-only.outputs.docs_only != 'true')" in shard
     agg = job("test-macos")
     assert "    needs: [docs-only, test-macos-shard]\n" in agg

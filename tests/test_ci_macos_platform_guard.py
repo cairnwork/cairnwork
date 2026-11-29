@@ -65,7 +65,7 @@ EXPECTED_IF = {
     "test-linux-verifier-account": _PR_PUSH,
     "demo-linux": _PR_PUSH,
     "test-macos-shard": (
-        "${{ !cancelled() && (needs.docs-only.result != 'success' || "
+        "${{ cancelled() == false && (needs.docs-only.result != 'success' || "
         "needs.docs-only.outputs.docs_only != 'true') && (" + _MACOS + ") }}"
     ),
     "test-macos": "${{ always() && (" + _MACOS + ") }}",
