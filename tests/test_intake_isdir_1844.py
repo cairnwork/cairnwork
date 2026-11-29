@@ -74,14 +74,22 @@ def test_an_oserror_without_a_reason_is_still_named(tmp_path, monkeypatch):
 def test_the_path_and_the_reason_in_a_refusal_are_shown_not_raw(tmp_path, monkeypatch):
     from cairnwork import intake as intake_module
 
-    def boom(path):
+    def reason_only(path):
         raise OSError(5, "bad\n::error::reason")
 
-    monkeypatch.setattr(intake_module.present, "is_dir", boom)
-    with pytest.raises(IntakeRefused) as unreadable:
-        intake_module.require_dir(tmp_path / "x\n::error::path", "BAD_CONFIG", "mirror")
-    assert "\n" not in str(unreadable.value)
+    odd = tmp_path / "x\n::error::path"
+    monkeypatch.setattr(intake_module.present, "is_dir", reason_only)
+    with pytest.raises(IntakeRefused) as reason:
+        intake_module.require_dir(tmp_path / "plain", "BAD_CONFIG", "mirror")
+    assert "\n" not in reason.value.detail and "\\x0a" in reason.value.detail  # the reason alone
+    monkeypatch.undo()
+    monkeypatch.setattr(
+        intake_module.present, "is_dir", lambda p: (_ for _ in ()).throw(OSError(5, "io"))
+    )
+    with pytest.raises(IntakeRefused) as path_unreadable:
+        intake_module.require_dir(odd, "BAD_CONFIG", "mirror")
+    assert "\n" not in path_unreadable.value.detail  # the path alone, unreadable
     monkeypatch.undo()
     with pytest.raises(IntakeRefused) as absent:
         intake_module.require_dir(tmp_path / "gone\n::error::path", "BAD_CONFIG", "mirror")
-    assert "\n" not in str(absent.value)
+    assert "\n" not in absent.value.detail  # the path alone, absent
