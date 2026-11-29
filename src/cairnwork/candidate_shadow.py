@@ -15,6 +15,7 @@ from cairnwork.candidate_recognise import recognised_test_imports
 from cairnwork.candidate_recognise_names import base_roots_from_tree
 from cairnwork.git_read_cap import read_git_bytes
 from cairnwork.gitcmd import GitCommandError
+from cairnwork.test_commit_paths import _keys
 
 _OID = re.compile(r"^[0-9a-f]{40}$")
 _IMPORT_CALLS = frozenset({"import_module", "__import__", "importorskip"})
@@ -39,14 +40,9 @@ def find_shadow_file(
     commits = tuple(
         dict.fromkeys((candidate,) if test_commit is None else (candidate, test_commit))
     )
-    always = {name.casefold() for name in (*sys.stdlib_module_names, *_ALWAYS_SHADOW)}
+    always = {key for name in (*sys.stdlib_module_names, *_ALWAYS_SHADOW) for key in _keys(name)}
     changed = changed or {}
-    base_roots: frozenset[str] = frozenset()
-    if base_commit is not None:
-        try:
-            base_roots = base_roots_from_tree(_tree_entries(repo, base_commit))
-        except (GitCommandError, OSError, ValueError, UnicodeError):
-            base_roots = frozenset()
+    base_roots = _base_roots(repo, base_commit)
     imported: set[str] = set()
     importer_dirs: dict[str, set[str]] = {}
     top_importers: dict[str, set[str]] = {}
@@ -81,14 +77,19 @@ def find_shadow_file(
             raise ValueError(f"{commit}:{path} could not be parsed")
         dir_name = path.rpartition("/")[0]
         for raw_name in names or ():
-            imported.add(raw_name.casefold())
+            imported.update(_keys(raw_name))
         for raw_top in parsed_top.get(oid, set()):
-            top_name = raw_top.casefold()
-            top_importers.setdefault(top_name, set()).add(dir_name)
-            if path not in changed:
-                importer_dirs.setdefault(top_name, set()).add(dir_name)
+            for top_name in _keys(raw_top):
+                top_importers.setdefault(top_name, set()).add(dir_name)  # blocks the exemption
+            if path not in changed:  # grants it: stays casefold-only, a wider key would exempt more
+                importer_dirs.setdefault(raw_top.casefold(), set()).add(dir_name)
     paths = tuple(path for _, _, _, path in trees[candidate])
-    counts = Counter(name for path in paths if (name := _module_name(path)))
+    counts: Counter[str] = Counter(
+        key
+        for path in paths
+        if (name := _module_name(path)) is not None
+        for key in set(_keys(name))
+    )
     init_dirs = {
         p.rpartition("/")[0]
         for p in paths
@@ -100,6 +101,15 @@ def find_shadow_file(
         ):
             return path
     return None
+
+
+def _base_roots(repo: Path, base_commit: str | None) -> frozenset[str]:
+    if base_commit is None:
+        return frozenset()
+    try:
+        return base_roots_from_tree(_tree_entries(repo, base_commit))
+    except (GitCommandError, OSError, ValueError, UnicodeError):
+        return frozenset()
 
 
 def _is_shadow(
@@ -120,12 +130,12 @@ def _is_shadow(
         return False
     added = changed[path] == "ADD"
     return bool(
-        module in always
+        bool(set(_keys(module)) & always)
         or (
-            (module in imported or "*" in imported)
+            (bool(set(_keys(module)) & imported) or "*" in imported)
             and (
                 added
-                or counts[module] > 1
+                or any(counts[key] > 1 for key in _keys(module))
                 or not _already_importable(path, module, init_dirs, importer_dirs, top_importers)
             )
         )
@@ -145,7 +155,8 @@ def _already_importable(
     pkg_dir = dir_path.rpartition("/")[0] if is_init else dir_path
     if pkg_dir in {"src", "lib"}:
         return True
-    if pkg_dir in init_dirs and not (top_importers.get(module, set()) - {dir_path}):
+    top_dirs = set().union(*(top_importers.get(key, set()) for key in _keys(module)))
+    if pkg_dir in init_dirs and not (top_dirs - {dir_path}):
         return True
     return pkg_dir in importer_dirs.get(module, ())
 
@@ -329,7 +340,7 @@ def _call_name(func: ast.expr) -> str:
 def _module_name(path: str) -> str | None:
     """The importable name a tree file provides: a module stem or a package directory."""
     name = path.rsplit("/", 1)[-1].casefold()  # compared case-insensitively: fail closed
-    if name == "__init__.py":
+    if set(_keys(name)) & set(_keys("__init__.py")):
         parts = path.casefold().split("/")
         return parts[-2] if len(parts) > 1 else None
     for suffix in sorted(all_suffixes(), key=len, reverse=True):  # .py, .pyc, extension modules
