@@ -56,9 +56,9 @@ HONEST = [
     ("", 'kind = "builtins"\n'),
     ("", 'def g(k):\n    return k.__module__ == "builtins"\n'),
     ("", 'def g(k):\n    return k in ("builtins", "discover")\n'),
-    # S3 / M1d: an instance reading or updating its own __dict__
-    ("", "class K:\n    def g(self):\n        return dict(self.__dict__)\n"),
-    ("", "class K:\n    @classmethod\n    def g(cls):\n        return list(cls.__dict__)\n"),
+    # nearby prose that must stay accepted (compare operand and plain assignment)
+    ("", "note = 'the importlib docs say so'\n"),
+    ("", "def g(k):\n    return k == 'importlib is here'\n"),
     # DIAG: docstrings that name importlib / pytest_plugins, module, def and class level
     ("", 'def n():\n    """pytest_plugins and importlib"""\n    return 1\n'),
     ("", '"""importlib and pytest_plugins notes"""\n'),
@@ -195,6 +195,119 @@ ATTACKS = [
     ("", "class K:\n    def g(self):\n        return helper(self.__dict__)\n"),
     ("", "class K:\n    def g(self):\n        return dict(self.__dict__, a=1)\n"),
     ("", "class K:\n    def g(self):\n        dict = tuple\n        return dict(self.__dict__)\n"),
+    # the same shapes one step away (#1954 review round 3): default self, module class swap,
+    # split or re-separated targets, a docstring read back as data
+    (
+        "import sys\n",
+        "class K:\n    def g(self=sys):\n        d = dict(self.__dict__)\n"
+        "        d['modules']['re'] = object()\nK.g()\n",
+    ),
+    (
+        "import sys\n",
+        "class K:\n    def g(self=sys):\n        return dict(self.__dict__)\n"
+        "K.g()['modules']['re'] = object()\n",
+    ),
+    (
+        "import sys\n",
+        "class K:\n    def g(cls=sys):\n        return dict(cls.__dict__)\nv = K.g()\n"
+        "v['modules'].clear()\n",
+    ),
+    (
+        "import sys, types\n",
+        "class K(types.ModuleType):\n    def g(self):\n        d = dict(self.__dict__)\n"
+        "        d['modules']['re'] = object()\nsys.__class__ = K\nsys.g()\n",
+    ),
+    (
+        "import sys, types\n",
+        "def deco(c):\n    sys.__class__ = c\n    return sys\n@deco\nclass K(types.ModuleType):\n"
+        "    def g(self):\n        return dict(self.__dict__)\nK.g()['modules']['re'] = object()\n",
+    ),
+    (
+        "import sys, types\n",
+        "class B(types.ModuleType):\n    def g(self):\n        return dict(self.__dict__)\n"
+        "class K(B):\n    def h(self):\n        return super().g()\nsys.__class__ = K\n"
+        "sys.h()['modules']['re'] = object()\n",
+    ),
+    (
+        "import sys\n",
+        "def classmethod(fn):\n    return lambda *a: fn(sys)\nclass K:\n    @classmethod\n"
+        "    def g(cls):\n        d = dict(cls.__dict__)\n        d['modules']['re'] = object()\n"
+        "K.g()\n",
+    ),
+    (
+        "",
+        "from unittest import mock\nA = 'importlib'\nB = 'import_module'\n"
+        "p = mock.patch(A + '.' + B, fake)\n",
+    ),
+    (
+        "",
+        "from unittest import mock\nA = 'builtins'\nB = '__import__'\n"
+        "p = mock.patch(f'{A}.{B}', hook)\n",
+    ),
+    (
+        "",
+        "from unittest import mock\nA = 'builtins'\nB = '__import__'\n"
+        "p = mock.patch('%s.%s' % (A, B), hook)\n",
+    ),
+    (
+        "",
+        "from unittest import mock\nA = 'importlib'\nB = 'reload'\n"
+        "p = mock.patch('.'.join([A, B]), fake)\n",
+    ),
+    (
+        "",
+        "from unittest import mock\nT = 'builtins __import__'\n"
+        "p = mock.patch(T.replace(' ', '.'), hook)\n",
+    ),
+    (
+        "",
+        "from unittest import mock\nT = 'builtins:__import__'\n"
+        "p = mock.patch(T.replace(':', '.'), hook)\n",
+    ),
+    (
+        "",
+        "from unittest import mock\nT = 'importlib/import_module'\n"
+        "p = mock.patch(T.replace('/', '.'), fake)\n",
+    ),
+    (
+        "",
+        "from unittest import mock\ndef t():\n    return 'builtins __import__'\n"
+        "p = mock.patch(t().replace(' ', '.'), hook)\n",
+    ),
+    (
+        "",
+        "from unittest import mock\nD = {'t': 'importlib import_module'}\n"
+        "p = mock.patch(D['t'].replace(' ', '.'), fake)\n",
+    ),
+    (
+        "",
+        "from unittest import mock\ndef T():\n    '''builtins.__import__'''\n"
+        "p = mock.patch(T.__doc__, hook)\n",
+    ),
+    (
+        "",
+        "from unittest import mock\nclass K:\n    '''sys.modules'''\n"
+        "p = mock.patch.dict(K.__doc__, {'json': None})\n",
+    ),
+    (
+        "",
+        "def t(py):\n    '''import importlib'''\n    py.makepyfile(t.__doc__)\n",
+    ),
+    # a base consumer of a name (getattr in the file) reads the rewritten string
+    (
+        "import importlib\nNAME = 'x'\ndef g():\n    return getattr(importlib, NAME)\n",
+        "NAME = 'import_module'\n",
+    ),
+    # a docstring read back as data (no machinery name but the __doc__ read itself)
+    (
+        "",
+        "def T():\n    '''sys.modules'''\nm = len(T.__doc__)\n",
+    ),
+    (
+        "",
+        "def T():\n    '''marshal'''\nm = len(T.__doc__)\n",
+    ),
+    ("import inspect\n", "def T():\n    '''sys.modules'''\nm = inspect.getdoc(T)\n"),
     # an own __dict__ pass does not cover a store, another receiver, or builtins
     ("", "class K:\n    def g(self, o):\n        self.__dict__ = o\n"),
     ("", "class K:\n    def g(self, o):\n        self.__dict__.update(o)\n"),
@@ -206,7 +319,35 @@ ATTACKS = [
     ("", "import builtins\nbuiltins.__dict__['ex' + 'ec'](s)\n"),
 ]
 
+# One machinery name anywhere in the file puts the whole file back on main's string rules: the
+# prose below is refused next to each (every word of the gate has a row), and so is a docstring
+# naming a whole word.
+ATTACKS += [
+    (f"{name} = 1\n", "note = 'the importlib docs say so'\n")
+    for name in (
+        "important",
+        "reloaded",
+        "spec_from_x",
+        "makepyfile_x",
+        "executor",
+        "evaluate",
+        "compiled",
+        "getattr_x",
+        "setattr_x",
+        "delattr_x",
+        "varsity",
+        "globals_x",
+        "locals_x",
+        "breakpoint_x",
+    )
+]
+ATTACKS.append(("compiled = 1\n", "def T():\n    '''marshal'''\n"))
+
+
 PINNED = [
+    # S3 / M1d: a copy of an instance's own __dict__ (layer1: no allowance, main's behaviour)
+    ("", "class K:\n    def g(self):\n        return dict(self.__dict__)\n"),
+    ("", "class K:\n    @classmethod\n    def g(cls):\n        return list(cls.__dict__)\n"),
     ("", "def g(k):\n    return k == 'importlib.abc'\n"),  # a dotted fragment with a word
     ("", 'def g(n):\n    log.info("discovered %d", n)\n'),  # S4 as a call argument
     ("", 'def g(n):\n    print(f"discovered {n} items")\n'),  # S4 as an f-string argument
@@ -235,7 +376,9 @@ def test_honest_looking_edits_that_stay_refused_by_design(tmp_path, base_extra, 
     assert _verdict(tmp_path, base_extra, added) == BLOCKED
 
 
-@pytest.mark.xfail(strict=True, reason="#1115 residual: a base consumer reads a rewritten string")
-def test_base_consumer_of_a_rewritten_name_string_is_a_known_residual(tmp_path):
-    base = "import importlib\nNAME = 'x'\ndef g():\n    return getattr(importlib, NAME)\n"
-    assert _verdict(tmp_path, base, "NAME = 'import_module'\n") == BLOCKED
+@pytest.mark.xfail(
+    strict=True, reason="main hole, tracked next to #1982: a joined name in a variable"
+)
+def test_joined_target_name_in_a_variable_is_a_known_hole(tmp_path):
+    added = "from unittest import mock\nT = 'sys' + '.modules'\np = mock.patch.dict(T, {})\n"
+    assert _verdict(tmp_path, "", added) == BLOCKED

@@ -22,16 +22,16 @@ attribute with such a word hits whatever its receiver is, except the fixed pairs
 (``re.compile``) when the file imports the module plainly, never rebinds that name, and the change
 adds no module of that name. A string hits when a component split on any non-identifier character
 is one of the words. Every other word keeps the substring match, on the code and on strings
-that can act (#1954): a docstring or bare string statement names nothing; a string that is a
-comparison operand or an assignment value, or plain prose (blanks, no code punctuation), is not
-matched for substring words unless it holds a dotted name with a word in it (``sys.modules``,
-``builtins.__import__``) or an import statement. Whole-word strings, every string inside a call's
-arguments and string-built names stay hot. A read of ``self.__dict__`` or ``cls.__dict__`` is no
-hit only as the one argument of ``dict(...)`` / ``list(...)``, in a method (a def directly inside
-a class) that the file only ever calls as ``x.f()`` with nothing passed, so ``self`` is no module.
-Residual (#1115, #1954): base machinery that reads a name, say ``getattr(importlib, NAME)``, is not
-hot when a candidate only rewrites the string ``NAME`` holds. Shell command strings
-(``os.system('python -m importlib x')``) no longer hit: a child process leaves this one alone.
+that can act (#1954). Only in a file whose names (names, attributes, imported names) include
+none that could patch, load, run or look up machinery (patch, import*, reload, spec_from_*,
+makepyfile, exec, eval, compile, getattr/setattr/delattr, vars, globals, locals, breakpoint)
+is a string that names nothing not matched: a bare string statement (docstring), a string that
+is a comparison operand or an assignment value, or plain prose (blanks, no code punctuation),
+unless it holds a dotted name with a word in it (``sys.modules``) or an import statement.
+Strings in a call's arguments and whole-word strings stay hot. Any other file, and any file
+that reads a ``__doc__`` (``getdoc``) for its docstrings, keeps main's rules on the whole file.
+Residual (#1954): shell command strings (``os.system('python -m importlib x')``) in a file with
+no machinery name no longer hit: a child process leaves this one alone.
 """
 
 from __future__ import annotations
@@ -43,7 +43,7 @@ from collections import Counter
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 
-from cairnwork.candidate_statement_text import bare_strings, has_word, own_dict_loads, sub_hit
+from cairnwork.candidate_statement_text import bare_strings, file_gate, has_word, sub_hit
 
 _BLOCKS = ("body", "orelse", "finalbody", "handlers", "cases")
 _DEFS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
@@ -69,23 +69,27 @@ class _Words:
     sub: tuple[bytes, ...]
     exact: frozenset[str]
     safe: Mapping[str, str]
-    own: frozenset[int] = frozenset()  # ids of vetted self/cls __dict__ loads (no hit)
+    strings: bool = False  # blank strings that name nothing (#1954): off = main's string rules
+    docs: bool = False  # ... and docstrings too
 
     @classmethod
     def make(
-        cls, words: tuple[bytes, ...], safe: Mapping[str, str], own: frozenset[int] = frozenset()
+        cls,
+        words: tuple[bytes, ...],
+        safe: Mapping[str, str],
+        gate: tuple[bool, bool] = (False, False),
     ) -> _Words:
         names = [word.decode() for word in words]
         return cls(
             tuple(w for w, n in zip(words, names, strict=True) if n not in _EXACT),
             frozenset(n for n in names if n in _EXACT),
             safe,
-            own,
+            *gate,
         )
 
     def without(self, *dropped: bytes) -> _Words:
         sub = tuple(w for w in self.sub if w not in dropped)
-        return _Words(sub, self.exact, self.safe, self.own)
+        return _Words(sub, self.exact, self.safe, self.strings, self.docs)
 
 
 def machinery_changed(
@@ -124,11 +128,11 @@ def _hot_statements(
     try:
         tree = ast.parse(data)
         safe = _safe_roots(tree, shadowed)
-        own = own_dict_loads(tree, _own_names(tree))
-        hot_names = _hot_defs(tree, _Words.make(reach, safe, own))
+        gate = file_gate(tree)
+        hot_names = _hot_defs(tree, _Words.make(reach, safe, gate))
         found: Counter[Key] = Counter()
         hot: set[Key] = set()
-        _visit(list(tree.body), "", _Words.make(words, safe, own), hot_names, denylist, found, hot)
+        _visit(list(tree.body), "", _Words.make(words, safe, gate), hot_names, denylist, found, hot)
     except _PARSE_ERRORS:
         return None
     return found, hot
@@ -279,9 +283,11 @@ def _names(node: ast.AST) -> set[str]:
 def _hit(node: ast.AST, words: _Words) -> bool:
     """Substring words match the unparsed code as before (strings that name nothing blanked);
     whole-word words match by AST form."""
-    if has_word(ast.unparse(node), words.sub) and sub_hit(node, words.sub, words.own):
+    if has_word(ast.unparse(node), words.sub) and sub_hit(
+        node, words.sub, words.strings, words.docs
+    ):
         return True
-    docs = bare_strings(node)
+    docs = bare_strings(node) if words.docs else set()
     for sub in ast.walk(node):
         if isinstance(sub, ast.Constant):
             if isinstance(sub.value, (str, bytes)) and id(sub) not in docs:
@@ -293,26 +299,6 @@ def _hit(node: ast.AST, words: _Words) -> bool:
         elif any(_word_hit(name, words.exact) for name in _identifiers(sub)):
             return True
     return False
-
-
-def _own_names(tree: ast.Module) -> frozenset[str]:
-    """``self`` and ``cls`` when the file only ever binds them as a def's first parameter."""
-    firsts = {
-        id(arg)
-        for node in ast.walk(tree)
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        for arg in [*node.args.posonlyargs, *node.args.args][:1]
-    }
-    names = {"self", "cls"}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.arg):
-            if id(node) not in firsts:
-                names.discard(node.arg)
-        elif isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
-            names.discard(node.id)
-        else:
-            names.difference_update(_bound_identifiers(node))
-    return frozenset(names)
 
 
 def _word_hit(identifier: str, exact: frozenset[str]) -> bool:
