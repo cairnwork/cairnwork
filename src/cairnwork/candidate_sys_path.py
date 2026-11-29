@@ -48,6 +48,7 @@ from cairnwork.candidate_alias import (
     frozen_search_path_change,
     runtime_shadow_added,
 )
+from cairnwork.candidate_delta import redirect_is_inherited
 from cairnwork.candidate_shadow import find_shadow_file
 from cairnwork.candidate_statements import (
     SAFE_ATTRS,
@@ -65,6 +66,7 @@ from cairnwork.workspace import CandidateRejected
 _OID = re.compile(r"^[0-9a-f]{40}$")
 _OWN_KINDS = frozenset({"ADD", "MODIFY"})
 _REDIRECT, _MACHINERY, _RUNTIME = "redirect", "machinery", "runtime-shadow"
+_INHERITED = "inherited-redirect"  # the signal sits only in lines the candidate left alone (#1941)
 # Fail closed: a signalling file counts as a pure redirect only if no new or changed statement
 # names one of these (unparsed source, so string-built machinery names still fall here).
 # Same-file calls are followed only into import machinery, not dynamic access (#1111 review).
@@ -178,11 +180,14 @@ def refuse_new_sys_path_mutation(
         shadowed = _same_name_modules(e.path for e in changes.entries) | _rebound_elsewhere(
             repo, candidate, [e.path for e in changes.entries if e.change_type in _OWN_KINDS]
         )
+        inherited: set[str] = set()
         for path in changed:
             signal = path.endswith(".py") and _blob_signal(
                 repo, base, candidate, path, changed, shadowed
             )
-            if signal:  # a base signal is no exemption: it may be a comment next to a redirect
+            if signal == _INHERITED:
+                inherited.add(path)
+            elif signal:  # a base signal is no exemption: it may be a comment next to a redirect
                 if signal == _MACHINERY:  # an in-process swap needs no file (#303 SWAP, finders)
                     raise CandidateRejected(
                         "CANDIDATE_SYS_PATH_MUTATION",
@@ -202,6 +207,15 @@ def refuse_new_sys_path_mutation(
                         f"{path!r}: has a source-visible sys.path/import-machinery signal; "
                         f"{shadow!r} can shadow an imported module",
                     )
+        if inherited:  # the edit itself is no shadow, but another changed file still can be
+            others = {p: k for p, k in changed.items() if p not in inherited}
+            shadow = find_shadow_file(repo, candidate, test_commit, others, base_commit=base)
+            if shadow:
+                raise CandidateRejected(
+                    "CANDIDATE_SYS_PATH_MUTATION",
+                    f"{sorted(inherited)[0]!r}: has a source-visible sys.path/import-machinery "
+                    f"signal; {shadow!r} can shadow an imported module",
+                )
         # a new standard-library-named file needs no signal to shadow (#1829); checked last so
         # the signal rules above keep their own messages
         refuse_stdlib_named_adds(repo, candidate, changes.entries, own)
@@ -279,4 +293,6 @@ def _blob_signal(
         return _MACHINERY
     if runtime_shadow_added(old, data):
         return _RUNTIME
+    if old is not None and redirect_is_inherited(old, data):
+        return _INHERITED
     return _REDIRECT
