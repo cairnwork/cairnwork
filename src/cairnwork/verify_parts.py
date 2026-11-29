@@ -3,6 +3,11 @@ of the run's scratch clone."""
 
 from __future__ import annotations
 
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
 from typing import Any
 
 from cairnwork.deferred_tests import OVERLAY_RULE
@@ -23,8 +28,35 @@ def binding_of(task, head: str, test_files: tuple[str, ...], judged: str, plan) 
     }  # fmt: skip
 
 
-def remove_clone(remover, run_root, result) -> None:
+def remove_clone(remover, run_root, result, *, task=None, candidate="") -> None:
     """remover is workspace.remove_attempt_clone, passed in by the caller (tests patch it there)."""
+    if os.environ.get("CAIRNWORK_EXPERIMENTAL_VERIFIED_RETENTION") == "1" and task is not None:
+        repo, base, test_commit = task.repo, task.base_commit, task.test_commit
+        logs = getattr(result, "logs", ())
+        payload = {
+            "attempt_id": result.attempt_id,
+            "status": "VERIFIED" if result.verified else "FAILED",
+            "repo": str(repo),
+            "base": base,
+            "candidate": candidate,
+            "test_commit": test_commit,
+            "logs": list(logs),
+            "state": str(Path(run_root).parent),
+        }
+        try:
+            root = Path(__file__).resolve().parents[2]
+            subprocess.run(
+                [sys.executable, "-m", "experimental.verified_retention", "record"],
+                input=json.dumps(payload),
+                text=True,
+                cwd=root,
+                check=False,
+                timeout=60,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            pass  # optional diagnostic retention must never affect the verdict or cleanup
     try:
         remover(run_root, result.attempt_id)
     except WorkspaceError as exc:  # keep the run's own outcome; note the leftover
