@@ -13,6 +13,7 @@ from pathlib import Path
 from cairnwork import git_read_cap as cap
 from cairnwork.candidate_recognise import recognised_test_imports
 from cairnwork.candidate_recognise_names import base_roots_from_tree
+from cairnwork.candidate_shadow_scope import inherited_signals_only
 from cairnwork.git_read_cap import read_git_bytes
 from cairnwork.gitcmd import GitCommandError
 from cairnwork.test_commit_paths import _keys
@@ -22,6 +23,7 @@ _IMPORT_CALLS = frozenset({"import_module", "__import__", "importorskip"})
 _ALWAYS_SHADOW = frozenset(
     {"pytest", "_pytest", "pluggy", "conftest", "py", "iniconfig", "packaging"}
 )
+_ALWAYS_KEYS = frozenset(key for name in _ALWAYS_SHADOW for key in _keys(name))
 
 
 def find_shadow_file(
@@ -95,9 +97,10 @@ def find_shadow_file(
         for p in paths
         if p.rsplit("/", 1)[-1] == "__init__.py" and changed.get(p) != "ADD"
     }
+    quiet = inherited_signals_only(repo, base_commit, candidate, changed)
     for path in sorted(changed):
         if _is_shadow(
-            path, changed, always, imported, counts, init_dirs, importer_dirs, top_importers
+            path, changed, always, imported, counts, init_dirs, importer_dirs, top_importers, quiet
         ):
             return path
     return None
@@ -121,14 +124,20 @@ def _is_shadow(
     init_dirs: set[str],
     importer_dirs: dict[str, set[str]],
     top_importers: dict[str, set[str]],
+    quiet: bool = False,
 ) -> bool:
-    """Whether one changed path can shadow an imported module (#1065, #1148)."""
+    """Whether one changed path can shadow an imported module (#1065, #1148).
+
+    ``quiet``: the change set adds no path redirect, so a modified member of a regular package
+    that only repeats a standard-library name or its own package's name is not a shadow (#1948)."""
     depth = path.count("/") - (
         path.casefold().endswith("/__init__.py") or path.casefold() == "__init__.py"
     )
     if depth < 1 or not (module := _module_name(path)):  # root modules import as themselves
         return False
     added = changed[path] == "ADD"
+    if quiet and _package_member_edit(path, module, changed, init_dirs, always, imported):
+        return False
     return bool(
         bool(set(_keys(module)) & always)
         or (
@@ -140,6 +149,33 @@ def _is_shadow(
             )
         )
     )
+
+
+def _package_member_edit(
+    path: str,
+    module: str,
+    changed: dict[str, str],
+    init_dirs: set[str],
+    always: set[str],
+    imported: set[str],
+) -> bool:
+    """A MODIFY of ``name.py`` (or ``name/__init__.py``) inside a regular package of the base whose
+    name is a standard-library name (never a pytest-family one), or is the package's own name
+    while no import is dynamic: imported as ``pkg.name``, it replaces nothing (#1948 SH1, SH2)."""
+    if changed[path] != "MODIFY":
+        return False
+    dir_path, _, leaf = path.rpartition("/")
+    is_init = leaf == "__init__.py"
+    if not (leaf == "__init__.py" or leaf.endswith(".py")) or leaf != leaf.casefold():
+        return False
+    parent = dir_path.rpartition("/")[0] if is_init else dir_path
+    if parent not in init_dirs:
+        return False
+    keys = set(_keys(module))
+    if keys & always:
+        return not keys & _ALWAYS_KEYS
+    own = not is_init and dir_path.rsplit("/", 1)[-1].casefold() == module
+    return own and "*" not in imported
 
 
 def _already_importable(
