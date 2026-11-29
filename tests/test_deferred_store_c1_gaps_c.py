@@ -13,7 +13,6 @@ from test_deferred_tests import REGRESSION
 from test_deferred_tests import project as project  # noqa: F401 - fixture
 
 import cairnwork.deferred_store as ds
-from cairnwork.deferred_store import DeferredStore
 from cairnwork.deferred_tests import TestCommitRejected as Rejected
 
 IDENT = ("-c", "user.email=t@e", "-c", "user.name=t")
@@ -130,13 +129,16 @@ def test_a_repo_without_git_dir_is_judged_with_the_store(store, tmp_path, monkey
     assert seen == [(Path(tempfile.gettempdir()), store.path)]
 
 
-def test_a_failing_scratch_init_is_ours_and_leaves_nothing(store, project, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("vanish", [False, True], ids=["real_scratch", "vanished_scratch"])
+def test_a_failing_scratch_init_is_ours_and_leaves_nothing(store, project, monkeypatch, vanish):  # noqa: F811
     seen = spy_storage(monkeypatch)
     real = ds.run_git
 
     def run(repo, *args, **kwargs):
         if args[:1] == ("init",):
-            ds.shutil.rmtree(repo)  # a vanished scratch: the cleanup must not raise
+            real(repo, *args, **kwargs)  # a real, non-empty scratch: only the cleanup removes it
+            if vanish:
+                ds.shutil.rmtree(repo)  # a vanished scratch: the cleanup must not raise
             raise ds.GitCommandError("boom")
         return real(repo, *args, **kwargs)
 
@@ -178,15 +180,19 @@ def test_a_scratch_without_a_repo_borrows_nothing(store):  # noqa: F811
     assert scratch.dir == store.path
     with scratch as path:
         assert not (path / "objects" / "info" / "alternates").exists()
-    assert isinstance(store, DeferredStore)
 
 
-def test_an_os_error_while_writing_the_alternates_removes_the_scratch(store, project, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("vanish", [False, True], ids=["real_scratch", "vanished_scratch"])
+def test_an_os_error_while_writing_the_alternates_removes_the_scratch(
+    store, project, monkeypatch, vanish
+):  # noqa: F811
     real = Path.write_text
 
     def write(self, *args, **kwargs):
         if self.name == "alternates":
-            ds.shutil.rmtree(self.parent.parent.parent)  # vanished: cleanup must not raise
+            real(self, *args, **kwargs)  # the file is written, then the disk fails
+            if vanish:
+                ds.shutil.rmtree(self.parent.parent.parent)  # vanished: cleanup must not raise
             raise OSError("disk says no")
         return real(self, *args, **kwargs)
 
@@ -197,8 +203,10 @@ def test_an_os_error_while_writing_the_alternates_removes_the_scratch(store, pro
     assert list(store.path.iterdir()) == []
 
 
-def test_leaving_a_scratch_that_is_already_gone_is_quiet(store):  # noqa: F811
+def test_leaving_a_scratch_removes_it_with_its_contents_and_twice_is_quiet(store):  # noqa: F811
     scratch = ds._Scratch(store.path, None)
     with scratch as path:
-        ds.shutil.rmtree(path)
+        (path / "stray").write_text("x")
+        assert list(store.path.iterdir()) == [path]
     assert list(store.path.iterdir()) == []
+    scratch.__exit__(None, None, None)  # already gone: still quiet

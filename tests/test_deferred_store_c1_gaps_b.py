@@ -14,7 +14,6 @@ from test_deferred_tests import REGRESSION
 from test_deferred_tests import project as project  # noqa: F401 - fixture
 
 import cairnwork.deferred_store as ds
-from cairnwork.deferred_store import DeferredStore
 from cairnwork.deferred_tests import TestCommitRejected as Rejected
 from cairnwork.gitcmd import GitCommandError
 
@@ -80,7 +79,9 @@ def test_a_head_that_is_not_a_commit_is_refused(store, project, tmp_path):  # no
     assert str(err) == "TEST_BUNDLE_SHAPE: the head is not a commit"
 
 
-def test_a_parent_that_is_not_in_the_mirror_is_refused(store, project, tmp_path):  # noqa: F811
+def test_a_parent_missing_from_an_unrelated_mirror_is_refused_as_not_on_base_or_unreadable(
+    store, project, tmp_path
+):  # noqa: F811
     _base, _sha, bundle = supplied(project, tmp_path)
     other = tmp_path / "other"
     git(tmp_path, "init", "-q", str(other))
@@ -215,4 +216,3 @@ def test_the_scratch_is_private_inside_the_store_without_templates_and_removed(
     assert "--template=" in args and "--bare" in args
     assert inits[0][0].parent == store.path or Path(args[-1]).parent == store.path
     assert [p for p in store.path.iterdir() if p.suffix != ".bundle"] == []
-    assert isinstance(store, DeferredStore)
