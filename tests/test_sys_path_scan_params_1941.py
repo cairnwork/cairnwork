@@ -27,7 +27,13 @@ PASSES = {
     "comprehension reads it": HEAD + "def f(stat):\n    return [stat for _ in range(2)]\n",
 }
 
+# A caller in a deferred test commit is never scanned, so a parameter spelled like an
+# import-sensitive module could receive that module unseen: it is not exempt.
 BLOCKS = {
+    "sensitive parameter site": "import site\n\ndef f(site):\n    return site\n",
+    "sensitive parameter importlib": "import importlib\ndef f(importlib):\n    return importlib\n",
+    "sensitive parameter runpy lambda": "import runpy\nh = lambda runpy: runpy\n",
+    "sensitive keyword-only util": "import importlib.util\n\ndef f(*, util):\n    return util\n",
     "sys parameter": "def f(sys):\n    return sys\n",
     "os parameter": "import os\n\ndef f(os):\n    return os\n",
     "os alias parameter": "import os as o\n\ndef f(o):\n    return o\n",

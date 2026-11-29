@@ -271,7 +271,7 @@ def _uses_import_system(tree: ast.AST) -> bool:
     if runners.run_in_process(nodes):
         return True
     roots |= modules | sys_names | os_names
-    own = param_reads(tree)  # reads of a function's own parameter, never the module (#1941)
+    own = param_reads(tree, _PARSE_NAMES)  # a parameter is not the module (#1941)
     return _reaches(
         nodes, sys_names, os_names, modules, roots, from_modules - modules - sys_names, own
     )

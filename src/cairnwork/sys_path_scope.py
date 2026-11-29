@@ -13,36 +13,38 @@ enclosing scope, so they are never exempt.
 from __future__ import annotations
 
 import ast
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
 
 
-def param_reads(tree: ast.AST) -> set[int]:
+def param_reads(tree: ast.AST, never: Collection[str] = ()) -> set[int]:
     """ids of ``Name`` loads, in a function body, of a name that is one of its enclosing
-    functions' parameters and is never bound again inside that function."""
+    functions' parameters and is never bound again inside that function. A parameter spelled
+    like a name in ``never`` (the import-sensitive names) is not exempt: the code that calls the
+    function may pass that very module in, and the scan cannot see the caller."""
     found: set[int] = set()
-    _visit(tree, frozenset(), found)
+    _visit(tree, frozenset(), found, frozenset(never))
     return found
 
 
-def _visit(node: ast.AST, bound: frozenset[str], found: set[int]) -> None:
+def _visit(node: ast.AST, bound: frozenset[str], found: set[int], never: frozenset[str]) -> None:
     if isinstance(node, _FUNCTIONS):
         outer = [node.args.defaults, node.args.kw_defaults, _annotations(node)]
         outer.append(getattr(node, "decorator_list", []))
         for part in outer:
             for sub in part:
                 if sub is not None:
-                    _visit(sub, bound, found)
+                    _visit(sub, bound, found, never)
         body = node.body if isinstance(node.body, list) else [node.body]
-        own = (bound | _params(node.args)) - _rebound(body)
+        own = (bound | (_params(node.args) - never)) - _rebound(body)
         for stmt in body:
-            _visit(stmt, own, found)
+            _visit(stmt, own, found, never)
         return
     if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in bound:
         found.add(id(node))
     for child in ast.iter_child_nodes(node):
-        _visit(child, bound, found)
+        _visit(child, bound, found, never)
 
 
 def _annotations(node: ast.AST) -> list[ast.expr]:
