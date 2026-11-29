@@ -10,6 +10,7 @@ documented residual left to the sandbox (docs/SECURITY.md). Kept free of imports
 from __future__ import annotations
 
 import ast
+from collections.abc import Sequence
 
 from cairnwork.candidate_alias_dynamic import has_dynamic_entry, name_in_text_position
 
@@ -22,6 +23,7 @@ STAR_PREFIX = "\0star_writer:"
 PATH_CLASS_PREFIX = "\0pathlib_class:"
 BENIGN_PREFIX = "\0benign_ref:"
 _READ_MODES = frozenset({"r", "rb", "rt", "rU"})
+PATH_INSTANCE_PREFIX = "\0pathlib_instance:"
 PATH_CLASSES = frozenset({"Path", "PurePath", "PosixPath", "WindowsPath"})
 
 WRITER_ATTRS = frozenset(
@@ -85,6 +87,7 @@ def imported_writer_names(tree: ast.Module) -> frozenset[str]:
             elif alias.name in _LOADERS and node.module in {"importlib", "builtins"}:
                 names.add(LOADER_PREFIX + bound)
     _follow_path_class_aliases(tree, names)
+    _follow_path_instances(tree, names)
     names.update(_benign_references(tree))
     return frozenset(names)
 
@@ -170,6 +173,38 @@ def _follow_path_class_aliases(tree: ast.AST, names: set[str]) -> None:
             return
 
 
+def _is_path_instance_value(node: ast.AST, names: set[str]) -> bool:
+    """``Path('x')``, ``p / 'y'``, ``q`` where ``q`` already holds a Path instance."""
+    if isinstance(node, ast.Call):
+        return _is_path_class_value(node.func, names)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        return _is_path_instance_value(node.left, names)
+    return isinstance(node, ast.Name) and PATH_INSTANCE_PREFIX + node.id in names
+
+
+def _follow_path_instances(tree: ast.AST, names: set[str]) -> None:
+    """A name that is ever bound to a Path instance counts as one at every use (fail closed:
+    one Path binding among several is enough), so ``w = p.open; w('w')`` is seen as a write."""
+    while True:
+        before = len(names)
+        for node in ast.walk(tree):
+            targets: Sequence[ast.expr]
+            if isinstance(node, ast.Assign):
+                targets, value = node.targets, node.value
+            elif isinstance(node, ast.AnnAssign) and node.value is not None:
+                targets, value = [node.target], node.value
+            elif isinstance(node, ast.NamedExpr):
+                targets, value = [node.target], node.value
+            else:
+                continue
+            if _is_path_instance_value(value, names):
+                names.update(
+                    PATH_INSTANCE_PREFIX + t.id for t in targets if isinstance(t, ast.Name)
+                )
+        if len(names) == before:
+            return
+
+
 def _resolved(name: str, modules: dict[str, str]) -> str | None:
     value = modules.get(name)
     return None if value is None else value.removeprefix(LEGACY_PREFIX)
@@ -185,7 +220,7 @@ def _path_class(node: ast.AST, modules: dict[str, str], names: frozenset[str]) -
     if isinstance(node, ast.Call):
         return _path_class(node.func, modules, names)
     if isinstance(node, ast.Name):
-        return PATH_CLASS_PREFIX + node.id in names
+        return PATH_CLASS_PREFIX + node.id in names or PATH_INSTANCE_PREFIX + node.id in names
     return (
         isinstance(node, ast.Attribute)
         and node.attr in PATH_CLASSES

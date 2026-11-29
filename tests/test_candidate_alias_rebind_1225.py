@@ -8,6 +8,30 @@ from cairnwork.candidate_alias import runtime_shadow_added
 
 
 @pytest.mark.parametrize(
+    "body",
+    [
+        "p = Path('f')\nw = p.open\nw('w')\n",
+        "p = Path('f')\nq = p\nw = q.open\nw('w')\n",
+        "p = Path('d') / 'f'\nw = p.open\nw('w')\n",
+        "p = Path('f')\np = 3\nw = p.open\nw('w')\n",
+        "w = Path('f').open\nw('w')\n",
+    ],
+)
+def test_path_instance_open_taken_as_value_beside_path_edit_is_refused(body):
+    source = (
+        "import sys\nfrom pathlib import Path\n" + body + "sys.path.insert(0, 'd')\n"
+    ).encode()
+    assert runtime_shadow_added(None, source) is True
+
+
+def test_untracked_open_via_alias_still_accepted():
+    source = (
+        b"import sys\nfrom pathlib import Path\nw = client.open\nw('w')\nsys.path.insert(0, 'd')\n"
+    )
+    assert runtime_shadow_added(None, source) is False
+
+
+@pytest.mark.parametrize(
     "snippet",
     [
         "from pathlib import Path\nimport gzip as p\np = Path('m.py')\np.open(m)",
