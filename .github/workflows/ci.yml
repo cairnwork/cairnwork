@@ -157,8 +157,9 @@ jobs:
     name: test-macos-shard (${{ matrix.shard }})
     needs: docs-only
     # !cancelled(): a failed or skipped docs-only job must not skip the shards; only an explicit
-    # docs_only == 'true' does (fail closed: unclear means the shards run).
-    if: ${{ !cancelled() && needs.docs-only.outputs.docs_only != 'true' && (github.event_name == 'pull_request' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) }}
+    # docs_only == 'true' from a docs-only job that itself succeeded does (fail closed: unclear
+    # means the shards run).
+    if: ${{ !cancelled() && (needs.docs-only.result != 'success' || needs.docs-only.outputs.docs_only != 'true') && (github.event_name == 'pull_request' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) }}
     strategy:
       fail-fast: false
       matrix:
@@ -304,6 +305,7 @@ jobs:
         env:
           DOCS_ONLY: ${{ needs.docs-only.outputs.docs_only }}
           SHARD_RESULT: ${{ needs.test-macos-shard.result }}
+          DOCS_RESULT: ${{ needs.docs-only.result }}
         run: python3 -I scripts/ci/docs_only.py gate
 
   # A red full macOS run (nightly or manual dispatch) must not be silent (Issue #1684): one open

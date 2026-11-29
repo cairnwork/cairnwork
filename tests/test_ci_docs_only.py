@@ -166,15 +166,31 @@ GATE_TABLE = [
 
 @pytest.mark.parametrize("docs,shard,expected", GATE_TABLE)
 def test_the_aggregate_gate_table(docs: str, shard: str, expected: bool) -> None:
-    assert d.gate(docs, shard) is expected
+    assert d.gate(docs, shard, "success") is expected
     proc = subprocess.run(
         [sys.executable, "-I", str(ROOT / "scripts/ci/docs_only.py"), "gate"],
-        env={"DOCS_ONLY": docs, "SHARD_RESULT": shard},
+        env={"DOCS_ONLY": docs, "SHARD_RESULT": shard, "DOCS_RESULT": "success"},
         capture_output=True,
         text=True,
         timeout=60,
     )
     assert proc.returncode == (0 if expected else 1)
+
+
+# A docs-only job that did not finish successfully cannot vouch for "true" (review round 2 of #1953:
+# an output written before a later failure must not skip the shards).
+@pytest.mark.parametrize("docs_result", ["failure", "cancelled", "skipped", "", "unexpected"])
+def test_an_unsuccessful_classifier_job_never_passes_a_skip(docs_result: str) -> None:
+    assert d.gate("true", "skipped", docs_result) is False
+    assert d.gate("true", "success", docs_result) is True
+    proc = subprocess.run(
+        [sys.executable, "-I", str(ROOT / "scripts/ci/docs_only.py"), "gate"],
+        env={"DOCS_ONLY": "true", "SHARD_RESULT": "skipped", "DOCS_RESULT": docs_result},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert proc.returncode == 1
 
 
 def job(name: str) -> str:
@@ -194,13 +210,17 @@ def test_the_workflow_wiring_is_pinned() -> None:
     assert "gh api" not in docs and "pull-requests" not in docs and "pulls/" not in docs
     shard = job("test-macos-shard")
     assert "    needs: docs-only\n" in shard
-    assert "!cancelled() && needs.docs-only.outputs.docs_only != 'true'" in shard
+    assert "!cancelled() && (needs.docs-only.result != 'success' ||" in shard
+    assert "needs.docs-only.outputs.docs_only != 'true')" in shard
     agg = job("test-macos")
     assert "    needs: [docs-only, test-macos-shard]\n" in agg
     assert "    if: ${{ always() &&" in agg
     # the exact env lines: a `|| 'true'` default on DOCS_ONLY would fail open in a cancelled run
     assert "          DOCS_ONLY: ${{ needs.docs-only.outputs.docs_only }}\n" in agg
     assert "          SHARD_RESULT: ${{ needs.test-macos-shard.result }}\n" in agg
+    assert "          DOCS_RESULT: ${{ needs.docs-only.result }}\n" in agg
     assert "        run: python3 -I scripts/ci/docs_only.py gate\n" in agg
-    assert agg.count("${{") == 3  # the if line and the two env lines; nothing else is interpolated
+    assert (
+        agg.count("${{") == 4
+    )  # the if line and the three env lines; nothing else is interpolated
     assert 'test "$RESULT" = success' not in CI

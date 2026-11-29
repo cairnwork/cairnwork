@@ -11,7 +11,7 @@ shell, and the only name ever printed is escaped so a ``::`` or ``##[`` line can
 workflow command.
 
     docs_only.py classify   run in the checkout; env: EVENT, GITHUB_SHA; writes GITHUB_OUTPUT
-    docs_only.py gate       env: DOCS_ONLY, SHARD_RESULT; exit 0 = pass, 1 = fail
+    docs_only.py gate       env: DOCS_ONLY, DOCS_RESULT, SHARD_RESULT; exit 0 = pass, 1 = fail
 """
 
 from __future__ import annotations
@@ -144,9 +144,12 @@ def classify(env: dict[str, str]) -> bool:
     return True
 
 
-def gate(docs: str, shard_result: str) -> bool:
-    """The required aggregate passes in exactly two cases; everything else is red."""
-    if docs == "true" and shard_result == "skipped":
+def gate(docs: str, shard_result: str, docs_result: str) -> bool:
+    """The required aggregate passes in exactly two cases; everything else is red.
+
+    A skip is vouched for only by a docs-only job that finished successfully.
+    """
+    if docs == "true" and docs_result == "success" and shard_result == "skipped":
         return True
     return shard_result == "success"
 
@@ -161,8 +164,12 @@ def main(argv: list[str]) -> int:
         return 0
     if len(argv) == 2 and argv[1] == "gate":
         docs, shard = os.environ.get("DOCS_ONLY", ""), os.environ.get("SHARD_RESULT", "")
-        ok = gate(docs, shard)
-        print(f"docs_only={ascii(docs)} shard_result={ascii(shard)} -> {'pass' if ok else 'FAIL'}")
+        docs_result = os.environ.get("DOCS_RESULT", "")
+        ok = gate(docs, shard, docs_result)
+        print(
+            f"docs_only={ascii(docs)} docs_job={ascii(docs_result)} "
+            f"shard_result={ascii(shard)} -> {'pass' if ok else 'FAIL'}"
+        )
         return 0 if ok else 1
     print(__doc__)
     return 2
