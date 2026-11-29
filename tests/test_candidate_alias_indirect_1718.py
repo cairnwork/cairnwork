@@ -132,6 +132,16 @@ _PATH_PREFIX = "import sys\nsys.path.insert(0,'deep')\n"
         "import pathlib\nA = pathlib.Path\nw = A.write_bytes",
         "from pathlib import Path\nA = Path\nw = getattr(A, 'write_text')",
         "from pathlib import Path\nA: type = Path\nw = A.touch",
+        "from pathlib import Path\nA, = (Path,)\nw = A.write_text",
+        "from pathlib import Path\n(A, B) = (Path, 1)\nw = A.write_bytes",
+        "from pathlib import Path\nfor A in (Path,):\n    w = A.touch",
+        "from pathlib import Path\nA = [Path][0]\nw = A.write_text",
+        "from pathlib import Path\nA = Path if 1 else None\nw = A.write_text",
+        "import pathlib\nA = getattr(pathlib, 'Path')\nw = A.write_text",
+        "from pathlib import Path\nA = (Path)\nw = getattr(A, 'write_bytes')",
+        "def f(cls):\n    return cls.write_text",
+        "w = obj.write_text",
+        "from pathlib import Path\nA = 3\nw = A.write_text",
     ],
 )
 def test_a_pathlib_method_used_as_a_value_is_flagged(shape):
@@ -147,7 +157,6 @@ def test_a_pathlib_method_used_as_a_value_is_flagged(shape):
         "from pathlib import Path\nPath('data.txt').open()",
         "from pathlib import Path\ng = getattr(Path, 'read_text')",
         "from pathlib import Path\nA = Path\nw = A.read_text",
-        "from pathlib import Path\nA = 3\nw = A.write_text",
     ],
 )
 def test_pathlib_reads_are_not_flagged(shape):

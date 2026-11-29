@@ -166,6 +166,10 @@ def _reflects_module(call: ast.Call, modules: dict[str, str], names: frozenset[s
         or _path_class(target, modules, names)
         or (isinstance(target, ast.Call) and _loads_writer_module(target, names))
     )
+    if func.id == "getattr" and len(call.args) > 1:
+        name = call.args[1]
+        if isinstance(name, ast.Constant) and name.value in WRITER_ATTRS | {"open"}:
+            return True  # ``getattr(<anything>, 'write_text')``
     if not on_module:
         return False
     if func.id in {"setattr", "delattr", "vars"}:
@@ -188,10 +192,10 @@ def _writer_value(node: ast.AST, modules: dict[str, str], names: frozenset[str])
         node.attr == "__dict__" and _module_name(node.value, modules, names)
     ):
         return True
-    if _path_class(node.value, modules, names):
-        return node.attr in WRITER_ATTRS | {"open"}
     if not _module_name(node.value, modules, names):
-        return False
+        # Any other receiver (Path, an alias of it, an instance, an unpacked name): the receiver
+        # is not tracked, the writer attribute name alone is enough.
+        return node.attr in WRITER_ATTRS | {"open"}
     assert isinstance(node.value, ast.Name)
     module = _resolved(node.value.id, modules) or AMBIGUOUS
     if node.attr in WRITER_ATTRS | OPENER_ATTRS:
