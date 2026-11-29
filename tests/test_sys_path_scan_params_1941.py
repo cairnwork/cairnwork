@@ -34,6 +34,22 @@ BLOCKS = {
     "sensitive parameter importlib": "import importlib\ndef f(importlib):\n    return importlib\n",
     "sensitive parameter runpy lambda": "import runpy\nh = lambda runpy: runpy\n",
     "sensitive keyword-only util": "import importlib.util\n\ndef f(*, util):\n    return util\n",
+    # The import alone is quiet for these names; only excluding the parameter keeps it flagged.
+    "quiet import, sensitive parameter logging": (
+        "import logging\ndef f(logging):\n    return logging\n"
+    ),
+    "quiet import, sensitive parameter unittest": (
+        "import unittest\ndef f(unittest):\n    return unittest\n"
+    ),
+    "quiet import, sensitive parameter pytest": (
+        "import pytest\ndef f(pytest):\n    return pytest\n"
+    ),
+    "quiet import, sensitive parameter concurrent": (
+        "import concurrent\nh = lambda concurrent: concurrent\n"
+    ),
+    "quiet import, sensitive parameter _pytest": (
+        "import _pytest\ndef f(*, _pytest):\n    return _pytest\n"
+    ),
     "sys parameter": "def f(sys):\n    return sys\n",
     "os parameter": "import os\n\ndef f(os):\n    return os\n",
     "os alias parameter": "import os as o\n\ndef f(o):\n    return o\n",
@@ -87,3 +103,8 @@ def test_bare_read_of_own_parameter_is_not_a_module_use(name: str) -> None:
 @pytest.mark.parametrize("name", list(BLOCKS))
 def test_every_other_use_of_the_module_name_is_still_flagged(name: str) -> None:
     assert scan_sys_path_blob(BLOCKS[name].encode()) is True
+
+
+@pytest.mark.parametrize("name", ["logging", "unittest", "pytest", "concurrent", "_pytest"])
+def test_the_import_alone_is_quiet_so_the_exclusion_is_what_flags_the_parameter(name: str) -> None:
+    assert scan_sys_path_blob(f"import {name}\n".encode()) is False
