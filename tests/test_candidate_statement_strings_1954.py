@@ -1,0 +1,142 @@
+"""Issue #1954 (M1 of #1948): machinery words inside prose strings, docstrings and plain
+comparisons are not machinery; code, string-built names and strings handed to an API still are.
+
+Every case commits a base file with an import-system signal (``import inspect``), then a
+candidate that adds the given source (synthetic repos only). HONEST edits must be accepted;
+ATTACKS must stay refused; PINNED are honest-looking edits that stay refused because #1779's
+tests pin them (whole-word names in identifiers and strings).
+"""
+
+import pytest
+from conftest import git
+
+from cairnwork.candidate_sys_path import refuse_new_sys_path_mutation
+from cairnwork.workspace import CandidateRejected
+
+HEAD = "import re\nimport inspect\n\n"
+TAIL = "def f():\n    pass\n"
+NAME = "pkg/mod.py"
+BLOCKED = "CANDIDATE_SYS_PATH_MUTATION"
+
+
+def _verdict(tmp_path, base_extra, added):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q")
+    git(repo, "config", "user.email", "a@b")
+    git(repo, "config", "user.name", "a")
+    (repo / "pkg").mkdir()
+    (repo / "pkg/__init__.py").write_text("")
+    base_text = HEAD + base_extra + TAIL
+    (repo / NAME).write_text(base_text)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "base")
+    base = git(repo, "rev-parse", "HEAD")
+    (repo / NAME).write_text(base_text + added)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "candidate")
+    cand = git(repo, "rev-parse", "HEAD")
+    try:
+        refuse_new_sys_path_mutation(repo, base, cand, [NAME])
+    except CandidateRejected as err:
+        return err.code
+    return None
+
+
+HONEST = [
+    # S1: docstring text that merely contains a word
+    ("", 'def g(x):\n    """executable-safe helper"""\n    return x\n'),
+    # S4: a prose string, as a return value, an assignment, a call argument and an f-string
+    ("", 'def g(x):\n    return "discovered %d" % x\n'),
+    ("", 'msg = "discovered %d"\n'),
+    ("", 'def g(n):\n    log.info("discovered %d", n)\n'),
+    ("", 'def g(n):\n    print(f"discovered {n} items")\n'),
+    # S11
+    ("", 'def g(n):\n    raise ValueError("setenv failed for %s" % n)\n'),
+    ("", 'err = "setenv failed"\n'),
+    # S6: a bare name compared with or assigned
+    ("", 'kind = "builtins"\n'),
+    ("", 'def g(k):\n    return k.__module__ == "builtins"\n'),
+    ("", 'def g(k):\n    return k in ("builtins", "discover")\n'),
+    # S3 / M1d: an instance reading or updating its own __dict__
+    ("", "class K:\n    def g(self):\n        return dict(self.__dict__)\n"),
+    ("", "class K:\n    @classmethod\n    def g(cls):\n        return list(cls.__dict__)\n"),
+    # DIAG: docstrings that name importlib / pytest_plugins, module, def and class level
+    ("", 'def n():\n    """pytest_plugins and importlib"""\n    return 1\n'),
+    ("", '"""importlib and pytest_plugins notes"""\n'),
+    ("", 'class K:\n    """Uses importlib, sys.modules and __import__ in prose."""\n    x = 1\n'),
+    ("", 'def g():\n    """we compile and eval the rules"""\n    return 1\n'),
+    ("", 'def g():\n    x = 1\n    "discover the sys.modules"\n    return x\n'),
+    # a def whose docstring names importlib is not a machinery def, so calling it is fine
+    ("def helper():\n    '''uses importlib'''\n    return 1\n", "v = helper()\n"),
+]
+
+ATTACKS = [
+    ("import sys\n", "sys.modules['re'] = object()\n"),
+    ("import sys\n", 'sys.modules["x"] = m\n'),
+    ("import sys\n", "sys.modules[name] = m\n"),
+    ("import sys\n", "sys.modules.update({'x': m})\n"),
+    ("import sys\n", "sys.modules.setdefault('x', m)\n"),
+    ("import sys\n", "sys.modules.pop('x')\n"),
+    ("import sys\n", "del sys.modules['x']\n"),
+    ("", "exec(compile(src, 'f', 'exec'))\n"),
+    ("", "import builtins\nbuiltins.__import__ = hook\n"),
+    ("import sys\n", "def h():\n    return getattr(sys, 'mod' + 'ules')\n"),
+    ("import sys\n", "def h():\n    return getattr(sys, 'mod' 'ules')\n"),
+    ("import sys\n", 'def h():\n    return getattr(sys, "modules")\n'),
+    ("import sys\n", "setattr(sys, 'mod' + 'ules', d)\n"),
+    ("import importlib\n", "m = importlib.import_module('x')\n"),
+    ("import importlib\n", "from importlib import import_module\nm = import_module('x')\n"),
+    ("", "m = __import__('x')\n"),
+    ("", "from unittest import mock\nmock.patch.dict('sys.modules', {'x': m})\n"),
+    ("", "from unittest.mock import patch\nwith patch.dict('sys.modules', {'x': m}):\n    pass\n"),
+    ("", "def t(mocker):\n    mocker.patch.dict('sys.modules', {'x': 1})\n"),
+    ("", "from unittest.mock import patch\np = patch('importlib.import_module')\n"),
+    ("import importlib\n", "importlib.reload(m)\n"),
+    ("", "from importlib import reload\nreload(m)\n"),
+    ("", "def t(py):\n    py.makepyfile('import sys; sys.modules[1] = 2')\n"),
+    ("", "def t(py):\n    py.makepyfile('import importlib\\nimportlib.import_module(x)')\n"),
+    ("", "def g(n):\n    log.info('sys.modules is empty for %s', n)\n"),
+    # whole-word names in strings stay pinned (#1779): assignments, arguments, split targets
+    ("", "n = 'exec'\n"),
+    ("", "msg = 'cache.pickle'\n"),
+    ("", "T = 'marshal:loads'\n"),
+    ("", "def g(s):\n    s.append('exec')\n"),
+    ("", "def g(s):\n    s.append('marshal:loads')\n"),
+    ("", "def g(s):\n    s.append(b'cache.pickle')\n"),
+    ("", "T = 'x/exec'\n"),
+    ("", "log = 'failed to compile the rules'\n"),
+    # an own __dict__ pass does not cover a store, another receiver, or builtins
+    ("", "class K:\n    def g(self, o):\n        self.__dict__ = o\n"),
+    ("", "class K:\n    def g(self, o):\n        self.__dict__.update(o)\n"),
+    ("", "class K:\n    def g(self):\n        self.__dict__['k'] = 1\n"),
+    ("", "class K:\n    def g(self):\n        self = sys\n        return dict(self.__dict__)\n"),
+    ("", "def g(x, self):\n    return dict(self.__dict__)\n"),
+    ("", "import sys\nsys.__dict__['x'] = 1\n"),
+    ("", "def g(o):\n    return dict(o.__dict__)\n"),
+    ("", "import builtins\nbuiltins.__dict__['ex' + 'ec'](s)\n"),
+]
+
+PINNED = [
+    ("", "p = compile_pattern(x)\n"),  # S2
+    ("", "d = obj.get_vars()\n"),  # S8
+    ("", "v = cfg.globals_cfg\n"),  # S9
+    ("", "def g(m):\n    return m == 'eval'\n\ndef h():\n    return 'eval'\n"),  # S5
+    ("", "def g(m):\n    m.append('pickle')\n"),  # S14
+    ("", 'def g():\n    """importlib notes"""\n    return 1\n\nmode = "eval"\n'),  # M1e
+]
+
+
+@pytest.mark.parametrize(("base_extra", "added"), HONEST)
+def test_honest_edit_with_a_word_in_prose_is_not_refused(tmp_path, base_extra, added):
+    assert _verdict(tmp_path, base_extra, added) is None
+
+
+@pytest.mark.parametrize(("base_extra", "added"), ATTACKS)
+def test_machinery_in_code_or_as_a_target_string_stays_refused(tmp_path, base_extra, added):
+    assert _verdict(tmp_path, base_extra, added) == BLOCKED
+
+
+@pytest.mark.parametrize(("base_extra", "added"), PINNED)
+def test_whole_word_names_stay_refused_as_pinned_by_1779(tmp_path, base_extra, added):
+    assert _verdict(tmp_path, base_extra, added) == BLOCKED

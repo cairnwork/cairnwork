@@ -21,7 +21,12 @@ import name) is split into snake_case and camelCase words and hits when any word
 attribute with such a word hits whatever its receiver is, except the fixed pairs in ``SAFE_ATTRS``
 (``re.compile``) when the file imports the module plainly, never rebinds that name, and the change
 adds no module of that name. A string hits when a component split on any non-identifier character
-is one of the words. Every other word keeps the substring match.
+is one of the words. Every other word keeps the substring match, on the code and on strings
+that can act (#1954): a docstring or bare string statement names nothing; a string that is a
+comparison operand or an assignment value, or plain prose (blanks, no code punctuation, no import
+statement), is not matched for substring words unless it holds a dotted one (``sys.modules``).
+Whole-word strings, string arguments and string-built names stay hot. A read of ``self.__dict__``
+or ``cls.__dict__`` is no hit when the file never rebinds the name and the read is not a receiver.
 """
 
 from __future__ import annotations
@@ -32,6 +37,8 @@ import re
 from collections import Counter
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
+
+from cairnwork.candidate_statement_text import bare_strings, has_word, sub_hit
 
 _BLOCKS = ("body", "orelse", "finalbody", "handlers", "cases")
 _DEFS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
@@ -57,18 +64,23 @@ class _Words:
     sub: tuple[bytes, ...]
     exact: frozenset[str]
     safe: Mapping[str, str]
+    own: frozenset[str] = frozenset()  # self/cls names whose __dict__ read is no hit
 
     @classmethod
-    def make(cls, words: tuple[bytes, ...], safe: Mapping[str, str]) -> _Words:
+    def make(
+        cls, words: tuple[bytes, ...], safe: Mapping[str, str], own: frozenset[str] = frozenset()
+    ) -> _Words:
         names = [word.decode() for word in words]
         return cls(
             tuple(w for w, n in zip(words, names, strict=True) if n not in _EXACT),
             frozenset(n for n in names if n in _EXACT),
             safe,
+            own,
         )
 
     def without(self, *dropped: bytes) -> _Words:
-        return _Words(tuple(w for w in self.sub if w not in dropped), self.exact, self.safe)
+        sub = tuple(w for w in self.sub if w not in dropped)
+        return _Words(sub, self.exact, self.safe, self.own)
 
 
 def machinery_changed(
@@ -107,10 +119,11 @@ def _hot_statements(
     try:
         tree = ast.parse(data)
         safe = _safe_roots(tree, shadowed)
-        hot_names = _hot_defs(tree, _Words.make(reach, safe))
+        own = _own_names(tree)
+        hot_names = _hot_defs(tree, _Words.make(reach, safe, own))
         found: Counter[Key] = Counter()
         hot: set[Key] = set()
-        _visit(list(tree.body), "", _Words.make(words, safe), hot_names, denylist, found, hot)
+        _visit(list(tree.body), "", _Words.make(words, safe, own), hot_names, denylist, found, hot)
     except _PARSE_ERRORS:
         return None
     return found, hot
@@ -258,25 +271,43 @@ def _names(node: ast.AST) -> set[str]:
     return found
 
 
-def _has_word(text: str, words: tuple[bytes, ...]) -> bool:
-    raw = text.encode("utf-8", "surrogatepass")
-    return any(word in raw for word in words)
-
-
 def _hit(node: ast.AST, words: _Words) -> bool:
-    """Substring words match the unparsed text as before; whole-word words match by AST form."""
-    if _has_word(ast.unparse(node), words.sub):
+    """Substring words match the unparsed code as before (strings that name nothing blanked);
+    whole-word words match by AST form."""
+    if has_word(ast.unparse(node), words.sub) and sub_hit(node, words.sub, words.own):
         return True
+    docs = bare_strings(node)
     for sub in ast.walk(node):
         if isinstance(sub, ast.Constant):
-            if isinstance(sub.value, (str, bytes)) and _string_hit(sub.value, words.exact):
-                return True
+            if isinstance(sub.value, (str, bytes)) and id(sub) not in docs:
+                if _string_hit(sub.value, words.exact):
+                    return True
         elif isinstance(sub, ast.Attribute):
             if _word_hit(sub.attr, words.exact) and not _safe_read(sub, words.safe):
                 return True
         elif any(_word_hit(name, words.exact) for name in _identifiers(sub)):
             return True
     return False
+
+
+def _own_names(tree: ast.Module) -> frozenset[str]:
+    """``self`` and ``cls`` when the file only ever binds them as a def's first parameter."""
+    firsts = {
+        id(arg)
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        for arg in [*node.args.posonlyargs, *node.args.args][:1]
+    }
+    names = {"self", "cls"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.arg):
+            if id(node) not in firsts:
+                names.discard(node.arg)
+        elif isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
+            names.discard(node.id)
+        else:
+            names.difference_update(_bound_identifiers(node))
+    return frozenset(names)
 
 
 def _word_hit(identifier: str, exact: frozenset[str]) -> bool:
