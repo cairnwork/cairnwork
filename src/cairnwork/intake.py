@@ -73,6 +73,18 @@ from cairnwork_protocol.http import CoreHttpError, check_core_url, http_core_ver
 _spawn = subprocess.Popen  # replaced in tests
 
 
+def require_dir(path: Any, code: str, what: str) -> None:
+    """Refuse unless ``path`` is a directory; an unreadable one says why (#1844)."""
+    try:
+        found = present.is_dir(path)
+    except OSError as exc:
+        raise IntakeRefused(
+            code, f"cannot look for the {what} {shown(str(path))}: {shown(exc.strerror or exc)}"
+        ) from exc
+    if not found:
+        raise IntakeRefused(code, f"{what} {shown(str(path))} does not exist")
+
+
 @dataclass(frozen=True)
 class Intake:
     state: Path
@@ -244,8 +256,7 @@ class Intake:
         check_submitted_paths(task, check_task(task, verifier_python=python))
         mirror, source = config["mirror"], task.repo  # a bad config is refused here, not by runner
         if mirror:  # the task is bound to Cairnwork's own repository, whatever the caller's
-            if not Path(mirror).is_dir():
-                raise IntakeRefused("BAD_CONFIG", f"mirror {mirror} does not exist")
+            require_dir(mirror, "BAD_CONFIG", "mirror")
             verify_single_branch(Path(mirror))
             payload = {**payload, "repo": mirror}
             task = task_from_payload(payload, task.test_roots, self.test_store(), task.import_paths)
@@ -359,8 +370,7 @@ class Intake:
 
     def in_flight(self) -> dict[str, Any]:
         """A missing state directory is an error, not "nothing in flight" (fail closed)."""
-        if not self.state.is_dir():
-            raise IntakeRefused("BAD_STATE", f"{self.state} does not exist")
+        require_dir(self.state, "BAD_STATE", "state directory")
         try:
             has_ledger = present.exists(self.state / "ownership.sqlite")  # #1823
         except OSError as exc:
