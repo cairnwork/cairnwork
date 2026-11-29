@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 from fixture_tree import world_dir
+from open_path_modes import open_path, restore
 
 from cairnwork.mask_recheck import MaskChanged, guard
 from cairnwork.verifier_account import VerifierAccount
@@ -109,15 +110,41 @@ def _account_run(base: Path, argv: list[str], text: str = "") -> subprocess.Comp
         )
 
 
+def _block(closed: str) -> list[str]:
+    return ["--perms", "0555", "--tmpfs", closed]
+
+
+def _find(lines: list[str], block: list[str]) -> int:
+    return next((i for i in range(len(lines)) if lines[i : i + len(block)] == block), -1)
+
+
 @pytest.mark.verifier_account
-def test_account_run_starts_without_the_mask_and_cannot_read_owner_credentials(account_tree):
-    """Verifier account (other uid, cannot enter the owner's 0700 home): no mask flag for the
-    unreachable socket, the run starts, and the owner's 0600 credential stays unreadable."""
+def test_account_run_hides_the_unreachable_socket_and_cannot_read_owner_credentials(account_tree):
+    """Verifier account (other uid, cannot enter the owner's 0700 home): the socket gets no
+    /dev/null mask but its closed directory a read-only tmpfs (#1472), the run starts, the socket
+    is not visible inside, and the owner's 0600 credential stays unreadable."""
     base, rd, cred = account_tree
     policy = bwrap.BACKEND.policy((), (), home=base / "home", mask_home_credentials=False)
-    assert str(rd / "docker.sock") not in policy.text.splitlines()
-    started = _account_run(base, ["/bin/true"])
+    lines = policy.text.splitlines()
+    closed = bwrap.first_unreachable_dir(os.path.realpath(rd))
+    assert closed
+    assert str(rd / "docker.sock") not in lines
+    assert _find(lines, _block(closed)) >= 0
+    started = _account_run(base, ["/bin/true"], policy.text)
     assert started.returncode == 0, started.stderr.decode(errors="replace")
+    # The #1472 race: the modes open after the policy was built; the tmpfs must still hide it.
+    sock_path = str(rd / "docker.sock")
+    probe = ["/bin/sh", "-c", 'test -d "$1" && ! test -e "$2"', "sh", closed, sock_path]
+    without = lines[: _find(lines, _block(closed))] + lines[_find(lines, _block(closed)) + 4 :]
+    saved = open_path(base, Path(os.path.realpath(rd)), Path(closed))
+    try:
+        seen = _account_run(base, probe, policy.text)
+        control = _account_run(base, ["/usr/bin/test", "-e", sock_path], "\n".join(without))
+    finally:
+        restore(saved)
+    assert seen.returncode == 0, seen.stderr.decode(errors="replace")
+    # Same state without the tmpfs block (main's policy): the opened socket is visible.
+    assert control.returncode == 0, control.stderr.decode(errors="replace")
     read = _account_run(base, ["/bin/cat", str(cred)])
     assert read.returncode != 0
     assert b"owner-secret" not in read.stdout + read.stderr
@@ -125,21 +152,27 @@ def test_account_run_starts_without_the_mask_and_cannot_read_owner_credentials(a
 
 @pytest.mark.verifier_account
 def test_account_run_fails_with_the_unreachable_mask(account_tree, monkeypatch):
-    """Control for the test above: forcing the reach rule to True for the socket's directory only
-    makes the account path emit that one mask (nothing else changes), and then the run fails at
+    """Control for the test above: forcing the reach rule to "open" for the socket's directory
+    swaps the tmpfs for that one /dev/null mask (nothing else changes), and then the run fails at
     mount on the socket."""
     base, rd, _cred = account_tree
     honest = bwrap.BACKEND.policy((), (), home=base / "home", mask_home_credentials=False)
-    socket_dir, real_reach = os.path.realpath(rd), bwrap.account_may_traverse
+    socket_dir, real_reach = os.path.realpath(rd), bwrap.first_unreachable_dir
+    closed = real_reach(socket_dir)
+    assert closed
     monkeypatch.setattr(
-        bwrap, "account_may_traverse", lambda path: path == socket_dir or real_reach(path)
+        bwrap,
+        "first_unreachable_dir",
+        lambda path: None if path == socket_dir else real_reach(path),
     )
     policy = bwrap.BACKEND.policy((), (), home=base / "home", mask_home_credentials=False)
-    lines = policy.text.splitlines()
+    lines, base_lines = policy.text.splitlines(), honest.text.splitlines()
     mask = ["--ro-bind", "/dev/null", str(rd / "docker.sock")]
     at = next((i for i in range(len(lines)) if lines[i : i + 3] == mask), -1)
     assert at >= 0, policy.text
-    assert lines[:at] + lines[at + 3 :] == honest.text.splitlines()  # only the socket mask added
+    tmp = _find(base_lines, _block(closed))  # the socket's own block
+    assert tmp >= 0
+    assert lines[:at] + lines[at + 3 :] == base_lines[:tmp] + base_lines[tmp + 4 :]
     failed = _account_run(base, ["/bin/true"], policy.text)
     assert failed.returncode != 0
     assert b"docker.sock" in failed.stderr, failed.stderr.decode(errors="replace")

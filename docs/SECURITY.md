@@ -195,8 +195,11 @@ Candidate code runs confined by an OS sandbox; when no working backend exists no
       (Rancher Desktop, Colima), and that real target is what gets masked.
       On the dedicated-account path (`mask_home_credentials=False`) a socket whose real path the
       account cannot enter by the `bwrap_reach` rule is not masked (#482): the account cannot
-      connect to it, and a bind there would fail the run with EPERM. If that rule is wrong for
-      the host, such a socket stays unmasked.
+      connect to it, and a bind there would fail the run with EPERM. Instead the first directory
+      on its path the account cannot enter is hidden by an empty read-only tmpfs (#1472), so a
+      mode change after the check cannot open the socket. It stays unmasked only when no such
+      directory can be named (a link or stat error) or when that directory is or holds a read or
+      write root. The mount uses bubblewrap's --perms; a bubblewrap too old to accept it fails the run closed, and the minimum version is not checked.
 
   Only paths that exist are masked. Write roots that are `/`, a system or temp directory, `$HOME`
   or an ancestor of `$HOME` are refused.
