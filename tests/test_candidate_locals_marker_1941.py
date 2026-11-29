@@ -19,9 +19,6 @@ HEADER = "import os\nimport stat\n\n"
 SIGNAL_CLASS = (
     "class Entry:\n    def __init__(self, stat):\n        self._stat: os.stat_result = stat\n"
 )
-QUIET_CLASS = "class Entry:\n    def __init__(self, st):\n        self._st = st\n"
-NORM = "def norm(p):\n    if p.startswith('./'):\n        p = p[2:]\n    return p\n"
-NORM_FIXED = NORM.replace("if p.startswith", "while p.startswith")
 TEST_N = "from pkg.util import norm\n\ndef test_n():\n    assert norm('././a') == 'a'\n"
 DUP = {"tests/util.py": "X = 1\n", "tests/test_01_util.py": "def test_a():\n    pass\n"}
 
@@ -67,10 +64,6 @@ def verdict(
     return "ACCEPTED"
 
 
-def _util(klass: str, body: str) -> str:
-    return HEADER + klass + "\n\n" + body
-
-
 V_BASE = (
     "import ast\nimport os\nimport stat\n\n" + SIGNAL_CLASS + "\nclass V(ast.NodeVisitor):\n"
     "    def __init__(self):\n        self.stack = []\n"
@@ -78,12 +71,16 @@ V_BASE = (
 V_TEST = {"tests/test_v.py": "from pkg.v import V\n\ndef test_v():\n    assert V().stack == []\n"}
 
 
-def _visitor(literal: str) -> str:
+def _visitor_stmt(stmt: str) -> str:
     return (
         V_BASE
         + "\n    def visit_GeneratorExp(self, node):\n"
-        + f"        self.stack.append({literal!r})\n        self.generic_visit(node)\n"
+        + f"        {stmt}\n        self.generic_visit(node)\n"
     )
+
+
+def _visitor(literal: str) -> str:
+    return _visitor_stmt(f"self.stack.append({literal!r})")
 
 
 @pytest.mark.parametrize("literal", ["<locals>", "<genexpr>", "f.<locals>.g"])
@@ -95,29 +92,45 @@ def test_qualname_marker_string_is_not_a_machinery_hit(literal: str) -> None:
 
 
 # --- what stays refused ------------------------------------------------------------
+# The harness above has a signal file and no same-name test file, so the only reason left to
+# refuse is a machinery hit in the added line; a clean edit in it is accepted.
+
+REASON = "edits the import machinery in-process"
 
 
-def _shadowed(body: str) -> str:
-    return verdict(
-        {"pkg/util.py": _util(SIGNAL_CLASS, NORM), **DUP},
-        {"pkg/util.py": _util(SIGNAL_CLASS, body)},
-        ["pkg/util.py"],
-    )
+def _in_visitor(stmt: str) -> str:
+    return verdict({"pkg/v.py": V_BASE}, {"pkg/v.py": _visitor_stmt(stmt)}, ["pkg/v.py"], V_TEST)
+
+
+def test_a_clean_edit_in_this_harness_is_accepted() -> None:
+    assert _in_visitor("self.stack.append(1)") == "ACCEPTED"
 
 
 @pytest.mark.parametrize(
-    "added",
+    "stmt",
     [
-        "    x = locals()\n",
-        "    x = globals()\n",
-        "    x = mod.exec(p)\n",
-        "    x = obj.eval\n",
-        "    x = 'exec'\n",
-        "    x = 'cache.pickle'\n",
-        "    x = '<locals>.exec'\n",
-        "    x = compile(p, 'f', 'exec')\n",
+        "self.stack.append('locals')",
+        "self.stack.append('exec')",
+        "self.stack.append('<locals>.exec')",
+        "self.stack.append('<locals>exec')",
+        "self.stack.append('exec<locals>')",
+        "self.stack.append('ex<locals>ec')",
+        "self.stack.append('<exec>')",
+        "self.stack.append(b'<locals>.exec')",
+        "self.stack.append(('<locals>', locals()))",
+        "self.stack.append(globals())",
+        "self.stack.append(self.eval)",
+        "self.stack.append(compile('1', 'f', 'exec'))",
     ],
 )
-def test_machinery_name_call_or_ordinary_string_is_still_refused(added: str) -> None:
-    body = NORM_FIXED.replace("    return p\n", added + "    return p\n")
-    assert _shadowed(body).startswith("REFUSED")
+def test_machinery_name_call_or_ordinary_string_is_still_refused(stmt: str) -> None:
+    got = _in_visitor(stmt)
+    assert got.startswith("REFUSED")
+    assert REASON in got
+
+
+@pytest.mark.parametrize(
+    "stmt", ["self.stack.append(b'<locals>')", "self.stack.append(f'<locals>{1}')"]
+)
+def test_bytes_and_f_string_carrying_only_the_marker_are_accepted(stmt: str) -> None:
+    assert _in_visitor(stmt) == "ACCEPTED"
