@@ -246,9 +246,11 @@ def _writer_value(node: ast.AST, modules: dict[str, str], names: frozenset[str])
     ):
         return True
     if not _module_name(node.value, modules, names):
-        # Any other receiver (Path, an alias of it, an instance, an unpacked name): the receiver
-        # is not tracked, the writer attribute name alone is enough.
-        return node.attr in WRITER_ATTRS | {"open"}
+        # An unknown object's ``open`` method is not evidence of a file write. Path receivers
+        # are tracked by _path_class; known opener modules are handled below.
+        return node.attr in WRITER_ATTRS or (
+            node.attr == "open" and _path_class(node.value, modules, names)
+        )
     assert isinstance(node.value, ast.Name)
     module = _resolved(node.value.id, modules) or AMBIGUOUS
     if node.attr in WRITER_ATTRS | OPENER_ATTRS:

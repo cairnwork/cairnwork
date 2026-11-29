@@ -53,6 +53,16 @@ def test_unrebound_module_alias_read_is_allowed(snippet):
     assert runtime_shadow_added(None, source) is False
 
 
+def test_untracked_open_attribute_value_does_not_refuse_path_edit():
+    source = b"import sys\ncallback = client.open\nsys.path.insert(0, 'd')\n"
+    assert runtime_shadow_added(None, source) is False
+
+
+def test_tracked_path_open_write_with_path_edit_is_refused():
+    source = b"import sys\nfrom pathlib import Path\nPath('f').open('w')\nsys.path.insert(0, 'd')\n"
+    assert runtime_shadow_added(None, source) is True
+
+
 @pytest.mark.parametrize(
     "snippet",
     [
