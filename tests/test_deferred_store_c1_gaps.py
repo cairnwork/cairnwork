@@ -95,8 +95,10 @@ def test_a_marker_that_is_a_dangling_symlink_is_never_followed(tmp_path):
     used.mkdir(mode=0o700)
     victim = tmp_path / "victim"
     (used / SHA).symlink_to(victim)
-    with pytest.raises(Rejected):
+    with pytest.raises(Rejected) as err:
         consume(used, SHA, record=True)
+    assert err.value.code == "TEST_COMMIT_ALREADY_EXPOSED"
+    assert (used / SHA).is_symlink()
     assert not victim.exists()
 
 

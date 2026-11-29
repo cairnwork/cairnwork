@@ -356,7 +356,7 @@ def _attempt(task, specs, digest, notary, worker, result, steps, ctx: VerifyCont
                 provenance=provenance,
             )
         except CandidateRejected as exc:
-            result.reason = str(exc)
+            result.reason = author_reason(exc, bool(task.test_commit))
             return
         judged, test_files, plan, late = candidate.candidate_commit, (), None, []
         if task.test_commit:  # only now: the worker is done (deferred_tests.py, p2p.py)

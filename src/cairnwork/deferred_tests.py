@@ -43,7 +43,7 @@ from cairnwork.p2p_function import _without_case as _nodeid_without_case
 from cairnwork.provenance import trailers
 from cairnwork.reasons import COLLECT_HINT, _names, no_tests_hint, skip_hint
 from cairnwork.refusal_types import _shown_detail
-from cairnwork.test_commit_paths import case_variant_clash, out_of_scope  # noqa: F401
+from cairnwork.test_commit_paths import _keys, case_variant_clash, out_of_scope  # noqa: F401
 from cairnwork.workspace import ATTEMPT_REF_PREFIX
 from cairnwork_protocol.ids import MAX_ID_BYTES
 
@@ -103,15 +103,16 @@ def check_roots_on_base(repo: Path, base: str, roots: tuple[str, ...]) -> None:
         parts = root.split("/")
         found_parts = []
         for i, part in enumerate(parts):
-            try:  # the parent's entries: a case variant (Tests/) may alias the root on some disks
+            try:  # the parent's entries: a case variant (Tests/) may alias the root
                 where = ["--", "/".join(found_parts) + "/"] if i else []
                 raw = run_git(repo, "ls-tree", "-z", base, *where)
             except GitCommandError as exc:
                 raise TestCommitRejected("TEST_ROOT_UNREADABLE", str(exc)) from exc
+            want = set(_keys(part))  # case and Unicode form alike (#1714)
             found = [
                 e
                 for e in raw.split("\0")
-                if e.rsplit("\t", 1)[-1].rsplit("/", 1)[-1].casefold() == part.casefold()
+                if want & set(_keys(e.rsplit("\t", 1)[-1].rsplit("/", 1)[-1]))
             ]
             if not found:
                 break  # absent on the base: nothing to hide behind (a test commit may add it)
