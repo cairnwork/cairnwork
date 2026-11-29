@@ -187,7 +187,9 @@ def refuse_new_sys_path_mutation(
             )
             if signal == _INHERITED:
                 inherited.add(path)
-            elif signal:  # a base signal is no exemption: it may be a comment next to a redirect
+            elif (
+                signal
+            ):  # a base signal is no exemption, except a module name used as a value (#1941)
                 if signal == _MACHINERY:  # an in-process swap needs no file (#303 SWAP, finders)
                     raise CandidateRejected(
                         "CANDIDATE_SYS_PATH_MUTATION",

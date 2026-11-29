@@ -47,10 +47,18 @@ _FIXED = (
     {"sys", "os", "posix", "nt"} | _VERBS | DYNAMIC_NAMES | DYNAMIC_ATTRS | HELD | HELD_IF_IMPORTED
     | {part for module in IMPORT_MODULES for part in module.split(".")} | set(RUNNERS)
 )  # fmt: skip
+# words that make a file's signal a real redirect (or a way to run one), not just a module name
+_STRONG = (_VERBS | DYNAMIC_NAMES | DYNAMIC_ATTRS | HELD | set(RUNNERS)) - {
+    "sys",
+    "os",
+    "posix",
+    "nt",
+}
 
 
 def redirect_is_inherited(old: bytes, new: bytes) -> bool:
-    """True only when no added, changed or removed line of ``new`` can carry a redirect signal."""
+    """True only when neither file holds a path, environment, launch or dynamic-access word (the
+    signal is just a module name used as a value) and no touched line can carry a signal."""
     try:
         old_text, new_text = _text(old), _text(new)
         trees = (ast.parse(old_text), ast.parse(new_text))
@@ -58,6 +66,9 @@ def redirect_is_inherited(old: bytes, new: bytes) -> bool:
         return False
     if "\r" in old_text or "\r" in new_text:
         return False
+    strong = {w.lstrip("_") for w in _STRONG} | _STRONG
+    if not (_words(old_text) | _words(new_text)).isdisjoint(strong):
+        return False  # the base may hold a real redirect: nothing in it is inherited
     old_lines, new_lines = old_text.split("\n"), new_text.split("\n")
     if max(len(old_lines), len(new_lines)) > MAX_LINES:
         return False
