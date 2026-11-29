@@ -155,7 +155,11 @@ jobs:
   # tests/test_ci_macos_platform_guard.py pins this wiring and the selection. Check names unchanged.
   test-macos-shard:
     name: test-macos-shard (${{ matrix.shard }})
-    if: ${{ github.event_name == 'pull_request' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') }}
+    needs: docs-only
+    # cancelled() == false (the strict workflow syntax test forbids a leading `!`): a failed or skipped docs-only job must not skip the shards; only an explicit
+    # docs_only == 'true' from a docs-only job that itself succeeded does (fail closed: unclear
+    # means the shards run).
+    if: ${{ cancelled() == false && (needs.docs-only.result != 'success' || needs.docs-only.outputs.docs_only != 'true') && (github.event_name == 'pull_request' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) }}
     strategy:
       fail-fast: false
       matrix:
@@ -263,17 +267,46 @@ jobs:
             python3 -I scripts/ci_junit_summary.py "$xml" "macOS shard ${{ matrix.shard }}: $(basename "$xml")" 80 >> "$GITHUB_STEP_SUMMARY"
           done
 
-  # The required check keeps its name: green only when both shards are green.
+  # Decides whether a pull request changes documentation only (scripts/ci/docs_only.py, pinned by
+  # tests/test_ci_docs_only.py and tests/test_ci_docs_only_commit.py). The list of files is the
+  # diff of the checked-out merge commit against its first parent, so the verdict belongs to the
+  # commit under test (a re-run or a later push cannot change it). Only a pull request is ever
+  # documentation only; any failure here leaves docs_only empty and the macOS shards run as before.
+  docs-only:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      docs_only: ${{ steps.classify.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Classify the merge commit
+        id: classify
+        env:
+          EVENT: ${{ github.event_name }}
+        run: python3 -I scripts/ci/docs_only.py classify
+
+  # The required check keeps its name. It passes in exactly two cases: the pull request is
+  # documentation only and the shards were skipped, or every shard passed. A failed or cancelled
+  # shard, or a skipped shard on a pull request that is not documentation only, is red.
   test-macos:
-    needs: test-macos-shard
+    needs: [docs-only, test-macos-shard]
     if: ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: All macOS shards passed
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: All macOS shards passed, or a documentation-only pull request skipped them
         env:
-          RESULT: ${{ needs.test-macos-shard.result }}
-        run: test "$RESULT" = success
+          DOCS_ONLY: ${{ needs.docs-only.outputs.docs_only }}
+          SHARD_RESULT: ${{ needs.test-macos-shard.result }}
+          DOCS_RESULT: ${{ needs.docs-only.result }}
+        run: python3 -I scripts/ci/docs_only.py gate
 
   # A red full macOS run (nightly or manual dispatch) must not be silent (Issue #1684): one open
   # Issue "macOS nightly failed" gets a comment per red run; a failed lookup still files an Issue.

@@ -64,7 +64,10 @@ EXPECTED_IF = {
     "test-linux-sandbox": _PR_PUSH,
     "test-linux-verifier-account": _PR_PUSH,
     "demo-linux": _PR_PUSH,
-    "test-macos-shard": "${{ " + _MACOS + " }}",
+    "test-macos-shard": (
+        "${{ cancelled() == false && (needs.docs-only.result != 'success' || "
+        "needs.docs-only.outputs.docs_only != 'true') && (" + _MACOS + ") }}"
+    ),
     "test-macos": "${{ always() && (" + _MACOS + ") }}",
     "macos-nightly-report": (
         "${{ always() && (github.event_name == 'schedule' || " + _MAIN_DISPATCH + ")"
@@ -146,7 +149,7 @@ def wiring_problems(text: str) -> list[str]:
         "  test-macos:",
         "name: test-macos-shard (${{ matrix.shard }})",
         'shard: ["1", "2"]',
-        "    needs: test-macos-shard\n    if: ${{ always() &&",
+        "    needs: [docs-only, test-macos-shard]\n    if: ${{ always() &&",
     ):
         if needle not in text:
             problems.append(f"a required check name or shape changed: {needle}")
@@ -368,9 +371,9 @@ def test_ci_yml_gives_the_subset_to_pull_requests_only_and_keeps_the_check_names
         ("&& needs.test.result == 'failure' }}", "&& needs.test.result != 'success' }}"),
         ("  linux-nightly-report:", "  linux-nightly-report-off:"),
         (
-            "(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') }}\n"
+            "(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) }}\n"
             "    strategy:",
-            "github.event_name == 'workflow_dispatch' }}\n    strategy:",
+            "github.event_name == 'workflow_dispatch') }}\n    strategy:",
         ),
         (
             'ci_macos_shard.py "${{ matrix.shard }}" ${mode[@]+"${mode[@]}"})',
