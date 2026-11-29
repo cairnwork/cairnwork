@@ -117,3 +117,14 @@ def test_guard_refuses_sys_path_edit_with_write_in_signalled_file(repo, edit):
     with pytest.raises(CandidateRejected) as got:
         _through_guard(repo, BASE, new)
     assert got.value.code == "CANDIDATE_SYS_PATH_MUTATION"
+
+
+# PINNED known-gap (origin/main accepts the same shape; not a regression of #1979, not fixed here):
+# the base already holds ``p = sys.path`` and an honest writer, the patch only adds ``p.insert``
+# on the stored alias. The added statement has no ``sys`` or ``.path`` in it, so it is not seen.
+# A later change that closes the gap should flip this expectation to a refusal.
+def test_pinned_known_gap_stored_alias_in_base_then_insert_added(repo):
+    old = "import sys\np = sys.path\n" + BASE
+    new = old + "p.insert(0, '/x')\n"
+    assert runtime_shadow_added(old.encode(), new.encode()) is False
+    _through_guard(repo, old, new)
