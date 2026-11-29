@@ -23,7 +23,7 @@ import ast
 SAFE_ATTRS: dict[str, frozenset[str]] = {
     "inspect": frozenset(
         {"signature", "isclass", "isfunction", "ismethod", "iscoroutinefunction", "Parameter",
-         "getdoc", "cleandoc", "Signature"}
+         "getdoc", "cleandoc"}
     ),
     "types": frozenset(
         {"SimpleNamespace", "MethodType", "GeneratorType", "NoneType", "GenericAlias",
@@ -59,8 +59,9 @@ _RESULT_READS = frozenset({"parameters", "return_annotation"})
 def _misused_results(nodes: list[ast.AST]) -> set[int]:
     """ids of ``inspect.signature(...)``/``inspect.Signature(...)`` calls whose result is used for
     more than a plain read: a method on it (``.replace(parameters=...)``, ``.bind``) may run code
-    handed in, and a name bound to it cannot be followed. Allowed: ``.parameters`` and
-    ``.return_annotation``, being returned, an argument, or a bare statement."""
+    handed in, and a result that is bound, returned or passed on can reach ``from_callable`` by
+    name (match patterns, ``__match_args__``). Allowed only: ``.parameters`` and
+    ``.return_annotation`` read directly."""
     made = {
         id(n): id(n.func)
         for n in nodes
@@ -75,13 +76,7 @@ def _misused_results(nodes: list[ast.AST]) -> set[int]:
         for c in ast.iter_child_nodes(p):
             if id(c) not in made:
                 continue
-            if isinstance(p, ast.Attribute):
-                ok = p.attr in _RESULT_READS
-            else:
-                ok = isinstance(p, (ast.Return, ast.Expr)) or (
-                    isinstance(p, ast.Call) and c in p.args
-                )
-            if not ok:
+            if not (isinstance(p, ast.Attribute) and p.attr in _RESULT_READS):
                 bad.add(made[id(c)])
     return bad
 

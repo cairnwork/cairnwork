@@ -1,5 +1,7 @@
 """Bare ``import inspect`` / ``import types`` read only through safe attributes (#1966)."""
 
+# ruff: noqa: E501  (rows are one-line synthetic sources)
+
 from __future__ import annotations
 
 import pytest
@@ -17,7 +19,7 @@ PASSES = {
         "    d = inspect.getdoc(len)\n    p = inspect.Parameter\n"
     ),
     "nested": (
-        "import inspect\n\ndef a():\n    def b(f):\n        return inspect.signature(f)\n"
+        "import inspect\n\ndef a():\n    def b(f):\n        return inspect.signature(f).parameters\n"
         "    return b\n"
     ),
     "kw_free": "import inspect\n\ndef f(g):\n    return inspect.signature(g).parameters\n",
@@ -25,11 +27,11 @@ PASSES = {
     "param_empty": "import inspect\n\ne = inspect.Parameter.empty\n",
     "arity_a": "import inspect\n\ndef a(f):\n    return inspect.signature(f).parameters\n",
     "follow_wrapped": (
-        "import inspect\n\ndef a(f):\n    return inspect.signature(f, follow_wrapped=False)\n"
+        "import inspect\n\ndef a(f):\n    return inspect.signature(f, follow_wrapped=False).parameters\n"
     ),
     "arity_len": "import inspect\n\ndef a(f):\n    return len(inspect.signature(f).parameters)\n",
     "ret_annotation": "import inspect\n\nr = inspect.signature(f).return_annotation\n",
-    "both": "import inspect\nimport types\n\nt = types.MethodType\ns = inspect.Signature\n",
+    "both": "import inspect\nimport types\n\nt = types.MethodType\ns = inspect.Parameter\n",
 }
 BLOCKS = {
     "passed": "import inspect\n\nf(inspect)\n",
@@ -64,6 +66,7 @@ BLOCKS = {
     "function_type": "import types\n\nf = types.FunctionType\n",
     "code_type": "import types\n\nc = types.CodeType\n",
     "types_exec": "import types\n\ntypes.SimpleNamespace\nexec(compile('1', 'x', 'exec'))\n",
+    "ret_result": "import inspect\n\ndef a(f):\n    return inspect.signature(f, follow_wrapped=False)\n",
     "eval_str_true": "import inspect\n\ninspect.signature(f, eval_str=True)\n",
     "eval_str_false": "import inspect\n\ninspect.signature(f, eval_str=False)\n",
     "globals_kw": "import inspect\n\ninspect.signature(f, globals=g)\n",
@@ -103,6 +106,32 @@ BLOCKS = {
     "res_bind_partial": "import inspect\n\ninspect.signature(f).bind_partial(1)\n",
     "res_assigned": "import inspect\n\ns = inspect.signature(f)\ns.replace(parameters=p)\n",
     "res_sig_replace": "import inspect\n\ninspect.Signature(p).replace(parameters=q)\n",
+    "m_sig_class": "import inspect\n"
+    + _A
+    + "match inspect.Signature:\n    case type(from_callable=fc):\n        fc(f, **{'eval_str': True})\n",
+    "m_match_args": "import inspect\n"
+    + _A
+    + "class P(inspect.Signature):\n    __match_args__ = ('from_' + 'callable',)\nmatch P():\n    case P(fc):\n        fc(f, **{'eval_str': True})\n",
+    "m_formatter": "import inspect\n"
+    + _A
+    + "import string\nS = inspect.Signature\nfc = string.Formatter().get_field('0.from_' + 'callable', [S], {})[0]\nfc(f, **{'eval_str': True})\n",
+    "m_arg_sig": "import inspect\n"
+    + _A
+    + "def g(s):\n    match s:\n        case object(from_callable=fc):\n            fc(f, **{'eval_str': True})\ng(inspect.signature(len))\n",
+    "m_return_chain": "import inspect\n"
+    + _A
+    + "def h(x):\n    return inspect.signature(x)\ndef g(s):\n    match s:\n        case object(from_callable=fc):\n            return fc(f, **{'eval_str': True})\ng(h(len))\n",
+    "m_return_fw": "import inspect\n"
+    + _A
+    + "def g(x):\n    return inspect.signature(x, follow_wrapped=False)\nmatch g(len):\n    case object(from_callable=fc):\n        fc(f, **{'eval_str': True})\n",
+    "m_arg_Signature": "import inspect\n"
+    + _A
+    + "def g(s):\n    match s:\n        case object(from_callable=fc):\n            fc(f, **{'eval_str': True})\ng(inspect.Signature([]))\n",
+    "b_os_as": "import inspect\nimport os as inspect\ninspect.isclass(1)\n",
+    "b_except": "import inspect\ntry:\n    pass\nexcept E as inspect:\n    inspect.isclass(1)\n",
+    "b_match": "import inspect\nmatch x:\n    case inspect:\n        pass\ninspect.isclass(1)\n",
+    "b_mapping": "import inspect\nmatch x:\n    case {**inspect}:\n        pass\ninspect.isclass(1)\n",
+    "b_sig_kw": "import inspect\nsig = inspect.signature\nsig(f, **{'eval_' 'str': True})\n",
 }
 
 
@@ -129,7 +158,7 @@ def test_exposure_not_wider_than_repr_len() -> None:
     evil = "class E:\n    @property\n    def __signature__(self):\n        import sys\n"
     evil += "        sys.path.insert(0, 'x')\n"
     assert scan_sys_path_blob(evil.encode()) is True
-    sig = "import inspect\n\ndef f(x):\n    return inspect.signature(x)\n"
+    sig = "import inspect\n\ndef f(x):\n    return inspect.signature(x).parameters\n"
     plain = "def f(x):\n    return repr(x), len(x)\n"
     assert scan_sys_path_blob(sig.encode()) is False
     assert scan_sys_path_blob(plain.encode()) is False
@@ -140,11 +169,11 @@ _EVIL = (
     "        sys.path.insert(0, 'x')\n"
 )
 EQUIVALENT = {  # same exposure: the evil object runs its own property or iterator
-    "signature": "import inspect\n\ndef f(e):\n    return inspect.signature(e)\n",
+    "signature": "import inspect\n\ndef f(e):\n    return inspect.signature(e).parameters\n",
     "attr": "def f(e):\n    return e.__signature__\n",
     "iter": "def f(e):\n    return list(e)\n",
     "wrapped": "def f(e):\n    return e.__wrapped__\n",
-    "signature_class": "import inspect\n\ndef f(e):\n    return inspect.Signature(e)\n",
+    "parameter_class": "import inspect\n\ndef f(e):\n    return inspect.isclass(e)\n",
 }
 
 
