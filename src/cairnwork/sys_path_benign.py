@@ -7,8 +7,11 @@ stays narrow and fails closed: the statement is a single ``import inspect`` or `
 (no ``as``, no dotted name, no second name), the name is bound nowhere else in the file (no
 second import, parameter, assignment, ``del``, ``def``, ``global`` ...), and every use of the
 name anywhere in the file is a read of one of the ``SAFE_ATTRS`` attributes; when that attribute
-is called, an ``inspect`` one takes exactly one positional argument and no keyword or spread
-(``eval_str=True`` would run annotation strings), a ``types`` one no spread. A bare use
+is called, an ``inspect`` one takes exactly one positional argument and at most
+``follow_wrapped``, no spread (``eval_str=True`` would run annotation strings), a ``types``
+one no spread. A
+``from_callable`` attribute or ``eval_str`` keyword anywhere, or ``inspect.signature`` read
+without being called (``sig = inspect.signature``), keeps the import flagged. A bare use
 (``f(inspect)``, ``m = inspect``), any other attribute, a store or delete keeps the import
 flagged, and so do ``from inspect import ...``, ``import inspect.x`` and ``import types, site``.
 """
@@ -35,8 +38,9 @@ def is_import_module(dotted: str, modules: frozenset[str]) -> bool:
 
 def _plain_call(call: ast.Call) -> bool:
     """A call that cannot make the callee run code it was handed: ``inspect`` functions take
-    exactly one positional argument and no keyword (``eval_str=True`` evaluates annotations
-    strings, ``globals``/``locals`` feed that); ``types`` calls only may not spread arguments."""
+    exactly one positional argument and at most ``follow_wrapped`` (``eval_str=True`` evaluates
+    annotation strings, ``globals``/``locals`` feed that); ``types`` calls only may not spread
+    arguments."""
     if any(isinstance(a, ast.Starred) for a in call.args) or any(
         k.arg is None for k in call.keywords
     ):
@@ -44,8 +48,16 @@ def _plain_call(call: ast.Call) -> bool:
     func = call.func
     if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
         if func.value.id == "inspect":
-            return len(call.args) == 1 and not call.keywords
+            names = {k.arg for k in call.keywords}
+            return len(call.args) == 1 and names <= {"follow_wrapped"}
     return True
+
+
+def _evaluates(node: ast.AST) -> bool:
+    """``from_callable`` or an ``eval_str`` keyword anywhere: annotation strings may be run."""
+    if isinstance(node, ast.Attribute):
+        return node.attr == "from_callable"
+    return isinstance(node, ast.keyword) and node.arg == "eval_str"
 
 
 def benign_imports(tree: ast.AST) -> set[int]:
@@ -61,10 +73,13 @@ def benign_imports(tree: ast.AST) -> set[int]:
     bad: set[str] = set()
     ok_loads: set[int] = set()  # Name loads that are the receiver of a safe attribute read
     bad_calls = {id(n.func) for n in nodes if isinstance(n, ast.Call) and not _plain_call(n)}
+    called = {id(n.func) for n in nodes if isinstance(n, ast.Call)}
+    if any(_evaluates(n) for n in nodes):
+        return set()
     for n in nodes:
         if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name):
-            if id(n) in bad_calls:
-                continue
+            if id(n) in bad_calls or (n.attr == "signature" and id(n) not in called):
+                continue  # ``sig = inspect.signature`` could be called with eval_str later
             if isinstance(n.ctx, ast.Load) and n.attr in SAFE_ATTRS.get(n.value.id, ()):
                 ok_loads.add(id(n.value))
     bindings: dict[str, int] = {}

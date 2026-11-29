@@ -6,6 +6,7 @@ import pytest
 
 from cairnwork.sys_path_scan import scan_sys_path_blob
 
+_A = "def f() -> \"__imp\" \"ort__('s' 'ys').pa\" \"th.insert(0, '/x')\": pass\n"
 PASSES = {
     "issue_min": (
         "import inspect\n\ndef arity(f):\n    return len(inspect.signature(f).parameters)\n"
@@ -22,6 +23,10 @@ PASSES = {
     "kw_free": "import inspect\n\ndef f(g):\n    return inspect.signature(g).parameters\n",
     "types_ns_kw": "import types\n\nx = types.SimpleNamespace(a=1, b=2)\n",
     "param_empty": "import inspect\n\ne = inspect.Parameter.empty\n",
+    "arity_a": "import inspect\n\ndef a(f):\n    return inspect.signature(f).parameters\n",
+    "follow_wrapped": (
+        "import inspect\n\ndef a(f):\n    return inspect.signature(f, follow_wrapped=False)\n"
+    ),
     "both": "import inspect\nimport types\n\nt = types.MethodType\ns = inspect.Signature\n",
 }
 BLOCKS = {
@@ -68,6 +73,28 @@ BLOCKS = {
     "no_args": "import inspect\n\ninspect.signature()\n",
     "types_call_kw": "import types\n\ntypes.SimpleNamespace(**kw)\n",
     "cleandoc_kw": "import inspect\n\ninspect.getdoc(f, x=1)\n",
+    "rv_from_callable": "import inspect\n"
+    + _A
+    + "inspect.Signature.from_callable(f, eval_str=True)\n",
+    "rv_chain": "import inspect\n"
+    + _A
+    + "inspect.signature(len).from_callable(f, eval_str=True)\n",
+    "rv_obj": "import inspect\n"
+    + _A
+    + "s = inspect.signature(len)\ns.from_callable(f, eval_str=True)\n",
+    "rv_alias": "import inspect\n" + _A + "sig = inspect.signature\nsig(f, eval_str=True)\n",
+    "rv_dict_kw": "import inspect\n" + _A + "inspect.signature(f, **{'eval_' 'str': True})\n",
+    "rv_opts": "import inspect\n"
+    + _A
+    + "opts = {'eval_str': True}\ninspect.signature(f, **opts)\n",
+    "rv_annotations": (
+        "import inspect\ndef f(): pass\nf.__annotations__ = {'return': bytes([95]).decode()}\n"
+        "inspect.signature(f, eval_str=True)\n"
+    ),
+    "rv_from_callable_plain": "import inspect\ninspect.Signature.from_callable(f)\n",
+    "rv_os_as": "import inspect\nimport os as inspect\ninspect.signature\n",
+    "rv_except": "import inspect\ntry:\n    pass\nexcept E as inspect:\n    inspect.signature\n",
+    "rv_match": "import inspect\nmatch x:\n    case inspect:\n        pass\ninspect.signature\n",
 }
 
 
