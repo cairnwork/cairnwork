@@ -1,0 +1,90 @@
+"""Bare ``import inspect`` / ``import types`` that only read a few plain attributes (#1966).
+
+Both modules are in ``IMPORT_MODULES``, so any import of them is judged to change sys.path. That
+is too coarse for code that only takes ``inspect.signature`` or ``types.SimpleNamespace``.
+``benign_imports`` returns the ids of the ``Import`` nodes that may be left out of that rule. It
+stays narrow and fails closed: the statement is a single ``import inspect`` or ``import types``
+(no ``as``, no dotted name, no second name), the name is bound nowhere else in the file (no
+second import, parameter, assignment, ``del``, ``def``, ``global`` ...), and every use of the
+name anywhere in the file is a read of one of the ``SAFE_ATTRS`` attributes; when that attribute
+is called, an ``inspect`` one takes exactly one positional argument and no keyword or spread
+(``eval_str=True`` would run annotation strings), a ``types`` one no spread. A bare use
+(``f(inspect)``, ``m = inspect``), any other attribute, a store or delete keeps the import
+flagged, and so do ``from inspect import ...``, ``import inspect.x`` and ``import types, site``.
+"""
+
+from __future__ import annotations
+
+import ast
+
+SAFE_ATTRS: dict[str, frozenset[str]] = {
+    "inspect": frozenset(
+        {"signature", "isclass", "isfunction", "ismethod", "iscoroutinefunction", "Parameter",
+         "getdoc", "cleandoc", "Signature"}
+    ),
+    "types": frozenset(
+        {"SimpleNamespace", "MethodType", "GeneratorType", "NoneType", "GenericAlias",
+         "MappingProxyType"}
+    ),
+}  # fmt: skip
+
+
+def is_import_module(dotted: str, modules: frozenset[str]) -> bool:
+    return any(dotted == m or dotted.startswith(m + ".") for m in modules)
+
+
+def _plain_call(call: ast.Call) -> bool:
+    """A call that cannot make the callee run code it was handed: ``inspect`` functions take
+    exactly one positional argument and no keyword (``eval_str=True`` evaluates annotations
+    strings, ``globals``/``locals`` feed that); ``types`` calls only may not spread arguments."""
+    if any(isinstance(a, ast.Starred) for a in call.args) or any(
+        k.arg is None for k in call.keywords
+    ):
+        return False
+    func = call.func
+    if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
+        if func.value.id == "inspect":
+            return len(call.args) == 1 and not call.keywords
+    return True
+
+
+def benign_imports(tree: ast.AST) -> set[int]:
+    """ids of the bare ``import inspect`` / ``import types`` nodes that only read SAFE_ATTRS."""
+    nodes = list(ast.walk(tree))  # iterative: a deeply nested source cannot recurse
+    candidates = {
+        a.name: id(n)
+        for n in nodes
+        if isinstance(n, ast.Import) and len(n.names) == 1
+        for a in n.names
+        if a.asname is None and a.name in SAFE_ATTRS
+    }
+    bad: set[str] = set()
+    ok_loads: set[int] = set()  # Name loads that are the receiver of a safe attribute read
+    bad_calls = {id(n.func) for n in nodes if isinstance(n, ast.Call) and not _plain_call(n)}
+    for n in nodes:
+        if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name):
+            if id(n) in bad_calls:
+                continue
+            if isinstance(n.ctx, ast.Load) and n.attr in SAFE_ATTRS.get(n.value.id, ()):
+                ok_loads.add(id(n.value))
+    bindings: dict[str, int] = {}
+    for n in nodes:
+        if isinstance(n, ast.Name):
+            if id(n) not in ok_loads:
+                bad.add(n.id)
+        elif isinstance(n, ast.alias):
+            name = (n.asname or n.name).partition(".")[0]
+            bindings[name] = bindings.get(name, 0) + 1
+        elif isinstance(n, ast.arg):
+            bad.add(n.arg)
+        elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            bad.add(n.name)
+        elif isinstance(n, (ast.Global, ast.Nonlocal)):
+            bad.update(n.names)
+        elif isinstance(n, ast.ExceptHandler) and n.name:
+            bad.add(n.name)
+        elif isinstance(n, (ast.MatchAs, ast.MatchStar)) and n.name:
+            bad.add(n.name)
+        elif isinstance(n, ast.MatchMapping) and n.rest:
+            bad.add(n.rest)
+    return {i for name, i in candidates.items() if name not in bad and bindings.get(name) == 1}
