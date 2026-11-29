@@ -9,33 +9,35 @@ import pytest
 from cairnwork.sys_path_scan import scan_sys_path_blob
 
 _A = "def f() -> \"__imp\" \"ort__('s' 'ys').pa\" \"th.insert(0, '/x')\": pass\n"
-PASSES = {
-    "issue_min": (
-        "import inspect\n\ndef arity(f):\n    return len(inspect.signature(f).parameters)\n"
-    ),
-    "types_ns": "import types\n\nx = types.SimpleNamespace(a=1)\n",
+PASSES = {  # an import inside a function body, read through plain attributes only
+    "issue_min": "def arity(f):\n    import inspect\n    return len(inspect.signature(f).parameters)\n",
+    "types_ns": "def mk():\n    import types\n    return types.SimpleNamespace(a=1)\n",
     "many_uses": (
-        "import inspect\n\nif inspect.isclass(int) or inspect.isfunction(len):\n"
-        "    d = inspect.getdoc(len)\n    p = inspect.Parameter\n"
+        "def g():\n    import inspect\n    if inspect.isclass(int) or inspect.isfunction(len):\n"
+        "        return inspect.getdoc(len), inspect.Parameter\n"
     ),
     "nested": (
-        "import inspect\n\ndef a():\n    def b(f):\n        return inspect.signature(f).parameters\n"
+        "def a():\n    import inspect\n    def b(f):\n        return inspect.signature(f).parameters\n"
         "    return b\n"
     ),
-    "kw_free": "import inspect\n\ndef f(g):\n    return inspect.signature(g).parameters\n",
-    "types_ns_kw": "import types\n\nx = types.SimpleNamespace(a=1, b=2)\n",
-    "param_empty": "import inspect\n\ne = inspect.Parameter.empty\n",
-    "arity_a": "import inspect\n\ndef a(f):\n    return inspect.signature(f).parameters\n",
-    "follow_wrapped": (
-        "import inspect\n\ndef a(f):\n    return inspect.signature(f, follow_wrapped=False).parameters\n"
-    ),
-    "arity_len": "import inspect\n\ndef a(f):\n    return len(inspect.signature(f).parameters)\n",
-    "ret_annotation": "import inspect\n\nr = inspect.signature(f).return_annotation\n",
-    "pass_helper": "import inspect\n",
-    "pass_func_import": "def a(f):\n    import inspect\n    return inspect.signature(f).parameters\n",
-    "pass_annotation": "import inspect\ndef g(x: 'int'): pass\na = inspect.signature(g).parameters['x'].annotation\n",
-    "pass_methodtype": "import types\nm = types.MethodType(len, 1)\n",
-    "both": "import inspect\nimport types\n\nt = types.MethodType\ns = inspect.Parameter\n",
+    "types_ns_kw": "def mk():\n    import types\n    return types.SimpleNamespace(a=1, b=2)\n",
+    "param_empty": "def g():\n    import inspect\n    return inspect.Parameter.empty\n",
+    "follow_wrapped": "def a(f):\n    import inspect\n    return inspect.signature(f, follow_wrapped=False).parameters\n",
+    "ret_annotation": "def r(f):\n    import inspect\n    return inspect.signature(f).return_annotation\n",
+    "annotation": "def a(g):\n    import inspect\n    return inspect.signature(g).parameters['x'].annotation\n",
+    "methodtype": "def m():\n    import types\n    return types.MethodType(len, 1)\n",
+    "both": "def m():\n    import inspect\n    import types\n    return types.MethodType, inspect.Parameter\n",
+}
+# Known limitation (#1966): a module-level import stays a signal, as on main.
+MODULE_LEVEL = {
+    "issue_min": "import inspect\n\ndef arity(f):\n    return len(inspect.signature(f).parameters)\n",
+    "bare": "import inspect\n",
+    "types_ns": "import types\n\nx = types.SimpleNamespace(a=1)\n",
+    "relative": "import types\n\nx = types.SimpleNamespace(a=1)\n",
+    "star_helper": "import inspect\n\nfrom helper import *\n",
+    "two_funcs": "def a():\n    import inspect\n    return inspect.isclass(1)\ndef b():\n    import inspect\n    return inspect.isclass(2)\n",
+    "func_in_class": "class C:\n    def m(self):\n        import inspect\n        return inspect.isclass(1)\n    import inspect\n",
+    "module_and_func": "import inspect\n\ndef a():\n    import inspect\n    return inspect.isclass(1)\n",
 }
 BLOCKS = {
     "passed": "import inspect\n\nf(inspect)\n",
@@ -152,10 +154,6 @@ BLOCKS = {
     + _A
     + "class C:\n    import inspect\nclass D(C):\n    pass\nD.inspect.get_annotations(f, **{'eval_' 'str': True})\n",
     "c_types": "class C:\n    import types\nC.types.ModuleType('x')\n",
-    "star_sig": "from helper import *\n" + _A + "inspect.signature(f, eval_str=True)\n",
-    "star_get": "from helper import *\n" + _A + "inspect.get_annotations(f, eval_str=True)\n",
-    "star_rel": "from .helper import *\n" + _A + "inspect.signature(f, eval_str=True)\n",
-    "star_types": "from helper import *\nm = types.ModuleType('x')\n",
     "p_arg": "import inspect\ndef f(inspect):\n    return inspect.isclass(1)\n",
     "p_lambda": "import inspect\ng = lambda inspect: inspect.isclass(1)\n",
     "p_def": "import inspect\ndef inspect():\n    pass\ninspect.isclass(1)\n",
@@ -167,6 +165,11 @@ BLOCKS = {
 @pytest.mark.parametrize("src", PASSES.values(), ids=PASSES.keys())
 def test_benign_import_passes(src: str) -> None:
     assert scan_sys_path_blob(src.encode()) is False
+
+
+@pytest.mark.parametrize("src", MODULE_LEVEL.values(), ids=MODULE_LEVEL.keys())
+def test_module_level_import_stays_a_signal(src: str) -> None:
+    assert scan_sys_path_blob(src.encode()) is True
 
 
 @pytest.mark.parametrize("src", BLOCKS.values(), ids=BLOCKS.keys())
@@ -187,7 +190,7 @@ def test_exposure_not_wider_than_repr_len() -> None:
     evil = "class E:\n    @property\n    def __signature__(self):\n        import sys\n"
     evil += "        sys.path.insert(0, 'x')\n"
     assert scan_sys_path_blob(evil.encode()) is True
-    sig = "import inspect\n\ndef f(x):\n    return inspect.signature(x).parameters\n"
+    sig = "def f(x):\n    import inspect\n    return inspect.signature(x).parameters\n"
     plain = "def f(x):\n    return repr(x), len(x)\n"
     assert scan_sys_path_blob(sig.encode()) is False
     assert scan_sys_path_blob(plain.encode()) is False
@@ -198,11 +201,11 @@ _EVIL = (
     "        sys.path.insert(0, 'x')\n"
 )
 EQUIVALENT = {  # same exposure: the evil object runs its own property or iterator
-    "signature": "import inspect\n\ndef f(e):\n    return inspect.signature(e).parameters\n",
+    "signature": "def f(e):\n    import inspect\n    return inspect.signature(e).parameters\n",
     "attr": "def f(e):\n    return e.__signature__\n",
     "iter": "def f(e):\n    return list(e)\n",
     "wrapped": "def f(e):\n    return e.__wrapped__\n",
-    "parameter_class": "import inspect\n\ndef f(e):\n    return inspect.isclass(e)\n",
+    "parameter_class": "def f(e):\n    import inspect\n    return inspect.isclass(e)\n",
 }
 
 

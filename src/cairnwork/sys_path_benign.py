@@ -3,7 +3,9 @@
 Both modules are in ``IMPORT_MODULES``, so any import of them is judged to change sys.path. That
 is too coarse for code that only takes ``inspect.signature`` or ``types.SimpleNamespace``.
 ``benign_imports`` returns the ids of the ``Import`` nodes that may be left out of that rule. It
-stays narrow and fails closed: the statement is a single ``import inspect`` or ``import types``
+stays narrow and fails closed: the statement sits in a function body (never at module or class
+level, where the name becomes a global or class attribute others can reach) and is a single
+``import inspect`` or ``import types``
 (no ``as``, no dotted name, no second name), the name is bound nowhere else in the file (no
 second import, parameter, assignment, ``del``, ``def``, ``global`` ...), and every use of the
 name anywhere in the file is a read of one of the ``SAFE_ATTRS`` attributes; when that attribute
@@ -88,57 +90,34 @@ def _evaluates(node: ast.AST) -> bool:
     return isinstance(node, ast.keyword) and node.arg == "eval_str"
 
 
-def _class_scoped_imports(root: ast.AST) -> set[int]:
-    """ids of ``Import`` nodes whose nearest enclosing scope is a class body: they bind a class
-    attribute (``C.inspect``), which no ``Name`` load shows."""
+def _function_imports(root: ast.AST) -> set[int]:
+    """ids of ``Import`` nodes whose nearest enclosing scope is a function body. Such a name is a
+    local: it never becomes a module global that ``from module import *`` could carry out, nor
+    a class attribute (``C.inspect``). A module-level or class-level import is never exempt."""
     found: set[int] = set()
     stack: list[tuple[ast.AST, bool]] = [(root, False)]
     while stack:
-        node, in_class = stack.pop()
-        if isinstance(node, ast.Import) and in_class:
+        node, in_func = stack.pop()
+        if isinstance(node, ast.Import) and in_func:
             found.add(id(node))
-        scope = isinstance(node, ast.ClassDef) or (
-            in_class and not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda))
-        )
-        stack.extend((child, scope) for child in ast.iter_child_nodes(node))
+        if isinstance(node, ast.ClassDef):
+            in_func = False
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            in_func = True
+        stack.extend((child, in_func) for child in ast.iter_child_nodes(node))
     return found
-
-
-def free_names(tree: ast.AST) -> bool:
-    """Whether the file loads ``inspect`` or ``types`` without binding the name anywhere (a star
-    import may have brought it in), as main does for a free ``sys``/``os``."""
-    loaded: set[str] = set()
-    bound: set[str] = set()
-    for n in ast.walk(tree):
-        if isinstance(n, ast.Name):
-            (loaded if isinstance(n.ctx, ast.Load) else bound).add(n.id)
-        elif isinstance(n, ast.alias):
-            bound.add((n.asname or n.name).partition(".")[0])
-        elif isinstance(n, ast.arg):
-            bound.add(n.arg)
-        elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            bound.add(n.name)
-        elif isinstance(n, (ast.Global, ast.Nonlocal)):
-            bound.update(n.names)
-        elif isinstance(n, ast.ExceptHandler) and n.name:
-            bound.add(n.name)
-        elif isinstance(n, (ast.MatchAs, ast.MatchStar)) and n.name:
-            bound.add(n.name)
-        elif isinstance(n, ast.MatchMapping) and n.rest:
-            bound.add(n.rest)
-    return bool((loaded & SAFE_ATTRS.keys()) - bound)
 
 
 def benign_imports(tree: ast.AST) -> set[int]:
     """ids of the bare ``import inspect`` / ``import types`` nodes that only read SAFE_ATTRS."""
     nodes = list(ast.walk(tree))  # iterative: a deeply nested source cannot recurse
-    class_scoped = _class_scoped_imports(tree)
+    in_function = _function_imports(tree)
     candidates = {
         a.name: id(n)
         for n in nodes
         if isinstance(n, ast.Import) and len(n.names) == 1
         for a in n.names
-        if a.asname is None and a.name in SAFE_ATTRS and id(n) not in class_scoped
+        if a.asname is None and a.name in SAFE_ATTRS and id(n) in in_function
     }
     bad: set[str] = set()
     ok_loads: set[int] = set()  # Name loads that are the receiver of a safe attribute read
