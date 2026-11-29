@@ -23,11 +23,15 @@ attribute with such a word hits whatever its receiver is, except the fixed pairs
 adds no module of that name. A string hits when a component split on any non-identifier character
 is one of the words. Every other word keeps the substring match, on the code and on strings
 that can act (#1954): a docstring or bare string statement names nothing; a string that is a
-comparison operand or an assignment value, or plain prose (blanks, no code punctuation, no import
-statement), is not matched for substring words unless it holds a dotted one (``sys.modules``).
-Whole-word strings, every string inside a call's arguments and string-built names stay hot. A read
-of ``self.__dict__`` or ``cls.__dict__`` is no hit only in a method (a def directly inside a class)
-that the file only ever calls as ``x.f()`` with nothing passed, so ``self`` cannot be a module.
+comparison operand or an assignment value, or plain prose (blanks, no code punctuation), is not
+matched for substring words unless it holds a dotted name with a word in it (``sys.modules``,
+``builtins.__import__``) or an import statement. Whole-word strings, every string inside a call's
+arguments and string-built names stay hot. A read of ``self.__dict__`` or ``cls.__dict__`` is no
+hit only as the one argument of ``dict(...)`` / ``list(...)``, in a method (a def directly inside
+a class) that the file only ever calls as ``x.f()`` with nothing passed, so ``self`` is no module.
+Residual (#1115, #1954): base machinery that reads a name, say ``getattr(importlib, NAME)``, is not
+hot when a candidate only rewrites the string ``NAME`` holds. Shell command strings
+(``os.system('python -m importlib x')``) no longer hit: a child process leaves this one alone.
 """
 
 from __future__ import annotations

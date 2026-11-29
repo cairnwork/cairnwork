@@ -140,6 +140,61 @@ ATTACKS = [
         "            return self.__dict__\n        return inner\n",
     ),
     ("", "def f(self):\n    return dict(self.__dict__)\n"),
+    # a dotted target held in a variable and handed on later (#1954 review): still hot
+    (
+        "",
+        "from unittest import mock\nT = 'builtins.__import__'\n"
+        "with mock.patch(T, hook):\n    pass\n",
+    ),
+    ("", "from unittest import mock\nT = 'importlib.import_module'\np = mock.patch(T, fake)\n"),
+    ("", "from unittest import mock\nT: str = 'builtins.__import__'\np = mock.patch(T, hook)\n"),
+    ("", "from unittest import mock\nA = B = 'builtins.__import__'\np = mock.patch(A, hook)\n"),
+    (
+        "",
+        "from unittest import mock\nclass C:\n"
+        "    T = 'builtins.__import__'\np = mock.patch(C.T, hook)\n",
+    ),
+    ("", "from unittest import mock\nT = 'importlib.reload'\np = mock.patch(T, fake)\n"),
+    (
+        "",
+        "from unittest import mock\nT = 'importlib.util.spec_from_file_location'\n"
+        "p = mock.patch(T, fake)\n",
+    ),
+    # import statements held in a string that is then written out as code
+    ("", "def t(py):\n    py.makepyfile('import importlib')\n"),
+    ("", "def t(py):\n    py.makepyfile('from importlib import reload')\n"),
+    ("", "code = 'import importlib'\ndef t(py):\n    py.makepyfile(code)\n"),
+    ("", "code = 'from importlib import reload'\ndef t(py):\n    py.makepyfile(code)\n"),
+    ("", "def g():\n    return 'import importlib'\n"),
+    ("", "def g():\n    return 'from importlib import reload'\n"),
+    # self.__dict__ kept in a name, passed on, or taken from a call with sys
+    (
+        "import sys\n",
+        "def poison(self):\n    d = self.__dict__\n"
+        "    d['modules']['re'] = object()\npoison(sys)\n",
+    ),
+    (
+        "import sys\n",
+        "class K:\n    def g(self):\n        d = self.__dict__\n"
+        "        d['modules']['re'] = object()\nK.g(sys)\n",
+    ),
+    ("import sys\n", "def poison(self):\n    helper(self.__dict__)\npoison(sys)\n"),
+    (
+        "import sys\n",
+        "def poison(cls):\n    m = cls.__dict__\n    m['modules'].clear()\npoison(sys)\n",
+    ),
+    (
+        "import sys\n",
+        "def poison(self):\n    d = dict(self.__dict__)\n"
+        "    d['modules']['re'] = object()\npoison(sys)\n",
+    ),
+    (
+        "",
+        "class K:\n    def g(self):\n        d = self.__dict__\n        d['k'] = 1\n",
+    ),
+    ("", "class K:\n    def g(self):\n        return helper(self.__dict__)\n"),
+    ("", "class K:\n    def g(self):\n        return dict(self.__dict__, a=1)\n"),
+    ("", "class K:\n    def g(self):\n        dict = tuple\n        return dict(self.__dict__)\n"),
     # an own __dict__ pass does not cover a store, another receiver, or builtins
     ("", "class K:\n    def g(self, o):\n        self.__dict__ = o\n"),
     ("", "class K:\n    def g(self, o):\n        self.__dict__.update(o)\n"),
@@ -152,6 +207,7 @@ ATTACKS = [
 ]
 
 PINNED = [
+    ("", "def g(k):\n    return k == 'importlib.abc'\n"),  # a dotted fragment with a word
     ("", 'def g(n):\n    log.info("discovered %d", n)\n'),  # S4 as a call argument
     ("", 'def g(n):\n    print(f"discovered {n} items")\n'),  # S4 as an f-string argument
     ("", 'def g(n):\n    raise ValueError("setenv failed for %s" % n)\n'),  # S11 as an argument
@@ -177,3 +233,9 @@ def test_machinery_in_code_or_as_a_target_string_stays_refused(tmp_path, base_ex
 @pytest.mark.parametrize(("base_extra", "added"), PINNED)
 def test_honest_looking_edits_that_stay_refused_by_design(tmp_path, base_extra, added):
     assert _verdict(tmp_path, base_extra, added) == BLOCKED
+
+
+@pytest.mark.xfail(strict=True, reason="#1115 residual: a base consumer reads a rewritten string")
+def test_base_consumer_of_a_rewritten_name_string_is_a_known_residual(tmp_path):
+    base = "import importlib\nNAME = 'x'\ndef g():\n    return getattr(importlib, NAME)\n"
+    assert _verdict(tmp_path, base, "NAME = 'import_module'\n") == BLOCKED

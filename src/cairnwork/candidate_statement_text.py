@@ -15,6 +15,7 @@ def has_word(text: str, words: tuple[bytes, ...]) -> bool:
 
 _CODE_CHARS = frozenset("()[]{}=;:\n\r\t'\"\\`")
 _IMPORT_STMT = re.compile(r"\b(?:import|from)\s")
+_DOTTED = re.compile(r"\w\.\w")
 
 
 def _is_str(node: ast.AST) -> bool:
@@ -90,12 +91,44 @@ def _scope_nodes(func: ast.AST):
             stack.extend(ast.iter_child_nodes(node))
 
 
+def _copied_loads(tree: ast.Module) -> set[int]:
+    """Ids of attributes that are the one argument of ``dict(...)`` / ``list(...)``, when the
+    file never rebinds either name."""
+    rebound = {
+        name
+        for node in ast.walk(tree)
+        for name in (
+            [node.arg]
+            if isinstance(node, ast.arg)
+            else [node.id]
+            if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load)
+            else [node.name]
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+            else [(a.asname or a.name).split(".")[0] for a in node.names]
+            if isinstance(node, (ast.Import, ast.ImportFrom))
+            else []
+        )
+    }
+    return {
+        id(call.args[0])
+        for call in ast.walk(tree)
+        if isinstance(call, ast.Call)
+        and isinstance(call.func, ast.Name)
+        and call.func.id in ("dict", "list")
+        and call.func.id not in rebound
+        and len(call.args) == 1
+        and not call.keywords
+    }
+
+
 def own_dict_loads(tree: ast.Module, own: frozenset[str]) -> frozenset[int]:
-    """Ids of ``self.__dict__`` / ``cls.__dict__`` loads in a method that is only ever called as
-    ``x.f()`` with nothing passed: its ``self`` cannot be ``sys`` or any other module. A def
-    outside a class, a staticmethod, a method also reached by reference, by string or with
-    arguments, and a nested def are all left alone (they stay hits)."""
+    """Ids of ``self.__dict__`` / ``cls.__dict__`` loads that are the only argument of a
+    ``dict(...)`` / ``list(...)`` copy, in a method that is only ever called as ``x.f()`` with
+    nothing passed: its ``self`` cannot be ``sys`` or any other module. A def outside a class,
+    a staticmethod, a method also reached by reference, by string or with arguments, a nested
+    def, and a read kept in a name or handed on are all left alone (they stay hits)."""
     _, loose = _bare_calls(tree)
+    copied = _copied_loads(tree)
     found: set[int] = set()
     for cls in ast.walk(tree):
         if not isinstance(cls, ast.ClassDef):
@@ -117,6 +150,7 @@ def own_dict_loads(tree: ast.Module, own: frozenset[str]) -> frozenset[int]:
                     and isinstance(sub.ctx, ast.Load)
                     and isinstance(sub.value, ast.Name)
                     and sub.value.id == first[0].arg
+                    and id(sub) in copied
                 ):
                     found.add(id(sub))
     return frozenset(found)
@@ -148,6 +182,8 @@ def sub_hit(node: ast.AST, sub: tuple[bytes, ...], own: frozenset[int]) -> bool:
             if id(old) in docs or (
                 id(old) not in args
                 and not any(w in raw for w in strong)
+                and not (_DOTTED.search(text) and has_word(text, sub))
+                and not (id(old) in operands and _IMPORT_STMT.search(text))
                 and (id(old) in operands or _prose(text))
             ):
                 new.value = type(value)()
