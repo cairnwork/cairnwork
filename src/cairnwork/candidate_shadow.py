@@ -42,12 +42,7 @@ def find_shadow_file(
     )
     always = {key for name in (*sys.stdlib_module_names, *_ALWAYS_SHADOW) for key in _keys(name)}
     changed = changed or {}
-    base_roots: frozenset[str] = frozenset()
-    if base_commit is not None:
-        try:
-            base_roots = base_roots_from_tree(_tree_entries(repo, base_commit))
-        except (GitCommandError, OSError, ValueError, UnicodeError):
-            base_roots = frozenset()
+    base_roots = _base_roots(repo, base_commit)
     imported: set[str] = set()
     importer_dirs: dict[str, set[str]] = {}
     top_importers: dict[str, set[str]] = {}
@@ -85,9 +80,9 @@ def find_shadow_file(
             imported.update(_keys(raw_name))
         for raw_top in parsed_top.get(oid, set()):
             for top_name in _keys(raw_top):
-                top_importers.setdefault(top_name, set()).add(dir_name)
-                if path not in changed:
-                    importer_dirs.setdefault(top_name, set()).add(dir_name)
+                top_importers.setdefault(top_name, set()).add(dir_name)  # blocks the exemption
+            if path not in changed:  # grants it: stays casefold-only, a wider key would exempt more
+                importer_dirs.setdefault(raw_top.casefold(), set()).add(dir_name)
     paths = tuple(path for _, _, _, path in trees[candidate])
     counts: Counter[str] = Counter(
         key
@@ -106,6 +101,15 @@ def find_shadow_file(
         ):
             return path
     return None
+
+
+def _base_roots(repo: Path, base_commit: str | None) -> frozenset[str]:
+    if base_commit is None:
+        return frozenset()
+    try:
+        return base_roots_from_tree(_tree_entries(repo, base_commit))
+    except (GitCommandError, OSError, ValueError, UnicodeError):
+        return frozenset()
 
 
 def _is_shadow(
@@ -154,8 +158,7 @@ def _already_importable(
     top_dirs = set().union(*(top_importers.get(key, set()) for key in _keys(module)))
     if pkg_dir in init_dirs and not (top_dirs - {dir_path}):
         return True
-    import_dirs = set().union(*(importer_dirs.get(key, set()) for key in _keys(module)))
-    return pkg_dir in import_dirs
+    return pkg_dir in importer_dirs.get(module, ())
 
 
 def _validate_oid(commit: str) -> None:
