@@ -36,6 +36,15 @@ from pathlib import Path
 
 from cairnwork.gitcmd import GitCommandError, run_git
 from cairnwork.namespace_open_init import opens_its_path
+from cairnwork.namespace_shadow_paths import (
+    _dir_prefixes,
+    _fold,
+    _relative,
+    _spellings,
+    _under_any,
+    _under_exact,
+)
+from cairnwork.test_commit_paths import _keys
 
 # Python imports first-level source, sourceless bytecode and extension files by their suffix.
 # Committed ``.pyc``/``.so`` shadow like ``.py`` (APFS); tamper_scan covers only ``.py``, and
@@ -98,19 +107,19 @@ def import_name(filename: str) -> str | None:
     valid module name and is caught by the identifier test in ``_safe_root_modules`` (as the base
     behaviour required); an extension module's name is the part before the first dot, dropping its
     ABI tag (``x.cpython-NN-…​.so``). Matched casefolded for APFS."""
-    low = filename.casefold()
+    low = _keys(filename)
     for suffix in _SOURCE_SUFFIXES:
-        if low.endswith(suffix):
+        if any(key.endswith(suffix) for key in low):
             return filename[: -len(suffix)]
     for suffix in _EXTENSION_SUFFIXES:
-        if low.endswith(suffix):
+        if any(key.endswith(suffix) for key in low):
             return filename.split(".", 1)[0]
     return None
 
 
 def is_init_file(filename: str) -> bool:
     """A package ``__init__`` in any importable suffix (.py/.pyc/.so…), case-insensitive."""
-    return filename.split(".", 1)[0].casefold() == "__init__" and import_name(filename) is not None
+    return "__init__" in _keys(filename.split(".", 1)[0]) and import_name(filename) is not None
 
 
 def namespace_shadows(
@@ -125,7 +134,7 @@ def namespace_shadows(
     allow_deletions: bool,
 ) -> set[str]:
     """The paths below the first level of an import root that take over a dotted name."""
-    candidates = [p for p in paths if not _under_any(p, test_roots) and _chains(p, import_roots)]
+    candidates = [p for p in paths if not _under_exact(p, test_roots) and _chains(p, import_roots)]
     if not candidates or repo is None or base_commit is None:
         return set()
     try:
@@ -162,8 +171,8 @@ def namespace_shadows(
         return set(candidates)
     kinds = dict(zip(names, answer, strict=True))
     others = (*import_roots, *_test_dirs(listing, test_roots, sealed))
-    firsts = {chain[0].casefold() for chain in names}
-    deletable = {path.casefold() for path in paths} if allow_deletions else set()
+    firsts = {key for chain in names for key in _keys(chain[0])}
+    deletable = {key for path in paths for key in _keys(path)} if allow_deletions else set()
     base = _Base(listing, others, firsts, deletable, regular, suffixes, repo)
     return {
         path
@@ -179,7 +188,7 @@ def _takes_over(
     path: str, root: str, chain: list[str], leaf: bool, kinds: list[str], base: _Base
 ) -> bool:
     """The walk of one chain under one root (see the module docstring)."""
-    kept = path in base.tracked and path.casefold() not in base.deletable
+    kept = path in base.tracked and not set(_keys(path)) & base.deletable
     for depth in range(1, len(chain) + 1):
         parts = tuple(chain[:depth])
         found = kinds[depth - 1] if depth <= len(kinds) else "none"
@@ -219,32 +228,40 @@ class _Base:
         self.folded: set[tuple[str, tuple[str, ...]]] = set()
         self.exact: dict[tuple[str, tuple[str, ...]], set[str]] = {}
         for path in listing:
-            if not firsts & {part.split(".", 1)[0].casefold() for part in path.split("/")}:
+            if not firsts & {k for part in path.split("/") for k in _keys(part.split(".", 1)[0])}:
                 continue  # no part of it can start a chain: skip it under every root
             for root in roots:
                 rel = _relative(path, root)
-                if rel is None or rel.split("/", 1)[0].split(".", 1)[0].casefold() not in firsts:
+                if rel is None or not firsts & set(_keys(rel.split("/", 1)[0].split(".", 1)[0])):
                     continue
                 parts = rel.split("/")
-                self.folded.update((root, _fold(parts[:depth])) for depth in range(1, len(parts)))
+                self.folded.update(
+                    (root, f) for d in range(1, len(parts)) for f in _fold(parts[:d])
+                )
                 name = import_name(parts[-1])
                 if name is None or len(parts) < 2 and is_init_file(parts[-1]):
                     continue
                 stem = "__init__" if is_init_file(parts[-1]) else name
                 key = tuple(parts[:-1]) if stem == "__init__" else (*parts[:-1], name)
-                self.folded.add((root, _fold(key)))
-                if path in regular and parts[-1] in {stem + suffix for suffix in suffixes}:
+                self.folded.update((root, f) for f in _fold(key))
+                # only an exact entry wins (the exemption): the widened match grants nothing
+                exact = not root or path.casefold().startswith(f"{root}/".casefold())
+                if exact and path in regular and parts[-1] in {stem + s for s in suffixes}:
                     self.exact.setdefault((root, key), set()).add(path)
 
     def elsewhere(self, root: str, parts: tuple[str, ...]) -> bool:
         """Any base entry of this name under another root, in any case."""
-        return any(other != root and (other, _fold(parts)) in self.folded for other in self.roots)
+        return any(
+            other != root and (other, f) in self.folded
+            for other in self.roots
+            for f in _fold(parts)
+        )
 
     def concrete(self, root: str, parts: tuple[str, ...]) -> bool:
         """A module or regular package of exactly this name under root, which the task keeps and
         which does not extend its own ``__path__``."""
         files = self.exact.get((root, parts), set())
-        if not files or {path.casefold() for path in files} & self.deletable:
+        if not files or {k for path in files for k in _keys(path)} & self.deletable:
             return False
         return not self.opened(root, parts)
 
@@ -326,31 +343,6 @@ def _run_python(python: str, code: str, stdin: str) -> str:
     ).stdout
 
 
-def _spellings(listing: list[str], paths: tuple[str, ...]) -> dict[str, list[str]]:
-    """Each path, and the path with a directory spelled as the base or another path spells it
-    (equal up to case): on APFS both land in the one directory, whose on-disk case Python
-    matches."""
-    wanted = {prefix.casefold() for path in paths for prefix in _dir_prefixes(path)}
-    spelled: dict[str, set[str]] = {}
-    for entry in (*listing, *paths):
-        for prefix in _dir_prefixes(entry):
-            if prefix.casefold() in wanted:
-                spelled.setdefault(prefix.casefold(), set()).add(prefix)
-    return {
-        path: list(
-            dict.fromkeys(
-                [path]
-                + [
-                    other + path[len(prefix) :]
-                    for prefix in _dir_prefixes(path)
-                    for other in sorted(spelled[prefix.casefold()] - {prefix})
-                ]
-            )
-        )
-        for path in paths
-    }
-
-
 def _absent(repo: Path, base_commit: str) -> bool:
     """Whether git says base_commit is no commit of repo (``rev-parse --verify`` exit 1)."""
     try:
@@ -378,23 +370,3 @@ def _test_dirs(
     for path in listing:
         dirs.update(dict.fromkeys(d for d in _dir_prefixes(path) if _under_any(d, test_roots)))
     return tuple(d for d in dirs if d not in sealed)
-
-
-def _dir_prefixes(path: str) -> list[str]:
-    parts = path.split("/")
-    return ["/".join(parts[:depth]) for depth in range(1, len(parts))]
-
-
-def _relative(path: str, root: str) -> str | None:
-    if not root:
-        return path
-    return path[len(root) + 1 :] if path.casefold().startswith(f"{root}/".casefold()) else None
-
-
-def _under_any(path: str, tops: tuple[str, ...]) -> bool:
-    low = path.casefold()
-    return any(low == top.casefold() or low.startswith(f"{top}/".casefold()) for top in tops)
-
-
-def _fold(parts) -> tuple[str, ...]:
-    return tuple(part.casefold() for part in parts)
