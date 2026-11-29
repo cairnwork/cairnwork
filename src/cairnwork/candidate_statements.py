@@ -45,6 +45,7 @@ _EXACT = frozenset(
 
 # Attribute reads that stay honest on a plain ``import <module>`` (#1779); widening needs numbers.
 SAFE_ATTRS = {"re": "compile", "regex": "compile"}
+_QUALNAME_LOCALS = "<locals>"
 _WORD_RE = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")
 
 
@@ -287,6 +288,7 @@ def _string_hit(value: str | bytes, exact: frozenset[str]) -> bool:
     ``"a.pickle"``, ``"marshal:loads"``, ``"x\\exec"``, ``"json;marshal"``, ``"json,pickle"``);
     capitalised prose (``"Compile and evaluate"``) does not."""
     text = value if isinstance(value, str) else value.decode("latin-1")
+    text = text.replace(_QUALNAME_LOCALS, "")  # CPython's qualname marker, not a name (#1941)
     return any(part in exact for part in re.split(r"\W+", text))
 
 
