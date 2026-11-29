@@ -53,7 +53,8 @@ BLOCKS = {
     "with target": HEAD
     + "def f(stat):\n    with open('x') as stat:\n        pass\n    return stat\n",
     "except target": HEAD
-    + "def f(stat):\n    try:\n        pass\n    except OSError as stat:\n        pass\n    return stat\n",
+    + "def f(stat):\n    try:\n        pass\n    except OSError as stat:\n        pass\n"
+    "    return stat\n",
     "import inside": HEAD + "def f(stat):\n    import stat\n    return stat\n",
     "def inside": HEAD + "def f(stat):\n    def stat():\n        pass\n    return stat\n",
     "class inside": HEAD + "def f(stat):\n    class stat:\n        pass\n    return stat\n",

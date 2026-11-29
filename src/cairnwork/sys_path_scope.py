@@ -13,6 +13,7 @@ enclosing scope, so they are never exempt.
 from __future__ import annotations
 
 import ast
+from collections.abc import Sequence
 
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
 
@@ -57,7 +58,7 @@ def _params(args: ast.arguments) -> frozenset[str]:
     return frozenset(a.arg for a in every if a is not None)
 
 
-def _rebound(body: list[ast.AST]) -> set[str]:
+def _rebound(body: Sequence[ast.AST]) -> set[str]:
     """Every name something in the function body binds, deletes or declares again."""
     names: set[str] = set()
     for stmt in body:
