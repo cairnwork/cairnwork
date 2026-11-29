@@ -13,9 +13,18 @@ A source counts when its syntax tree
 - holds a string, outside a docstring, that names ``PYTHONPATH``, ``pythonpath``, a ``.pth`` file,
   ``sys``, ``sys.path``, ``sys.modules``, ``meta_path`` or ``path_hooks``, or
 - names ``site``, ``runpy``, ``importlib``, ``pkgutil``, ``zipimport``, ``imp`` or a startup
-  module (import or attribute), ``addsitedir``, a ``syspath_prepend`` / ``syspathinsert``
-  helper, ``import_module``, ``exec``, ``eval``, ``compile``, ``__import__``, or writes
-  ``os.environ`` (a store, ``update``, ``setdefault`` and the like, ``putenv``), or
+  module (import or attribute), ``builtins``, ``addsitedir``, a ``syspath_prepend`` /
+  ``syspathinsert`` helper, ``import_module``, ``exec``, ``eval``, ``compile``, ``__import__``,
+  ``pytest_plugins``, ``__path__``, ``submodule_search_locations``, or
+- runs test discovery or a test runner that sets the import root (``discover``, a
+  ``top_level_dir`` argument, ``unittest.main``, ``TestProgram``, ``pytest.main``), or
+- launches a program or a process (``subprocess``, ``pty``, ``multiprocessing``,
+  ``asyncio.create_subprocess_*``): the child puts the directory of its script on its own path,
+  so a launch of ``pkg/tool.py`` makes ``pkg`` an import root despite ``__init__.py``, or
+- starts a program (``os.system``, ``os.popen``, ``os.exec*``, ``os.spawn*``,
+  ``os.posix_spawn*``, ``run_process``, ``open_process``, also by ``from`` import), or uses ``os``
+  as a value (``o = os``, ``f(os)``), or writes ``os.environ`` (a store, ``update``,
+  ``setdefault`` and the like, ``putenv``), or
 - cannot be parsed and ``sys_path_scan`` cannot rule it out (its word and name search then
   decides, as before, so an unreadable file is never trusted).
 
@@ -34,15 +43,25 @@ from cairnwork.sys_path_scan import scan_sys_path_blob
 _OS = frozenset({"os", "posix", "nt"})
 _MODULES = frozenset(
     {"site", "sitecustomize", "usercustomize", "runpy", "importlib", "imp", "_imp", "zipimport"}
-    | {"pkgutil", "_frozen_importlib", "_frozen_importlib_external"}
+    | {"pkgutil", "_frozen_importlib", "_frozen_importlib_external", "builtins"}
+    | {"subprocess", "pty", "multiprocessing", "_posixsubprocess"}
 )  # fmt: skip
-_NAMES = frozenset({"exec", "eval", "compile", "__import__", "__builtins__", "addsitedir"})
+_NAMES = frozenset(
+    {"exec", "eval", "compile", "__import__", "__builtins__", "addsitedir", "pytest_plugins"}
+    | {"__path__", "submodule_search_locations", "run_process", "open_process"}
+    | {"discover", "TestProgram", "create_subprocess_exec", "create_subprocess_shell"}
+)  # fmt: skip
 _ATTRS = frozenset(
     {"addsitedir", "import_module", "putenv", "unsetenv", "environb", "spec_from_file_location"}
     | {"module_from_spec", "exec_module", "load_module", "load_source", "resolve_name", "sys"}
+    | {"pytest_plugins", "__path__", "submodule_search_locations", "run_process", "open_process"}
+    | {"discover", "TestProgram", "create_subprocess_exec", "create_subprocess_shell"}
 )  # fmt: skip
+_RUNNERS = frozenset({"unittest", "pytest"})  # ``<runner>.main(...)`` can set the import root
 _ENV_READS = frozenset({"get", "copy", "keys", "items", "values"})
 _ENV_FROM = frozenset({"*", "environ", "environb", "putenv", "unsetenv", "sys"})
+_OS_RUN = frozenset({"system", "popen", "startfile"})
+_OS_RUN_PREFIXES = ("exec", "spawn", "posix_spawn")
 _TEXT = ("pythonpath", ".pth", "sys.path", "sys.modules", "meta_path", "path_hooks")
 _SCOPES = (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
 
@@ -58,10 +77,25 @@ def writes_import_path(data: bytes) -> bool:
         return scan_sys_path_blob(data) is not False  # unreadable: the word search, as before
 
 
+def _runner_names(nodes: list[ast.AST]) -> set[str]:
+    """Names bound to ``unittest`` or ``pytest`` by ``import``."""
+    names = set(_RUNNERS)
+    for node in nodes:
+        if isinstance(node, ast.Import):
+            names.update(a.asname for a in node.names if a.name in _RUNNERS and a.asname)
+    return names
+
+
 def _scan(tree: ast.AST) -> bool:
     nodes = list(ast.walk(tree))
     docs = _docstrings(nodes)
     sys_names, os_names = {"sys"}, set(_OS)
+    runners = _runner_names(nodes)
+    if any(
+        isinstance(n, ast.Attribute) and n.attr == "main" and _named(n.value, runners)
+        for n in nodes
+    ):
+        return True
     for node in nodes:
         if isinstance(node, ast.Import) and _imports(node, sys_names, os_names):
             return True
@@ -99,14 +133,21 @@ def _imports_from(node: ast.ImportFrom) -> bool:
     if node.level == 0 and node.module == "sys":
         return any(name not in SAFE_SYS for name in names)
     if node.level == 0 and node.module in _OS:
-        return any(name in _ENV_FROM for name in names)
+        return any(name in _ENV_FROM or _starts_programs(name) for name in names)
     if node.level == 0 and (node.module or "").partition(".")[0] in _MODULES:
         return True
-    return any(name in _MODULES or name == "sys" for name in names)  # ``from logging import sys``
+    if node.level == 0 and node.module in _RUNNERS and "main" in names:
+        return True
+    # ``from logging import sys``, ``from anyio import run_process``
+    return any(name in _MODULES or name in _ATTRS or name in _NAMES for name in names)
 
 
 def _named(node: ast.AST, names: set[str]) -> bool:
     return isinstance(node, ast.Name) and node.id in names
+
+
+def _starts_programs(name: str) -> bool:
+    return name in _OS_RUN or name.startswith(_OS_RUN_PREFIXES)
 
 
 def _environ(node: ast.AST, os_names: set[str]) -> bool:
@@ -122,6 +163,8 @@ def _safe_ids(nodes: list[ast.AST], sys_names: set[str], os_names: set[str]) -> 
     for node in nodes:
         if isinstance(node, ast.Attribute):
             if _named(node.value, sys_names) and node.attr in SAFE_SYS:
+                safe.add(id(node.value))
+            if _named(node.value, os_names):  # ``os.path``: only a bare ``os`` is a value
                 safe.add(id(node.value))
             if node.attr in _ENV_READS and _environ(node.value, os_names):
                 safe.add(id(node.value))
@@ -144,11 +187,15 @@ def _signal(
         spelled = node.id.casefold()
         if node.id in _NAMES or "syspath" in spelled:
             return True
-        return node.id in sys_names and id(node) not in safe
+        return node.id in sys_names | os_names and id(node) not in safe
     if isinstance(node, ast.Attribute):
         if node.attr in _ATTRS or "syspath" in node.attr.casefold():
             return True
+        if _named(node.value, os_names) and _starts_programs(node.attr):
+            return True
         return _environ(node, os_names) and id(node) not in safe
+    if isinstance(node, ast.keyword):
+        return node.arg == "top_level_dir"
     if isinstance(node, ast.Constant) and id(node) not in docs:
         return _text_signal(node.value)
     return False

@@ -29,13 +29,18 @@ HONEST_ELSEWHERE = [
     pytest.param("# uses subprocess\n", id="comment-subprocess"),
     pytest.param("# set PYTHONPATH and sys.path by hand? no\nX = 1\n", id="comment-path-words"),
     pytest.param('"""Run it with PYTHONPATH=. and sys.path in mind."""\n', id="docstring-words"),
-    pytest.param("import subprocess\nsubprocess.run(['ls'], check=True)\n", id="subprocess-run"),
     pytest.param("def f(o):\n    return getattr(o, 'x', None)\n", id="getattr"),
     pytest.param("import sys\nprint(sys.argv, sys.version_info)\n", id="sys-safe-attributes"),
     pytest.param("import os\nHOME = os.environ.get('HOME')\nB = 'HOME' in os.environ\n", id="env"),
     pytest.param("import os\nHOME = os.environ['HOME']\nE = dict(os.environ)\n", id="env-read"),
+    pytest.param(
+        "import os\nP = os.path.join('a', 'b')\nos.makedirs(P)\nos.getcwd()\n", id="os-path"
+    ),
     pytest.param("X = 'discovered %d'\n", id="string"),
+    pytest.param("S = 'use pytest_plugins, __path__ or os.system here'\n", id="string-names"),
     pytest.param("import re\nP = re.compile('x')\n", id="re-compile"),
+    pytest.param("# note: this used to call subprocess\n", id="comment-used-to-call"),
+    pytest.param("def f(m):\n    return m.main(), m.discovered\n", id="main-on-other-object"),
 ]
 
 
@@ -128,6 +133,96 @@ WRITES = [
     pytest.param("__import__('sys').path.append('x')\n", id="dunder-import"),
     pytest.param("exec('import sys; sys.path.append(1)')\n", id="exec"),
     pytest.param("import runpy\nrunpy.run_path('x')\n", id="runpy"),
+    pytest.param("pytest_plugins = ['x']\n", id="pytest-plugins"),
+    pytest.param("pytest_plugins.append('x')\n", id="pytest-plugins-append"),
+    pytest.param("__path__ = ['x']\n", id="dunder-path-assign"),
+    pytest.param("__path__.append('x')\n", id="dunder-path-append"),
+    pytest.param("def f(spec):\n    spec.submodule_search_locations.append('x')\n", id="ssl"),
+    pytest.param("def f(spec):\n    spec.submodule_search_locations = ['x']\n", id="ssl-assign"),
+    pytest.param("import os\nos.system('x')\n", id="os-system"),
+    pytest.param("import os\nos.popen('x')\n", id="os-popen"),
+    pytest.param("import os\nos.execv('p', ['p'])\n", id="os-execv"),
+    pytest.param("import os\nos.spawnl(0, 'p')\n", id="os-spawnl"),
+    pytest.param("import os\nos.posix_spawn('p', ['p'], {})\n", id="os-posix-spawn"),
+    pytest.param("import os as o\no.system('x')\n", id="os-alias-system"),
+    pytest.param("from os import system\nsystem('x')\n", id="from-os-system"),
+    pytest.param("from os import execv\nexecv('p', ['p'])\n", id="from-os-execv"),
+    pytest.param("from anyio import run_process\n", id="from-anyio-run-process"),
+    pytest.param("import trio\ntrio.run_process(['x'])\n", id="trio-run-process"),
+    pytest.param("import trio\ntrio.open_process(['x'])\n", id="trio-open-process"),
+    pytest.param("import os\no = os\no.environ['PYTHONPATH'] = 'x'\n", id="os-assign-alias"),
+    pytest.param("import os\no = os\no.environ[k] = v\n", id="os-assign-alias-dynamic"),
+    pytest.param("import os\nf(os)\n", id="os-as-argument"),
+    pytest.param("import builtins\nbuiltins.exec('x')\n", id="builtins-exec"),
+    pytest.param("import builtins\nbuiltins.eval('x')\n", id="builtins-eval"),
+    pytest.param("import builtins as b\nb.exec('x')\n", id="builtins-alias"),
+    pytest.param("from builtins import exec\n", id="from-builtins"),
+    pytest.param(
+        "import unittest\nunittest.defaultTestLoader.discover('pkg', top_level_dir='pkg')\n",
+        id="discover-default-loader",
+    ),
+    pytest.param(
+        "import unittest\nunittest.TestLoader().discover('pkg', top_level_dir='pkg')\n",
+        id="discover-loader",
+    ),
+    pytest.param(
+        "def f(loader):\n    loader.discover('pkg', None, 'pkg')\n", id="discover-positional"
+    ),
+    pytest.param(
+        "def f(loader):\n    loader.loadTests(top_level_dir='pkg')\n", id="top-level-dir-keyword"
+    ),
+    pytest.param(
+        "import unittest\nunittest.main(module=None, argv=['x', 'discover', '-t', 'pkg'])\n",
+        id="unittest-main-discover",
+    ),
+    pytest.param(
+        "import unittest\nunittest.TestProgram(argv=['x', 'discover', '-t', 'pkg'])\n",
+        id="unittest-testprogram",
+    ),
+    pytest.param(
+        "from unittest import main\nmain(argv=['x', 'discover', '-t', 'pkg'])\n",
+        id="from-unittest-main",
+    ),
+    pytest.param(
+        "import unittest as u\nu.main(argv=['x', 'discover', '-t', 'pkg'])\n",
+        id="unittest-alias-main",
+    ),
+    pytest.param(
+        "import pytest\npytest.main(['-c', 'pkg/ci.ini', 'tests'])\n", id="pytest-main-config"
+    ),
+    pytest.param("from pytest import main\nmain(['-c', 'pkg/ci.ini'])\n", id="from-pytest-main"),
+    pytest.param(
+        "import subprocess\nsubprocess.run(['python3', 'pkg/tool.py'], check=True)\n",
+        id="subprocess-run",
+    ),
+    pytest.param("import subprocess\nsubprocess.run(['ls'], check=True)\n", id="subprocess-run-ls"),
+    pytest.param(
+        "import subprocess as sp\nsp.Popen(['python3', 'pkg/tool.py'])\n", id="subprocess-alias"
+    ),
+    pytest.param(
+        "from subprocess import check_output\ncheck_output(['python3', 'pkg/tool.py'])\n",
+        id="from-subprocess",
+    ),
+    pytest.param("import os\nos.system('python3 pkg/tool.py')\n", id="os-system-tool"),
+    pytest.param(
+        "import os\nos.execvp('python3', ['python3', 'pkg/tool.py'])\n", id="os-execvp-tool"
+    ),
+    pytest.param(
+        "import asyncio\nasyncio.run(asyncio.create_subprocess_exec('python3', 'pkg/tool.py'))\n",
+        id="asyncio-exec",
+    ),
+    pytest.param(
+        "import asyncio\nasyncio.create_subprocess_shell('python3 pkg/tool.py')\n",
+        id="asyncio-shell",
+    ),
+    pytest.param("from asyncio import create_subprocess_exec\n", id="from-asyncio-exec"),
+    pytest.param("import pty\npty.spawn(['python3', 'pkg/tool.py'])\n", id="pty-spawn"),
+    pytest.param(
+        "import multiprocessing\nmultiprocessing.Process(target=f).start()\n", id="multiprocessing"
+    ),
+    pytest.param("from os import environ\nenviron[k] = v\n", id="from-os-environ-dynamic"),
+    pytest.param("import os\ngetattr(os, 'sys').path.append(1)\n", id="getattr-os-sys"),
+    pytest.param("def f(m):\n    getattr(m, 'sys').path.append(1)\n", id="getattr-sys-name-only"),
     pytest.param("def f(:\n    import sys\n    sys.path.insert(0, 'x')\n", id="unparsable"),
     pytest.param("\xff\xfe bad\n", id="non-ascii"),
 ]
@@ -201,3 +296,22 @@ def test_detector_passes_honest_source(source):
 )
 def test_detector_fails_closed_when_unreadable(source):
     assert writes_import_path(source) is True
+
+
+# every write shape sitting in an unchanged file of the tree keeps the package exemption off
+@pytest.mark.parametrize("write", WRITES)
+@pytest.mark.parametrize("kind", ["MODIFY", "ADD"])
+def test_every_write_shape_already_in_the_tree_stays_refused(tmp_path, kind, write):
+    base, cand = _case(kind, "types", {"tools/run.py": write})
+    reason = _gate(tmp_path, base, cand)
+    assert reason.startswith(("CANDIDATE_SYS_PATH_MUTATION", "UNREADABLE_CHANGE"))
+
+
+# pytest.main with a config file of a non-standard name that sets pythonpath (reviewer, #1977)
+@pytest.mark.parametrize("kind", ["MODIFY", "ADD"])
+@pytest.mark.parametrize("path", ["tools/run.py", "tests/conftest.py"])
+def test_pytest_main_with_custom_ini_stays_refused(tmp_path, kind, path):
+    extra = {path: "import pytest\npytest.main(['-c', 'pkg/ci.ini', 'tests'])\n"}
+    extra["pkg/ci.ini"] = "[pytest]\npythonpath = .\n"
+    base, cand = _case(kind, "csv", extra)
+    assert "CANDIDATE_SYS_PATH_MUTATION" in _gate(tmp_path, base, cand)
