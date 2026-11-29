@@ -120,6 +120,24 @@ def test_roots_check_refuses_two_case_variants_of_a_directory(repo):
     assert err.code == "TEST_ROOT_NOT_A_DIRECTORY"
 
 
+def _ls_tree_of(name: str, entry: str = "120000 blob"):
+    return lambda args: f"{entry} {'a' * 40}\t{name}\0" if args[:2] == ("ls-tree", "-z") else None
+
+
+def test_roots_check_refuses_a_symlink_spelled_in_another_unicode_form(repo, monkeypatch):
+    # one name on APFS (#1714): the root is spelled NFC, the base's symlink NFD (the tree listing
+    # is faked: git on macOS may precompose the names, so the host cannot make the NFD entry)
+    spy(monkeypatch, reply=_ls_tree_of("te\u0301sts"))
+    err = refusal(dt.check_roots_on_base, repo, "HEAD", ("t\u00e9sts",))
+    assert err.code == "TEST_ROOT_NOT_A_DIRECTORY"
+
+
+def test_roots_check_keeps_other_names_apart(repo, monkeypatch):
+    for listed, root in (("caf\u00e9", "cafe"), ("\uff21", "A"), ("\u2460", "1")):
+        spy(monkeypatch, reply=_ls_tree_of(listed))
+        assert dt.check_roots_on_base(repo, "HEAD", (root,)) is None
+
+
 def test_roots_check_refuses_a_symlink_where_the_root_should_be(repo):
     base = base_of(repo, {"tests": ("120000", "elsewhere")})
     err = refusal(dt.check_roots_on_base, repo, base, ("tests",))
