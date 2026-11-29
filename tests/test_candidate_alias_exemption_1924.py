@@ -27,8 +27,7 @@ LOOKUPS = {
     "attrgetter_main": f"import __main__, operator\noperator.attrgetter('orig')(__main__){ARGS}",
     "main_getattribute": f"import __main__\n__main__.__getattribute__('orig'){ARGS}",
     "dir_iteration": (
-        "import __main__\n"
-        f"[getattr(__main__, n) for n in dir(__main__) if n == 'orig'][0]{ARGS}"
+        f"import __main__\n[getattr(__main__, n) for n in dir(__main__) if n == 'orig'][0]{ARGS}"
     ),
     "concat_name": f"globals()['or' + 'ig']{ARGS}",
 }

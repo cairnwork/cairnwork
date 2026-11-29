@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import ast
 
+from cairnwork.candidate_alias_dynamic import has_dynamic_entry, name_in_text_position
+
 AMBIGUOUS = "\0ambiguous_module"
 LEGACY_PREFIX = "\0legacy_module_alias:"
 STAR_OS = "\0star_os"
@@ -108,6 +110,8 @@ def _benign_references(tree: ast.AST) -> set[str]:
     """``orig = Path.write_text`` that nothing uses, and ``r = io.open`` only ever called with a
     literal read mode: a bare reference that cannot write. Judged over the whole module, keyed by
     the position of the attribute. Any other use of the name keeps the value refusal."""
+    if has_dynamic_entry(tree):
+        return set()  # a string can name the binding: no exemption anywhere in the module
     nodes = list(ast.walk(tree))
     marks: set[str] = set()
     for node in nodes:
@@ -120,6 +124,11 @@ def _benign_references(tree: ast.AST) -> set[str]:
         ):
             continue
         name = node.targets[0].id
+        mode_ids = frozenset(
+            id(n.args[1]) for n in nodes if isinstance(n, ast.Call) and _reads_only(n, name)
+        )
+        if name_in_text_position(tree, name, mode_ids):
+            continue
         stores = [n for n in nodes if isinstance(n, ast.Name) and n.id == name]
         if sum(isinstance(n.ctx, ast.Store) for n in stores) != 1:
             continue
