@@ -17,7 +17,8 @@ from cairnwork.workspace import CandidateRejected
 IDENT = ["-c", "user.name=t", "-c", "user.email=t@t"]
 HEADER = "import os\nimport stat\n\n"
 SIGNAL_CLASS = (
-    "class Entry:\n    def __init__(self, stat):\n        self._stat: os.stat_result = stat\n"
+    "class Entry:\n    def __init__(self):\n        self._stat: os.stat_result = os.stat('.')\n"
+    "        self._mod = stat\n"
 )
 TEST_N = "from pkg.util import norm\n\ndef test_n():\n    assert norm('././a') == 'a'\n"
 DUP = {"tests/util.py": "X = 1\n", "tests/test_01_util.py": "def test_a():\n    pass\n"}
