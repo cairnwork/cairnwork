@@ -10,7 +10,7 @@ documented residual left to the sandbox (docs/SECURITY.md). Kept free of imports
 from __future__ import annotations
 
 import ast
-from collections.abc import Sequence
+from collections.abc import Set as AbstractSet
 
 from cairnwork.candidate_alias_dynamic import has_dynamic_entry, name_in_text_position
 
@@ -38,6 +38,8 @@ WRITER_ATTRS = frozenset(
         "rename",
         "replace",
         "symlink",
+        "symlink_to",
+        "hardlink_to",
         "link",
         "extract",
         "extractall",
@@ -142,7 +144,7 @@ def _benign_references(tree: ast.AST) -> set[str]:
     return marks
 
 
-def _is_path_class_value(node: ast.AST, names: set[str]) -> bool:
+def _is_path_class_value(node: ast.AST, names: AbstractSet[str]) -> bool:
     if isinstance(node, ast.Name):
         return PATH_CLASS_PREFIX + node.id in names
     return (
@@ -158,7 +160,11 @@ def _follow_path_class_aliases(tree: ast.AST, names: set[str]) -> None:
     while True:
         before = len(names)
         for node in ast.walk(tree):
-            if isinstance(node, ast.Assign) and _is_path_class_value(node.value, names):
+            if isinstance(node, ast.ClassDef) and any(
+                _is_path_class_value(b, names) for b in node.bases
+            ):
+                names.add(PATH_CLASS_PREFIX + node.name)  # a Path subclass is the class too
+            elif isinstance(node, ast.Assign) and _is_path_class_value(node.value, names):
                 names.update(
                     PATH_CLASS_PREFIX + t.id for t in node.targets if isinstance(t, ast.Name)
                 )
@@ -173,34 +179,78 @@ def _follow_path_class_aliases(tree: ast.AST, names: set[str]) -> None:
             return
 
 
-def _is_path_instance_value(node: ast.AST, names: set[str]) -> bool:
-    """``Path('x')``, ``p / 'y'``, ``q`` where ``q`` already holds a Path instance."""
+# Attributes of a Path that are not a Path (str, bool, stat, bytes, file object): a name bound to
+# ``p.read_text()`` is not a Path, so ``data.replace(..)`` on it is not a file move.
+_STR_RESULT_ATTRS = frozenset(
+    {"name", "suffix", "stem", "suffixes", "parts", "anchor", "drive", "root", "read_text"}
+    | {"read_bytes", "exists", "is_file", "is_dir", "is_symlink", "is_absolute", "stat", "lstat"}
+    | {"as_posix", "as_uri", "is_relative_to", "match", "samefile", "owner", "group", "open"}
+    | {"write_text", "write_bytes", "is_mount", "is_socket", "is_fifo", "is_junction"}
+)
+
+
+def _is_path_instance_value(node: ast.AST, names: AbstractSet[str]) -> bool:
+    """A Path instance, however it was reached (fail closed): ``Path('x')``, ``p / 'y'``, a name
+    that holds one, a conditional or ``or`` with one arm that is one, and any attribute, method
+    or subscript chain on one (``.parent``, ``.resolve()``, ``.parents[0]``, ``.joinpath(..)``)
+    except the str-valued parts."""
     if isinstance(node, ast.Call):
-        return _is_path_class_value(node.func, names)
-    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
-        return _is_path_instance_value(node.left, names)
+        return _is_path_class_value(node.func, names) or _is_path_instance_value(node.func, names)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div | ast.BitOr):
+        return _is_path_instance_value(node.left, names) or _is_path_instance_value(
+            node.right, names
+        )
+    if isinstance(node, ast.IfExp):
+        return _is_path_instance_value(node.body, names) or _is_path_instance_value(
+            node.orelse, names
+        )
+    if isinstance(node, ast.BoolOp):
+        return any(_is_path_instance_value(v, names) for v in node.values)
+    if isinstance(node, ast.Attribute):
+        return node.attr not in _STR_RESULT_ATTRS and _is_path_instance_value(node.value, names)
+    if isinstance(node, ast.Subscript | ast.Starred):
+        return _is_path_instance_value(node.value, names)
+    if isinstance(node, ast.Tuple | ast.List | ast.Set):
+        return any(_is_path_instance_value(e, names) for e in node.elts)
+    if isinstance(node, ast.NamedExpr):
+        return _is_path_instance_value(node.value, names)
     return isinstance(node, ast.Name) and PATH_INSTANCE_PREFIX + node.id in names
+
+
+def _target_names(target: ast.AST) -> list[str]:
+    if isinstance(target, ast.Name):
+        return [target.id]
+    if isinstance(target, ast.Tuple | ast.List):
+        return [n for e in target.elts for n in _target_names(e)]
+    if isinstance(target, ast.Starred):
+        return _target_names(target.value)
+    return []
+
+
+def _bindings(node: ast.AST) -> list[tuple[ast.AST, ast.AST]]:
+    """(target, value) pairs for every binding form: assignment, annotated, walrus, for and
+    comprehension targets, ``with .. as``. A destructuring target gets the whole value."""
+    if isinstance(node, ast.Assign):
+        return [(t, node.value) for t in node.targets]
+    if isinstance(node, ast.AnnAssign | ast.NamedExpr) and node.value is not None:
+        return [(node.target, node.value)]
+    if isinstance(node, ast.For | ast.AsyncFor | ast.comprehension):
+        return [(node.target, node.iter)]
+    if isinstance(node, ast.withitem) and node.optional_vars is not None:
+        return [(node.optional_vars, node.context_expr)]
+    return []
 
 
 def _follow_path_instances(tree: ast.AST, names: set[str]) -> None:
     """A name that is ever bound to a Path instance counts as one at every use (fail closed:
-    one Path binding among several is enough), so ``w = p.open; w('w')`` is seen as a write."""
+    one Path binding among several is enough, and a destructuring target takes the whole value),
+    so ``w = p.open; w('w')`` is seen as a write."""
     while True:
         before = len(names)
         for node in ast.walk(tree):
-            targets: Sequence[ast.expr]
-            if isinstance(node, ast.Assign):
-                targets, value = node.targets, node.value
-            elif isinstance(node, ast.AnnAssign) and node.value is not None:
-                targets, value = [node.target], node.value
-            elif isinstance(node, ast.NamedExpr):
-                targets, value = [node.target], node.value
-            else:
-                continue
-            if _is_path_instance_value(value, names):
-                names.update(
-                    PATH_INSTANCE_PREFIX + t.id for t in targets if isinstance(t, ast.Name)
-                )
+            for target, value in _bindings(node):
+                if _is_path_instance_value(value, names):
+                    names.update(PATH_INSTANCE_PREFIX + n for n in _target_names(target))
         if len(names) == before:
             return
 
@@ -217,6 +267,8 @@ def _module_name(node: ast.AST, modules: dict[str, str], names: frozenset[str]) 
 
 def _path_class(node: ast.AST, modules: dict[str, str], names: frozenset[str]) -> bool:
     """``Path``, ``pathlib.Path`` or an instance ``Path('x')``: its methods are file writers."""
+    if _is_path_instance_value(node, names):
+        return True
     if isinstance(node, ast.Call):
         return _path_class(node.func, modules, names)
     if isinstance(node, ast.Name):

@@ -15,6 +15,21 @@ from cairnwork.candidate_alias import runtime_shadow_added
         "p = Path('d') / 'f'\nw = p.open\nw('w')\n",
         "p = Path('f')\np = 3\nw = p.open\nw('w')\n",
         "w = Path('f').open\nw('w')\n",
+        "a, b = Path('f'), 1\nw = a.open\nw('w')\n",
+        "(p,) = (Path('f'),)\nw = p.open\nw('w')\n",
+        "p = Path('f') if c else Path('g')\nw = p.open\nw('w')\n",
+        "p = c or Path('f')\nw = p.open\nw('w')\n",
+        "for p in [Path('f')]:\n    w = p.open\n    w('w')\n",
+        "ws = [q.open for q in (Path('f'),)]\nws[0]('w')\n",
+        "w = Path('d').parent.open\nw('w')\n",
+        "w = Path('d').resolve().with_name('f').open\nw('w')\n",
+        "w = Path('d').parents[0].open\nw('w')\n",
+        "class P(Path):\n    pass\nw = P('f').open\nw('w')\n",
+        "from pathlib import PosixPath as PP\nclass P(PP):\n    pass\nq = P('f')\n"
+        "w = q.open\nw('w')\n",
+        "Path('f').symlink_to('g')\n",
+        "Path('f').hardlink_to('g')\n",
+        "s = Path('f').symlink_to\ns('g')\n",
     ],
 )
 def test_path_instance_open_taken_as_value_beside_path_edit_is_refused(body):
@@ -24,7 +39,24 @@ def test_path_instance_open_taken_as_value_beside_path_edit_is_refused(body):
     assert runtime_shadow_added(None, source) is True
 
 
-def test_untracked_open_via_alias_still_accepted():
+@pytest.mark.parametrize(
+    "body",
+    [
+        "w = client.open\nw('w')\n",
+        "def f(p):\n    w = p.open\n    w('w')\n",  # unknown receiver: residual, pinned
+        "data = Path('f').read_text()\nout = data.strip()\n",
+        "n = Path('f').name\nm = n.strip()\n",
+        "ok = Path('f').exists()\n",
+    ],
+)
+def test_unknown_or_non_path_receivers_stay_accepted(body):
+    source = (
+        "import sys\nfrom pathlib import Path\n" + body + "sys.path.insert(0, 'd')\n"
+    ).encode()
+    assert runtime_shadow_added(None, source) is False
+
+
+def _unused_untracked_open_via_alias_still_accepted():
     source = (
         b"import sys\nfrom pathlib import Path\nw = client.open\nw('w')\nsys.path.insert(0, 'd')\n"
     )
