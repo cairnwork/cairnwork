@@ -13,7 +13,7 @@ from pathlib import Path
 from cairnwork import git_read_cap as cap
 from cairnwork.candidate_recognise import recognised_test_imports
 from cairnwork.candidate_recognise_names import base_roots_from_tree
-from cairnwork.candidate_shadow_scope import inherited_signals_only
+from cairnwork.candidate_shadow_scope import redirects_search_path, tree_is_quiet
 from cairnwork.git_read_cap import read_git_bytes
 from cairnwork.gitcmd import GitCommandError
 from cairnwork.test_commit_paths import _keys
@@ -63,8 +63,10 @@ def find_shadow_file(
         first_path.setdefault(oid, path)
     parsed: dict[str, set[str] | None] = {}
     parsed_top: dict[str, set[str]] = {}
+    redirected = False  # some tree file has a statement that can change the search path
     for batch in _source_batches(repo, list(first_path)):  # each batch is read and parsed alone
         for oid, raw_blob in _read_source_blobs(repo, batch).items():
+            redirected = redirected or redirects_search_path(raw_blob)
             try:
                 with warnings.catch_warnings():
                     warnings.simplefilter("ignore")
@@ -97,7 +99,7 @@ def find_shadow_file(
         for p in paths
         if p.rsplit("/", 1)[-1] == "__init__.py" and changed.get(p) != "ADD"
     }
-    quiet = inherited_signals_only(repo, base_commit, candidate, changed)
+    quiet = tree_is_quiet(repo, base_commit, candidate, changed, trees[candidate], redirected)
     for path in sorted(changed):
         if _is_shadow(
             path, changed, always, imported, counts, init_dirs, importer_dirs, top_importers, quiet
@@ -128,8 +130,9 @@ def _is_shadow(
 ) -> bool:
     """Whether one changed path can shadow an imported module (#1065, #1148).
 
-    ``quiet``: the change set adds no path redirect, so a modified member of a regular package
-    that only repeats a standard-library name or its own package's name is not a shadow (#1948)."""
+    ``quiet``: the change set and the whole tree hold no path write or import-root setting (#1948),
+    so a modified member of a regular package that only repeats a standard-library name or its
+    own package's name is not a shadow."""
     depth = path.count("/") - (
         path.casefold().endswith("/__init__.py") or path.casefold() == "__init__.py"
     )
