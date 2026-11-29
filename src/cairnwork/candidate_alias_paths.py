@@ -43,25 +43,65 @@ def _own_receiver(path: ast.AST, tainted: set[str]) -> bool:
     return isinstance(owner, ast.Name) and owner.id in {"self", "cls"} and owner.id not in tainted
 
 
+def _carries_sys(expr: ast.AST, sys_like: set[str]) -> bool:
+    """``sys`` itself, or a value built around it (``[sys]``, ``(sys,)``); not ``sys.version``."""
+    if isinstance(expr, ast.Name):
+        return expr.id in sys_like
+    if isinstance(expr, ast.Attribute):
+        return not (isinstance(expr.value, ast.Name) and expr.value.id in sys_like) and (
+            _carries_sys(expr.value, sys_like)
+        )
+    return any(_carries_sys(child, sys_like) for child in ast.iter_child_nodes(expr))
+
+
+def _param_names(fn: ast.AST) -> list[str]:
+    args = fn.args  # type: ignore[attr-defined]
+    every = (*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg)
+    return [a.arg for a in every if a is not None]
+
+
+def _receiving_params(
+    call: ast.Call, defs: dict[str, list[ast.AST]], sys_like: set[str]
+) -> set[str]:
+    """Parameters that this call hands ``sys`` to, matched by position or keyword. A callee that
+    is not a function of this file (builtin, import, callback) may hand it on to any of them."""
+    callee = call.func
+    name = callee.id if isinstance(callee, ast.Name) else getattr(callee, "attr", None)
+    targets = [callee] if isinstance(callee, ast.Lambda) else defs.get(name or "", [])
+    if not targets:
+        return {n for fns in defs.values() for fn in fns for n in _param_names(fn)}
+    got: set[str] = set()
+    for fn in targets:
+        names = [a.arg for a in (*fn.args.posonlyargs, *fn.args.args)]  # type: ignore[attr-defined]
+        shift = 1 if isinstance(callee, ast.Attribute) else 0  # bound call: ``self`` comes first
+        for i, arg in enumerate(call.args):
+            if not _carries_sys(arg, sys_like):
+                continue
+            if isinstance(arg, ast.Starred):
+                got.update(_param_names(fn))
+            else:
+                got.update(names[i : i + 1 + shift] or _param_names(fn)[-1:])
+        for kw in call.keywords:
+            if _carries_sys(kw.value, sys_like):
+                got.update(_param_names(fn) if kw.arg is None else {kw.arg})
+    return got
+
+
 def _tainted_names(tree: ast.Module, sys_names: set[str]) -> set[str]:
-    """``sys`` names, plus every parameter name once a call hands ``sys`` (or a name bound to it)
-    to anything: the callee's parameter may then be the search path's owner."""
+    """``sys`` names, plus the parameters a call actually hands ``sys`` (or a name bound to it):
+    the callee's parameter may then be the search path's owner."""
     sys_like = sys_names | {"sys"}
-    params: set[str] = set()
-    passed = False
+    defs: dict[str, list[ast.AST]] = {}
     for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
-            args = node.args
-            every = (*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg)
-            params.update(a.arg for a in every if a is not None)
-        elif isinstance(node, ast.Call) and not passed:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            defs.setdefault(node.name, []).append(node)
+    tainted = set(sys_like)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
             values = (*node.args, *(k.value for k in node.keywords))
-            passed = any(
-                isinstance(n, ast.Name) and n.id in sys_like
-                for value in values
-                for n in ast.walk(value)
-            )
-    return sys_like | (params if passed else set())
+            if any(_carries_sys(v, sys_like) for v in values):
+                tainted |= _receiving_params(node, defs, sys_like)
+    return tainted
 
 
 def _edits_foreign_path(part: ast.AST, tainted: set[str]) -> bool:

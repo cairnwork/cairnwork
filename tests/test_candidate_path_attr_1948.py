@@ -34,6 +34,36 @@ HONEST = {
     "item_path_element": (BASE, BASE + "def r(item):\n    item.path[0] = 1\n"),
 }
 
+_READ = "def r(entry):\n    return os.stat(entry.path).st_size\n"
+_OS = "import os\nimport sys\n"
+HONEST.update(
+    {
+        "sys_to_other_function_positional": (
+            BASE,
+            BASE + _OS + "def go(s):\n    return s.__name__\ngo(sys)\n" + _READ,
+        ),
+        "sys_to_other_function_keyword": (
+            BASE,
+            BASE + _OS + "def go(s):\n    return s.__name__\ngo(s=sys)\n" + _READ,
+        ),
+        "sys_to_method_other_param": (
+            BASE,
+            BASE
+            + _OS
+            + "class C:\n    def go(self, s):\n        return s.__name__\nC().go(sys)\n"
+            + _READ,
+        ),
+        "sys_to_second_param_only": (
+            BASE,
+            BASE
+            + _OS
+            + "def go(a, s):\n    return a, s\ngo(1, sys)\n"
+            + _READ.replace("entry", "a2"),
+        ),
+        "sys_attribute_passed": (BASE, BASE + _OS + "print(sys.version)\n" + _READ),
+    }
+)
+
 SYS_EDITS = {
     "sys_insert": "import sys\nsys.path.insert(0, '/x')\n",
     "alias_insert": "import sys as s\ns.path.insert(0, '/x')\n",
@@ -48,6 +78,10 @@ SYS_EDITS = {
     "param_bound_to_sys": "import sys\ndef _g(s):\n    s.path.insert(0, '/x')\n_g(sys)\n",
     "list_wrapped_sys": "import sys\n[sys][0].path.insert(0, '/x')\n",
     "kwarg_bound_to_sys": "import sys\ndef _g(s):\n    s.path.append('/x')\n_g(s=sys)\n",
+    "second_param_bound": "import sys\ndef _g(a, s):\n    s.path.append('/x')\n_g(1, sys)\n",
+    "starred_arg_bound": "import sys\ndef _g(s):\n    s.path.append('/x')\n_g(*[sys])\n",
+    "callback_bound": "import sys\ndef _g(s):\n    s.path.append('/x')\nlist(map(_g, [sys]))\n",
+    "lambda_bound": "import sys\n(lambda s: s.path.append('/x'))(sys)\n",
     "method_param_bound": (
         "import sys\nclass _C:\n    def go(self, s):\n        s.path.append('/x')\n_C().go(sys)\n"
     ),
@@ -119,12 +153,15 @@ def test_guard_refuses_sys_path_edit_with_write_in_signalled_file(repo, edit):
     assert got.value.code == "CANDIDATE_SYS_PATH_MUTATION"
 
 
-# PINNED known-gap (origin/main accepts the same shape; not a regression of #1979, not fixed here):
+# PINNED known-gap (Issue #1981; origin/main accepts the same shape, so not a regression of #1979):
 # the base already holds ``p = sys.path`` and an honest writer, the patch only adds ``p.insert``
 # on the stored alias. The added statement has no ``sys`` or ``.path`` in it, so it is not seen.
-# A later change that closes the gap should flip this expectation to a refusal.
+# The assertion states the wanted behaviour (refuse); strict xfail turns red once the gap is closed.
+@pytest.mark.xfail(
+    strict=True,
+    reason="existing gap, Issue #1981: p = sys.path in the base, p.insert added alone is accepted",
+)
 def test_pinned_known_gap_stored_alias_in_base_then_insert_added(repo):
     old = "import sys\np = sys.path\n" + BASE
     new = old + "p.insert(0, '/x')\n"
-    assert runtime_shadow_added(old.encode(), new.encode()) is False
-    _through_guard(repo, old, new)
+    assert runtime_shadow_added(old.encode(), new.encode()) is True
