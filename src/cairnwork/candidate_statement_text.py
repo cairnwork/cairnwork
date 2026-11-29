@@ -71,6 +71,11 @@ _MACHINERY_NAMES = (
 # Hot words that ordinary prose can hold; any other substring word in a string keeps it hot.
 _PROSE_WORDS = frozenset({b"importlib", b"builtins", b"discover", b"executable", b"setenv"})
 _DOC_NAMES = ("__doc__", "getdoc")
+# Methods that receive a compared or tested operand: a custom one runs code on the "prose" string.
+_COMPARE_METHODS = frozenset(
+    {"__eq__", "__ne__", "__lt__", "__le__", "__gt__", "__ge__"}
+    | {"__contains__", "__iter__", "__getitem__"}
+)
 
 
 def file_gate(tree: ast.Module) -> tuple[bool, bool]:
@@ -78,7 +83,19 @@ def file_gate(tree: ast.Module) -> tuple[bool, bool]:
     The whole file goes back to main's string rules when any name in it could patch, load,
     run or look up machinery (``mock.patch``, ``patch.dict``, ``import_module``, ``reload``,
     ``spec_from_file_location``, ``__import__``, ``makepyfile``, exec, compile, getattr ...),
-    and docstrings stay when the file reads a ``__doc__`` (the text may be used as data)."""
+    and docstrings stay when the file reads a ``__doc__`` (the text may be used as data).
+    A file that defines, assigns or names a comparison or containment method (``__eq__``,
+    ``__contains__`` ...) is also back on main's rules: the method runs on the compared string."""
+    methods = any(
+        (
+            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name in _COMPARE_METHODS
+        )
+        or (isinstance(node, ast.Attribute) and node.attr in _COMPARE_METHODS)
+        or (isinstance(node, ast.Name) and node.id in _COMPARE_METHODS)
+        or (isinstance(node, ast.Constant) and node.value in _COMPARE_METHODS)
+        for node in ast.walk(tree)
+    )
     names = [
         name.lower()
         for node in ast.walk(tree)
@@ -92,7 +109,7 @@ def file_gate(tree: ast.Module) -> tuple[bool, bool]:
             else []
         )
     ]
-    strings = not any(word in name for name in names for word in _MACHINERY_NAMES)
+    strings = not methods and not any(word in name for name in names for word in _MACHINERY_NAMES)
     return strings, strings and not any(name in _DOC_NAMES for name in names)
 
 

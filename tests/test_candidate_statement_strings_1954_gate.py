@@ -132,6 +132,54 @@ ATTACKS += [
     )
 ]
 
+# Round 6 (attack run, family 8): a custom comparison or containment method gets the "prose"
+# operand, and mutates sys.path whatever the string says. A file that defines one keeps main's
+# string rules, so the word still hits (main refuses all of these).
+_BODY = "        sys.path.append('x')\n        return True\n"
+ATTACKS += [
+    (
+        "",
+        "import sys\nclass E:\n    def __ne__(s,o):\n        sys.path.append('x')\n"
+        "E()!='discover'\n",
+    ),
+    ("", "import sys\nclass E:\n    def __eq__(s,o):\n" + _BODY + "E()=='discover'\n"),
+    (
+        "",
+        "import sys\nclass E(str):\n    def __eq__(s,o):\n"
+        + _BODY
+        + "if E('a')=='builtins': pass\n",
+    ),
+]
+ATTACKS += [
+    ("", f"import sys\nclass E:\n    def {dunder}(s, o):\n{_BODY}{use}\n")
+    for dunder, use in (
+        ("__eq__", "E() == 'discover'"),
+        ("__ne__", "E() != 'discover'"),
+        ("__lt__", "E() < 'discover'"),
+        ("__le__", "E() <= 'discover'"),
+        ("__gt__", "E() > 'discover'"),
+        ("__ge__", "E() >= 'discover'"),
+        ("__contains__", "'discover' in E()"),
+        ("__iter__", "'discover' in E()"),
+        ("__getitem__", "'discover' in E()"),
+    )
+]
+ATTACKS += [
+    # the method is attached later, or named by a string
+    ("", "import sys\ndef f(s, o):\n" + _BODY + "class E: pass\nE.__eq__ = f\nE() == 'discover'\n"),
+    (
+        "",
+        "import sys\ndef f(s, o):\n"
+        + _BODY
+        + "T = type('E', (), {'__eq__': f})\nT() == 'discover'\n",
+    ),
+    # the class is in the base file, the candidate only adds the comparison
+    (
+        "import sys\nclass E:\n    def __eq__(s, o):\n" + _BODY,
+        "E() == 'discover'\n",
+    ),
+]
+
 
 @pytest.mark.parametrize(("base_extra", "added"), ATTACKS)
 def test_resolvable_name_in_a_string_or_a_gate_name_stays_refused(tmp_path, base_extra, added):
