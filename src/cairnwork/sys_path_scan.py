@@ -61,6 +61,7 @@ import warnings
 from pathlib import Path
 
 from cairnwork.gitcmd import GitCommandError, run_git, run_git_bytes
+from cairnwork.sys_path_benign import benign_imports, is_import_module
 from cairnwork.sys_path_names import (
     DYNAMIC_ATTRS,
     DYNAMIC_NAMES,
@@ -241,9 +242,9 @@ def _uses_import_system(tree: ast.AST) -> bool:
     nodes = list(ast.walk(tree))
     sys_names, os_names, modules, roots = {"sys"}, set(_OS_MODULES), set(), set()
     from_modules = set()  # names a ``from`` import binds that are spelled like a module
-    runners = Runners()  # unittest's and pytest's entry points as this file names them
+    runners, plain = Runners(), benign_imports(tree)  # entry points; function-local inspect
     for node in nodes:
-        if _dynamic(node):
+        if id(node) not in plain and _dynamic(node):
             return True
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -354,7 +355,7 @@ def _imports_held(module: str | None, names: list[str], level: int = 0) -> bool:
             return True
         if bare in {"sys", "os", "posix", "nt"} and (level or module not in _OS_MODULES):
             return True  # ``from logging import sys``, ``from random import _os``
-        if module and not level and _is_import_module(f"{module}.{name}"):
+        if module and not level and is_import_module(f"{module}.{name}", IMPORT_MODULES):
             return True
     return False
 
@@ -363,10 +364,6 @@ def _environ(node: ast.AST, os_names: set[str]) -> bool:
     return (
         isinstance(node, ast.Attribute) and node.attr == "environ" and _named(node.value, os_names)
     )
-
-
-def _is_import_module(dotted: str) -> bool:
-    return any(dotted == m or dotted.startswith(m + ".") for m in IMPORT_MODULES)
 
 
 def _dynamic(node: ast.AST) -> bool:
@@ -386,9 +383,9 @@ def _dynamic(node: ast.AST) -> bool:
         wanted = {"setattr": 3, "delattr": 2}.get(node.func.attr, 0)
         return len(node.args) + len([k for k in node.keywords if k.arg != "raising"]) < wanted
     if isinstance(node, ast.Import):
-        return any(_is_import_module(a.name) for a in node.names)
+        return any(is_import_module(a.name, IMPORT_MODULES) for a in node.names)
     if isinstance(node, ast.ImportFrom):
-        return not node.level and _is_import_module(node.module or "")
+        return not node.level and is_import_module(node.module or "", IMPORT_MODULES)
     return False
 
 
