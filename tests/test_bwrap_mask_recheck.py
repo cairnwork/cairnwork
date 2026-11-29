@@ -131,12 +131,29 @@ def test_account_mode_counts_only_what_the_account_can_reach(
 ):
     sock = tmp_path / "daemon.sock"
     monkeypatch.setattr(bwrap, "_DANGEROUS_SOCKETS", (str(sock),))
-    monkeypatch.setattr(bwrap, "account_may_traverse", lambda directory: reach)
+    monkeypatch.setattr(bwrap, "first_unreachable_dir", lambda directory: None if reach else "")
     if raises:
         with pytest.raises(MaskChanged, match=r"daemon\.sock"):
             _run(home, lambda: sock.write_text(""), owner=False)
     else:
         _run(home, lambda: sock.write_text(""), owner=False)
+
+
+def test_a_closed_directory_that_opens_during_the_run_is_a_change(tmp_path, home, monkeypatch):
+    """#1472: the tmpfs over the closed directory is in the masks; if the mode opens during the
+    run the rebuilt policy binds /dev/null instead, so the run is not counted."""
+    closed = tmp_path / "closed"
+    closed.mkdir()
+    sock = closed / "daemon.sock"
+    sock.write_text("")
+    state = {"open": False}
+    monkeypatch.setattr(bwrap, "_DANGEROUS_SOCKETS", (str(sock),))
+    monkeypatch.setattr(
+        bwrap, "first_unreachable_dir", lambda d: None if state["open"] else str(closed.resolve())
+    )
+    with pytest.raises(MaskChanged, match=r"daemon\.sock"):
+        _run(home, lambda: state.update(open=True), owner=False)
+    _run(home, lambda: None, owner=False)  # control: nothing opened
 
 
 def test_a_policy_without_inputs_is_refused_before_the_run(home):

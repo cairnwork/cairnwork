@@ -16,19 +16,15 @@ inside; only the named credential list is masked. Other users' 0700 home directo
 protected by POSIX permissions. This is not complete read isolation, and a pathname socket
 outside the private trees (/var/lib, a home, /srv) stays connectable if that account may.
 
-On Ubuntu 24.04+ an AppArmor rule restricts unprivileged user namespaces by default:
-``unshare(CLONE_NEWUSER)`` still succeeds but the new namespace holds no capabilities, so
-mounting a fresh ``/proc`` or a bind fails. Lifting ``kernel.apparmor_restrict_unprivileged_userns``
-(or, on an end user's machine, loading an AppArmor profile that grants ``userns``) makes
-confinement work.
+On Ubuntu 24.04+ an AppArmor rule (``kernel.apparmor_restrict_unprivileged_userns``) leaves a new
+user namespace without capabilities, so mounting a fresh ``/proc`` or a bind fails; lifting it, or
+an AppArmor profile that grants ``userns``, makes confinement work.
 
-``available()`` probes with a real run: unshare a user and pid namespace with every
-capability dropped and nested userns disabled, bind the root read-only and mount a fresh
-``/proc``, then run ``true`` — the same hardening the real policy uses, so a build that
-rejects one of these flags fails the probe instead of passing it and erroring on the real run.
-The probe always mounts ``/proc`` on purpose: a probe that only binds the root passes on a
-host where a nested ``/proc`` still fails, which would turn a dead backend into a false green.
-When bwrap is missing or broken, callers run nothing (there is no unconfined fallback).
+``available()`` probes with a real run (user and pid namespace, every capability dropped, nested
+userns disabled, root bound read-only, a fresh ``/proc``, then ``true``): the same hardening as the
+real policy, and always with ``/proc``, since a probe without it passes on a host where a nested
+``/proc`` fails (a false green). When bwrap is missing or broken, callers run nothing (no unconfined
+fallback).
 """
 
 from __future__ import annotations
@@ -45,7 +41,7 @@ from cairnwork_sandbox.backend import Policy, SandboxError
 from cairnwork_sandbox.bwrap_inner import inner_link_masks
 from cairnwork_sandbox.bwrap_links import mask_target
 from cairnwork_sandbox.bwrap_private import private_flags
-from cairnwork_sandbox.bwrap_reach import account_may_traverse
+from cairnwork_sandbox.bwrap_reach import account_may_traverse, first_unreachable_dir
 from cairnwork_sandbox.shm import shm_flags, shm_unavailable_reason
 
 NAME = "bwrap"
@@ -188,17 +184,11 @@ def build_policy(
 ) -> Policy:
     """bwrap flags, one argv element per line; later flags override earlier ones.
 
-    ``mask_home_credentials`` true is the launching-account path: the sandbox runs as the owner
-    of ``home``, who can mount over any path in their own home, so every existing credential
-    dir/file is masked. False is the dedicated verifier account (Issue #84): the sandbox runs as
-    a different uid, so a tmpfs over a path it cannot even resolve (a ``0700`` home) would fail
-    with EPERM. It is not all-or-nothing, though — a world-readable secret under a loosened
-    (``0755``) home still leaks to that uid, so the credential paths that uid can *resolve to mount
-    over* are masked (every directory on the real path enterable, ``bwrap_reach``). Those are the
-    ones that can leak and can be mounted without EPERM; a correctly ``0700`` home yields none,
-    unless a link in it points out to a reachable target (#358). The narrow-check still uses the
-    real home, and the private trees and the socket masks (which do not touch the owner's home)
-    are always applied; on the account path a socket the account cannot enter is skipped (#482).
+    ``mask_home_credentials`` true is the launching-account path: every existing credential is
+    masked. False is the verifier account (#84): only credential paths it can reach are masked
+    (``bwrap_reach``), since a tmpfs over an unresolvable path fails with EPERM (#358). Private
+    trees and socket masks always apply; on the account path an unreachable socket's closed
+    directory gets a tmpfs (#482, #1472).
     """
     real_home = _safe(home or Path.home())
     # read_roots are validated, never emitted: the root is already bound read-only (no extra scope
@@ -234,14 +224,26 @@ def build_policy(
     # root) and, off the owner path, only those the account uid can both reach and read.
     masks, mask_notes = _credential_masks(real_home, mask_home_credentials, writes, reads)
     flags += masks
-    # Mask existing daemon sockets at the canonical path; off the owner path only reachable (#482).
+    # Mask existing daemon sockets at the canonical path; off the owner path hide a closed dir.
     masked_socks: set[str] = set()
     for sock in _DANGEROUS_SOCKETS:
         real = _safe(sock) if os.path.exists(sock) else None
-        reach = mask_home_credentials or (real and account_may_traverse(os.path.dirname(real)))
-        if real and reach and real not in masked_socks:
-            masked_socks.add(real)
-            flags += ["--ro-bind", "/dev/null", real]
+        if not real or real in masked_socks:
+            continue
+        # Unreachable now is no proof for the run: a mode change before the mount (#1472) would
+        # open it, so the first closed directory is hidden by a read-only tmpfs instead.
+        closed = None if mask_home_credentials else first_unreachable_dir(os.path.dirname(real))
+        if closed in masked_socks:
+            continue
+        if closed and any(r == closed or r.startswith(f"{closed}/") for r in (*reads, *writes)):
+            closed = ""  # tmpfs would hide a root bound above: no mask, as before (#1472)
+        if closed != "":
+            masked_socks.update({real, closed or real})
+            flags += (
+                ["--perms", "0555", "--tmpfs", closed]
+                if closed
+                else ["--ro-bind", "/dev/null", real]
+            )
     flags += remount  # last: the private trees turn read-only once everything is mounted on them
     reason = shm_unavailable_reason(bwrap_path() or "")
     notes = ((f"{SHM_NOTE_PREFIX}{reason}",) if reason else ()) + mask_notes

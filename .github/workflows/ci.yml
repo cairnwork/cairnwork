@@ -69,11 +69,12 @@ jobs:
           mkdir -p "$trusted"
           git cat-file blob "${BASE_SHA}:uv.lock" > "$trusted/uv.lock"
           git cat-file blob "${BASE_SHA}:pyproject.toml" > "$trusted/pyproject.toml"
+          git cat-file blob "${BASE_SHA}:tests/pra1353_base_record.py" > "$trusted/pra1353_base_record.py"
           cd "$trusted"
           UV_PROJECT_ENVIRONMENT="$trusted/.venv" uv sync --no-cache --locked --no-install-project
           # #1450: the base Python install this venv stands on, recorded before any PR code runs
-          # (only the recorder itself, which the gate step's check below re-reads against it)
-          "$trusted/.venv/bin/python" -I -S -B "$GITHUB_WORKSPACE/tests/pra1353_base_record.py" \
+          # (the base commit's recorder, #1484: a PR cannot edit what records or verifies it)
+          "$trusted/.venv/bin/python" -I -S -B "$trusted/pra1353_base_record.py" \
             record "$RUNNER_TEMP/base-python.json"
       - name: Sealed #1353 witness gate
         if: env.FULL_SUITE == 'true'
@@ -83,7 +84,8 @@ jobs:
           token="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
           echo "::stop-commands::$token"
           rc=0
-          "$RUNNER_TEMP/pra1353-trusted/.venv/bin/python" -I -S -B tests/pra1353_base_record.py \
+          "$RUNNER_TEMP/pra1353-trusted/.venv/bin/python" -I -S -B \
+            "$RUNNER_TEMP/pra1353-trusted/pra1353_base_record.py" \
             verify "$RUNNER_TEMP/base-python.json" || rc=$?
           [ "$rc" -eq 0 ] && PRA1353_BASE_LOCK="$RUNNER_TEMP/pra1353-trusted/uv.lock" \
             "$RUNNER_TEMP/pra1353-trusted/.venv/bin/python" -I -S -B tests/pra1353_gate.py || rc=$?
@@ -197,11 +199,12 @@ jobs:
           mkdir -p "$trusted"
           git cat-file blob "${BASE_SHA}:uv.lock" > "$trusted/uv.lock"
           git cat-file blob "${BASE_SHA}:pyproject.toml" > "$trusted/pyproject.toml"
+          git cat-file blob "${BASE_SHA}:tests/pra1353_base_record.py" > "$trusted/pra1353_base_record.py"
           cd "$trusted"
           UV_PROJECT_ENVIRONMENT="$trusted/.venv" uv sync --no-cache --locked --no-install-project
           # #1450: the base Python install this venv stands on, recorded before any PR code runs
-          # (only the recorder itself, which the gate step's check below re-reads against it)
-          "$trusted/.venv/bin/python" -I -S -B "$GITHUB_WORKSPACE/tests/pra1353_base_record.py" \
+          # (the base commit's recorder, #1484: a PR cannot edit what records or verifies it)
+          "$trusted/.venv/bin/python" -I -S -B "$trusted/pra1353_base_record.py" \
             record "$RUNNER_TEMP/base-python.json"
       - name: Sealed #1353 witness gate
         if: matrix.shard == '1'
@@ -211,7 +214,8 @@ jobs:
           token="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
           echo "::stop-commands::$token"
           rc=0
-          "$RUNNER_TEMP/pra1353-trusted/.venv/bin/python" -I -S -B tests/pra1353_base_record.py \
+          "$RUNNER_TEMP/pra1353-trusted/.venv/bin/python" -I -S -B \
+            "$RUNNER_TEMP/pra1353-trusted/pra1353_base_record.py" \
             verify "$RUNNER_TEMP/base-python.json" || rc=$?
           [ "$rc" -eq 0 ] && PRA1353_BASE_LOCK="$RUNNER_TEMP/pra1353-trusted/uv.lock" \
             "$RUNNER_TEMP/pra1353-trusted/.venv/bin/python" -I -S -B tests/pra1353_gate.py || rc=$?

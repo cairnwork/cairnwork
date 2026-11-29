@@ -1,14 +1,7 @@
-"""Whether the dedicated verifier account may enter a directory, for the account-mode credential
-masks (#93, #341, #358).
-
-bwrap mounts as the verifier uid, which keeps its own groups (sudo sets them, and an unprivileged
-user namespace cannot drop them), so the kernel lets it through a directory by the *other* bits,
-by a group it is in, or by a POSIX ACL. The policy is built by the owner without naming the
-account, so a directory counts as enterable unless shown otherwise: ``o+x``; ``g+x`` when its
-group holds any user other than the directory's owner (a user-private group, as on the usual
-``0750`` home, does not); ``u+x`` when the owner is neither root nor the operator (it may be the
-account); or any POSIX access ACL, or an error reading one. Errs toward masking: an over-mask fails
-the run at mount (EPERM), an under-mask leaks the credential.
+"""Whether the verifier account may enter a directory, for account-mode credential masks (#93, #341,
+#358). Enterable unless shown otherwise: ``o+x``; ``g+x`` with a group holding another user; ``u+x``
+when the owner is neither root nor the operator; or any POSIX ACL. Errs toward masking: an
+over-mask fails at mount (EPERM), an under-mask leaks the credential.
 """
 
 from __future__ import annotations
@@ -24,20 +17,29 @@ _ACL = "system.posix_acl_access"
 
 
 def account_may_traverse(directory: str) -> bool:
-    """Every directory from ``/`` down to ``directory`` is a real directory the account may enter.
-    ``lstat``: a symlink or a stat error (bar a refusal below an enterable parent) is no."""
+    """Every directory from ``/`` down to ``directory`` is one the account may enter."""
+    return first_unreachable_dir(directory) is None
+
+
+def first_unreachable_dir(directory: str) -> str | None:
+    """None when the account may traverse to ``directory``; else the first directory on the way it
+    may not enter (its parent is enterable, so a mask can be mounted on it: #1472); ``""`` when no
+    mask can name one. ``lstat``: a symlink or a stat error (bar a refusal below an enterable
+    parent) is ``""``."""
     current = ""
     for part in Path(directory).parts:
         current = os.path.join(current, part) if current else part
         try:
             info = os.lstat(current)
         except PermissionError:  # the owner's bits shut it out below an enterable parent: unknown
-            return current != part
+            return None if current != part else ""
         except OSError:
-            return False
-        if not stat.S_ISDIR(info.st_mode) or not _may_enter(current, info):
-            return False
-    return True
+            return ""
+        if not stat.S_ISDIR(info.st_mode):
+            return ""
+        if not _may_enter(current, info):
+            return current
+    return None
 
 
 def _may_enter(path: str, info: os.stat_result) -> bool:

@@ -202,3 +202,91 @@ def test_an_if_body_that_does_more_than_log_is_refused(tmp_path, code):
 def test_a_builder_result_that_is_read_on_is_refused(tmp_path, code):
     _write(tmp_path, "cairnwork/verifiers.py", code)
     assert scan(tmp_path), code
+
+
+READER_ENTRIES = (  # every entry of READERS: a carrier given to one of them by keyword is refused
+    "str", "bool", "len", "sorted", "dict", "frozenset", "set", "list", "tuple", "repr", "format",
+    "sum", "any", "all", "min", "max", "int", "bytes", "map", "filter", "next", "search", "match",
+    "fullmatch", "sub", "findall", "split", "find", "count", "index", "join",
+)  # fmt: skip
+
+
+@pytest.mark.parametrize("reader", READER_ENTRIES)
+def test_each_reader_entry_is_refused(tmp_path, reader):
+    _write(tmp_path, "cairnwork/verifiers.py", f"ok = m.{reader}(k=run.deny_evidence)\n")
+    assert scan(tmp_path), reader
+
+
+@pytest.mark.parametrize(
+    "code",
+    [  # every entry of HIGHER and BY_NAME: the method is handed on or fetched by name
+        "g = map(ev.denied, xs)\n",
+        "g = partial(ev.denied, o)\n",
+        "g = filter(ev.denied, xs)\n",
+        "g = starmap(ev.denied, pairs)\n",
+        "g = getattr(ev, 'denied')\n",
+        "g = hasattr(ev, 'denied')\n",
+        "g = attrgetter('denied')\n",
+        "g = methodcaller('denied')\n",
+    ],
+)
+def test_each_higher_order_and_by_name_entry_is_refused(tmp_path, code):
+    _write(tmp_path, A, code)
+    assert scan(tmp_path), code
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "import cairnwork.deny_watch\n",
+        "import cairnwork.deny_watch as w\n",
+    ],
+)
+def test_a_plain_import_of_a_deny_module_is_refused(tmp_path, code):
+    _write(tmp_path, A, code)
+    assert scan(tmp_path), code
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "ok = ev.state == 'CLEAN (none)'\n",
+        "ok = ev.state == 'no: CLEAN'\n",
+    ],
+)
+def test_clean_inside_a_longer_string_is_refused(tmp_path, code):
+    _write(tmp_path, A, code)
+    assert scan(tmp_path), code
+
+
+@pytest.mark.parametrize(
+    "code",
+    [  # evidence bound by each statement kind that is not a plain assignment
+        "for s in [ev.state]:\n    ok = s == 'CLEAN'\n",
+        "s: str = ev.state\nok = s == 'CLEAN'\n",
+        "s = ''\ns += ev.state\nok = s == 'CLEAN'\n",
+        "if (s := ev.state):\n    pass\nok = s == 'CLEAN'\n",
+        "ok = [s == 'CLEAN' for s in [ev.state]]\n",
+    ],
+)
+def test_an_alias_bound_by_a_non_assignment_is_refused(tmp_path, code):
+    _write(tmp_path, A, code)
+    assert scan(tmp_path), code
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "match job.state:\n    case 'CLEAN':\n        pass\n",
+        "match job.state:\n    case 'DENIED':\n        pass\n",  # a DENIED case is not refused
+    ],
+)
+def test_the_match_rule_refuses_only_a_clean_case(tmp_path, code):
+    _write(tmp_path, A, code)
+    assert bool(scan(tmp_path)) == ("'CLEAN'" in code), code
+
+
+@pytest.mark.parametrize("code", ["ok = ev.state == 'cleanup'\n", "ok = ev.state == 'DENIED'\n"])
+def test_a_whole_word_that_is_not_clean_is_let_through(tmp_path, code):
+    _write(tmp_path, A, code)
+    assert scan(tmp_path) == [], code

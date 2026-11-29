@@ -190,3 +190,23 @@ def test_project_entries_limits_the_test_listing_to_every_configured_root(
     assert calls[1][-2:] == ("--", "src/")
     tests_call = calls[2]
     assert tests_call[tests_call.index("--") :] == ("--", "t1/", "t2/x/")
+
+
+# --- mixed-case names (casefold) ---
+
+
+def test_only_entry_compares_the_name_and_the_path_without_case() -> None:
+    assert verifier_spec._only_entry(({"pkg": {"x"}}, set()), "PKG", "pkg") is False
+    assert verifier_spec._only_entry(({"pkg": {"pkg"}}, set()), "pkg", "PKG") is True
+
+
+def test_a_mixed_case_directory_is_judged_like_a_module_and_an_import_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(verifier_spec, "_importable_names", lambda _python: {"json"})
+    project: tuple[dict[str, set[str]], set[str]] = ({}, set())
+    paths = ("src/JSON/x.py",)
+    risky = verifier_spec._risky_above_roots(paths, ("src",), set(), "py", project, True)
+    assert risky == set(paths)  # JSON is the module json on a case-folding disk
+    on_path = verifier_spec._risky_above_roots(paths, ("SRC",), {"src"}, "py", project, True)
+    assert on_path == set()  # SRC is the import path src: already in front, no new shadow
