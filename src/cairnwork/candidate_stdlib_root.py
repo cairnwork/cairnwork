@@ -280,8 +280,9 @@ def _refuse_shell_quoting(value: str) -> None:
 
 def _startup_or_path_signal(repo, tree: dict[str, str]) -> bool:
     """Whether the tree holds a ``.pth`` / startup file, or Python source whose syntax writes the
-    import path (``candidate_path_write``: a comment, a docstring or a program launch is not one),
-    so no directory with ``__init__.py`` can be proved to be no root. Unreadable source counts."""
+    import path (``candidate_path_write``: a comment or a docstring is not one; a program launch,
+    a test runner entry point and a held name are), so no directory with ``__init__.py`` can be
+    proved to be no root. Unreadable source counts."""
     if any(p.endswith(".pth") or p.rsplit("/", 1)[-1] in _STARTUP for p in tree):
         return True
     sources = {p: o for p, o in tree.items() if p.casefold().endswith(".py")}

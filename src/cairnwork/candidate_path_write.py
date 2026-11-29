@@ -33,18 +33,42 @@ A source counts when its syntax tree
 - cannot be parsed and ``sys_path_scan`` cannot rule it out (its word and name search then
   decides, as before, so an unreadable file is never trusted).
 
-Comments and docstrings never count. ``HELD_IF_IMPORTED`` (``config``, ``types``, ``mock``,
-``util``) is not followed: those names are too common in honest code. Names built at run time
-beyond the ones listed are not followed, as in ``sys_path_scan``: this is not meant to resist
-code written to go unseen.
+Also a signal: any import of a ``sys_path_names.IMPORT_MODULES`` member (scripts, path or program
+launchers: ``cProfile``, ``trace``, ``pdb``, ``timeit``, ``doctest``, ``pkg_resources``,
+``setuptools``, ``pexpect``, ``sh``, ``ctypes`` ...), a test entry point by any spelling
+(``sys_path_runners.Runners``: ``from unittest.main import main``, ``unittest.main as um``,
+``from unittest import *``, ``pytest.console_main``, ``_pytest.config.main``), a ``HELD`` name as
+a bare name, a string (``getattr(x, "os")``, ``vars(x)["_os"]``, ``attrgetter("subprocess")``)
+or a ``case object(os=o)`` keyword, and ``from <stdlib module> import *`` when that module has no
+``__all__`` (fail closed). A direct ``import pickle`` counts, as on main.
+
+Comments and docstrings never count. A string that is an operand of a comparison does not count as
+a held name (``os.name == "nt"``). The one narrowing against ``sys_path_scan`` is a
+``HELD_IF_IMPORTED`` name (``config``, ``types``, ``mock``, ``util``, ``inspect``) taken from a
+module of the target repository (``from app import config``, ``app.config``); the same name from
+a standard-library module (``from unittest import mock``, ``logging.config``) counts. Names built
+at run time beyond the ones listed are not followed, as in ``sys_path_scan``: this is not meant
+to resist code written to go unseen.
 """
 
 from __future__ import annotations
 
 import ast
+import importlib.util
+import sys
 import warnings
+from dataclasses import dataclass
+from pathlib import Path
 
-from cairnwork.sys_path_names import DYNAMIC_ATTRS, DYNAMIC_NAMES, HELD, SAFE_SYS
+from cairnwork.sys_path_names import (
+    DYNAMIC_ATTRS,
+    DYNAMIC_NAMES,
+    HELD,
+    HELD_IF_IMPORTED,
+    IMPORT_MODULES,
+    SAFE_SYS,
+)
+from cairnwork.sys_path_runners import Runners
 from cairnwork.sys_path_scan import scan_sys_path_blob
 
 _OS = frozenset({"os", "posix", "nt"})
@@ -64,7 +88,10 @@ _ATTRS = frozenset(
     | {"pytest_plugins", "__path__", "submodule_search_locations", "run_process", "open_process"}
     | {"discover", "TestProgram", "create_subprocess_exec", "create_subprocess_shell"}
 )  # fmt: skip
-_RUNNERS = frozenset({"unittest", "pytest"})  # ``<runner>.main(...)`` can set the import root
+_ENTRIES = frozenset({"main", "console_main", "TestProgram"})  # of unittest and pytest
+_OS_SYS = frozenset({"sys", "os", "posix", "nt"})
+# names a target-repo module may hand out (``from app import config``): the one honest narrowing
+_HONEST_FROM_REPO = frozenset({"config", "types", "mock", "util", "inspect"})
 _ENV_READS = frozenset({"get", "copy", "keys", "items", "values"})
 _ENV_FROM = frozenset({"*", "environ", "environb", "putenv", "unsetenv", "sys"})
 _OS_RUN = frozenset({"system", "popen", "startfile"})
@@ -84,32 +111,97 @@ def writes_import_path(data: bytes) -> bool:
         return scan_sys_path_blob(data) is not False  # unreadable: the word search, as before
 
 
-def _runner_names(nodes: list[ast.AST]) -> set[str]:
-    """Names bound to ``unittest`` or ``pytest`` by ``import``."""
-    names = set(_RUNNERS)
+@dataclass
+class _Ctx:
+    """What one file's walk needs besides the node: the sys and os names it binds, the loads that
+    are reads, the docstrings, and the strings that are operands of a comparison."""
+
+    sys_names: set[str]
+    os_names: set[str]
+    safe: set[int]
+    docs: set[int]
+    compared: set[int]
+
+
+def _runs_a_runner(nodes: list[ast.AST]) -> bool:
+    """unittest's or pytest's entry points other than a direct unittest call with a string module
+    (``sys_path_runners``), also on a longer chain (``_pytest.config.main``)."""
+    runners = Runners()
+    for node in nodes:
+        runners.note(node)
+    if runners.run_in_process(nodes):
+        return True
+    return any(
+        isinstance(n, ast.Attribute)
+        and n.attr in _ENTRIES
+        and isinstance(n.value, ast.Attribute)
+        and _root(n) in runners.roots
+        for n in nodes
+    )
+
+
+def _root(node: ast.AST) -> str:
+    while isinstance(node, ast.Attribute):
+        node = node.value
+    return node.id if isinstance(node, ast.Name) else ""
+
+
+def _from_repo(module: str | None, level: int) -> bool:
+    """Whether a ``from`` import names a module of the target repository: relative, or not one
+    of the standard library's."""
+    return bool(level) or (module or "").partition(".")[0] not in sys.stdlib_module_names
+
+
+def _held_if_imported(node: ast.Attribute, bound: dict[str, str]) -> bool:
+    """``logging.config``, ``unittest.mock``: a HELD_IF_IMPORTED name on a chain that starts at an
+    imported module, except a repository module's ``config``, ``types``, ``mock``, ``util``,
+    ``inspect``."""
+    if node.attr.lstrip("_") not in HELD_IF_IMPORTED or _root(node) not in bound:
+        return False
+    stdlib = bound[_root(node)] in sys.stdlib_module_names
+    return stdlib or node.attr not in _HONEST_FROM_REPO
+
+
+def _bound(nodes: list[ast.AST]) -> dict[str, str]:
+    """Name an ``import`` binds -> the top-level module it names."""
+    found: dict[str, str] = {}
     for node in nodes:
         if isinstance(node, ast.Import):
-            names.update(a.asname for a in node.names if a.name in _RUNNERS and a.asname)
-    return names
+            for alias in node.names:
+                top = alias.name.partition(".")[0]
+                found[alias.asname or top] = top
+    return found
 
 
 def _scan(tree: ast.AST) -> bool:
     nodes = list(ast.walk(tree))
-    docs = _docstrings(nodes)
-    sys_names, os_names = {"sys"}, set(_OS)
-    runners = _runner_names(nodes)
-    if any(
-        isinstance(n, ast.Attribute) and n.attr == "main" and _named(n.value, runners)
-        for n in nodes
+    bound = _bound(nodes)
+    if _runs_a_runner(nodes) or any(
+        isinstance(n, ast.Attribute) and _held_if_imported(n, bound) for n in nodes
     ):
         return True
+    sys_names, os_names = {"sys"}, set(_OS)
     for node in nodes:
         if isinstance(node, ast.Import) and _imports(node, sys_names, os_names):
             return True
         if isinstance(node, ast.ImportFrom) and _imports_from(node):
             return True
-    safe = _safe_ids(nodes, sys_names, os_names)
-    return any(_signal(n, sys_names, os_names, safe, docs) for n in nodes)
+    ctx = _Ctx(sys_names, os_names, _safe_ids(nodes, sys_names, os_names), _docstrings(nodes),
+               _compared(nodes))  # fmt: skip
+    return any(_signal(n, ctx) for n in nodes)
+
+
+def _compared(nodes: list[ast.AST]) -> set[int]:
+    """Ids of the constants that are an operand of a comparison, or an item of a tuple, list or
+    set operand (``os.name in ("posix", "java")``)."""
+    found: set[int] = set()
+    for node in nodes:
+        if isinstance(node, ast.Compare):
+            for operand in [node.left, *node.comparators]:
+                found.add(id(operand))
+                if isinstance(operand, (ast.Tuple, ast.List, ast.Set)):
+                    found.update(id(item) for item in operand.elts)
+    return found
 
 
 def _docstrings(nodes: list[ast.AST]) -> set[int]:
@@ -130,9 +222,44 @@ def _imports(node: ast.Import, sys_names: set[str], os_names: set[str]) -> bool:
             sys_names.add(alias.asname)
         elif alias.name in _OS and alias.asname:
             os_names.add(alias.asname)
-        if alias.name.partition(".")[0] in _MODULES:
+        if _import_module(alias.name):
             return True
     return False
+
+
+def _import_module(dotted: str) -> bool:
+    """Whether ``dotted`` is, or lies under, a module that changes the import path or the import
+    system, runs a script or code, or starts a program (``IMPORT_MODULES``)."""
+    if dotted.partition(".")[0] in _MODULES:
+        return True
+    return any(dotted == m or dotted.startswith(m + ".") for m in IMPORT_MODULES)
+
+
+def _star_without_all(module: str) -> bool:
+    """Whether ``from module import *`` binds names this scan cannot list: a standard-library
+    module that does not define ``__all__`` (an extension module, or one we cannot read)."""
+    if module.partition(".")[0] not in sys.stdlib_module_names:
+        return False
+    try:
+        spec = importlib.util.find_spec(module)
+        origin = spec.origin if spec else None
+        if not origin or not origin.endswith(".py"):
+            return True
+        body = ast.parse(Path(origin).read_bytes()).body
+    except (ImportError, ValueError, OSError, SyntaxError, MemoryError, RecursionError):
+        return True
+    return not any("__all__" in _assigned(n) for n in body)
+
+
+def _assigned(node: ast.stmt) -> set[str]:
+    """Names a top-level statement assigns."""
+    if isinstance(node, ast.Assign):
+        targets = node.targets
+    elif isinstance(node, (ast.AugAssign, ast.AnnAssign)):
+        targets = [node.target]
+    else:
+        return set()
+    return {t.id for t in targets if isinstance(t, ast.Name)}
 
 
 def _held(name: str) -> bool:
@@ -145,16 +272,28 @@ def _imports_from(node: ast.ImportFrom) -> bool:
     names = [alias.name for alias in node.names]
     if any(_held(name) or name in DYNAMIC_NAMES | DYNAMIC_ATTRS for name in names):
         return True  # ``from random import _os as o``, ``from logging import sys as s``
+    if any(_held_name_from(node, name) for name in names):
+        return True  # ``from tools import sh``, ``from unittest import mock``
+    if node.level == 0 and "*" in names and _star_without_all(node.module or ""):
+        return True
+    if node.level == 0 and any(_import_module(f"{node.module}.{name}") for name in names):
+        return True
     if node.level == 0 and node.module == "sys":
         return any(name not in SAFE_SYS for name in names)
     if node.level == 0 and node.module in _OS:
         return any(name in _ENV_FROM or _starts_programs(name) for name in names)
-    if node.level == 0 and (node.module or "").partition(".")[0] in _MODULES:
-        return True
-    if node.level == 0 and node.module in _RUNNERS and "main" in names:
+    if node.level == 0 and _import_module(node.module or ""):
         return True
     # ``from logging import sys``, ``from anyio import run_process``
     return any(name in _MODULES or name in _ATTRS or name in _NAMES for name in names)
+
+
+def _held_name_from(node: ast.ImportFrom, name: str) -> bool:
+    """A HELD_IF_IMPORTED name taken by ``from`` import, except a repository module's ``config``,
+    ``types``, ``mock``, ``util``, ``inspect``."""
+    if name.lstrip("_") not in HELD_IF_IMPORTED:
+        return False
+    return not (name in _HONEST_FROM_REPO and _from_repo(node.module, node.level))
 
 
 def _named(node: ast.AST, names: set[str]) -> bool:
@@ -195,31 +334,36 @@ def _safe_ids(nodes: list[ast.AST], sys_names: set[str], os_names: set[str]) -> 
     return safe
 
 
-def _signal(
-    node: ast.AST, sys_names: set[str], os_names: set[str], safe: set[int], docs: set[int]
-) -> bool:
+def _signal(node: ast.AST, ctx: _Ctx) -> bool:
     if isinstance(node, ast.Name):
-        spelled = node.id.casefold()
-        if node.id in _NAMES or "syspath" in spelled:
+        if node.id in _NAMES or "syspath" in node.id.casefold():
             return True
-        return node.id in sys_names | os_names and id(node) not in safe
+        if node.id.lstrip("_") in HELD - _OS_SYS:
+            return True  # a launcher or import-system module bound without an ``import``
+        return node.id in ctx.sys_names | ctx.os_names and id(node) not in ctx.safe
     if isinstance(node, ast.Attribute):
         if node.attr in _ATTRS or _held(node.attr) or "syspath" in node.attr.casefold():
             return True
-        if _named(node.value, os_names) and _starts_programs(node.attr):
+        if _named(node.value, ctx.os_names) and _starts_programs(node.attr):
             return True
-        return _environ(node, os_names) and id(node) not in safe
+        return _environ(node, ctx.os_names) and id(node) not in ctx.safe
     if isinstance(node, ast.keyword):
         return node.arg == "top_level_dir"
-    if isinstance(node, ast.Constant) and id(node) not in docs:
-        return _text_signal(node.value)
+    if isinstance(node, ast.MatchClass):
+        return any(_held(a) or a in DYNAMIC_ATTRS or _starts_programs(a) for a in node.kwd_attrs)
+    if isinstance(node, ast.Constant) and id(node) not in ctx.docs:
+        return _text_signal(node.value, id(node) not in ctx.compared)
     return False
 
 
-def _text_signal(value: object) -> bool:
+def _text_signal(value: object, name_counts: bool) -> bool:
+    """A string that names the import path, ``discover``, or (outside a comparison) a held name
+    (``getattr(x, "os")``, ``vars(x)["_os"]``, ``attrgetter("subprocess")``)."""
     if isinstance(value, bytes):
         value = value.decode("latin-1")
     if not isinstance(value, str):
         return False
     text = value.casefold()
-    return text == "sys" or any(word in text for word in _TEXT)
+    if text == "discover" or any(word in text for word in _TEXT):
+        return True
+    return name_counts and value.lstrip("_") in HELD
