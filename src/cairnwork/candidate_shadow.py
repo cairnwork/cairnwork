@@ -8,6 +8,7 @@ import sys
 import warnings
 from collections import Counter
 from importlib.machinery import all_suffixes
+from itertools import chain
 from pathlib import Path
 
 from cairnwork import git_read_cap as cap
@@ -99,7 +100,7 @@ def find_shadow_file(
         for p in paths
         if p.rsplit("/", 1)[-1] == "__init__.py" and changed.get(p) != "ADD"
     }
-    quiet = tree_is_quiet(repo, base_commit, candidate, changed, trees[candidate], redirected)
+    quiet = tree_is_quiet(repo, base_commit, candidate, changed, chain(*trees.values()), redirected)
     for path in sorted(changed):
         if _is_shadow(
             path, changed, always, imported, counts, init_dirs, importer_dirs, top_importers, quiet

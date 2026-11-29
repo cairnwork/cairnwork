@@ -1,0 +1,180 @@
+"""Issue #1948 SH1, SH2: a path write under any spelling keeps a package member a shadow.
+
+Synthetic repositories only. Claude REJECT on 4a1f14f4: the tree-wide scan was a substring scan,
+so a base that routes ``import mypkg`` onto ``mypkg/mypkg.py`` through an alias, a dynamic name, a
+helper module, a symlink, a hidden test commit or a child program was let through. Each shape is
+run with the member ``mypkg/mypkg.py`` and with ``pkg/types.py`` at unit level, and the first also
+through the whole gate. The honest rows (an inherited ``import subprocess`` or a comment) stay
+accepted.
+"""
+
+from __future__ import annotations
+
+import subprocess
+import tempfile
+from pathlib import Path
+
+import pytest
+
+from cairnwork import candidate_shadow
+from cairnwork.candidate_sys_path import refuse_new_sys_path_mutation
+from cairnwork.workspace import CandidateRejected
+
+IDENT = ["-c", "user.name=t", "-c", "user.email=t@t"]
+NOTE = "# note: this used to call subprocess\n\n\ndef f(x):\n    return x + 1\n"
+NOTE_FIXED = NOTE.replace("x + 1", "x + 2")
+SUB = "import subprocess\n\n\ndef f(x):\n    return x + 1\n"
+LINK = "symlink:"
+_INSERT = "'{D}'"
+_TESTS = {"mypkg": "import mypkg\n", "pkg": "import types\n"}
+
+
+def _git(repo: Path, *args: str) -> str:
+    done = subprocess.run(
+        ["git", "-C", str(repo), *IDENT, *args], check=True, capture_output=True, text=True
+    )
+    return done.stdout.strip()
+
+
+def _write(repo: Path, files: dict[str, str]) -> None:
+    for name, text in files.items():
+        target = repo / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.unlink(missing_ok=True)
+        if text.startswith(LINK):
+            target.symlink_to(text[len(LINK) :])
+        else:
+            target.write_text(text)
+
+
+def _commit(repo: Path, files: dict[str, str]) -> str:
+    _write(repo, files)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "x")
+    return _git(repo, "rev-parse", "HEAD")
+
+
+def _run(pkg: str, member: str, extra: dict[str, str], hidden: dict[str, str], fix: str):
+    """Commit the base (package, member, one test, ``extra``), the candidate (a one-line MODIFY of
+    the member) and, when ``hidden`` is given, a test commit on top. Returns the repo, the three
+    ids and the member path."""
+    repo = Path(tempfile.mkdtemp()).resolve()
+    _git(repo, "init", "-q")
+    path = f"{pkg}/{member}.py"
+    base = {f"{pkg}/__init__.py": "", path: NOTE, "tests/test_x.py": _TESTS[pkg], **extra}
+    base_sha = _commit(repo, {k: v.replace("{D}", pkg) for k, v in base.items()})
+    cand_sha = _commit(repo, {path: fix})
+    test_sha = (
+        _commit(repo, {k: v.replace("{D}", pkg) for k, v in hidden.items()}) if hidden else cand_sha
+    )
+    return repo, base_sha, cand_sha, test_sha, path
+
+
+def _named(pkg: str, member: str, extra, hidden, fix: str = NOTE_FIXED) -> str | None:
+    repo, base_sha, cand_sha, test_sha, path = _run(pkg, member, extra, hidden, fix)
+    return candidate_shadow.find_shadow_file(repo, cand_sha, test_sha, {path: "MODIFY"}, base_sha)
+
+
+def _gate(pkg: str, member: str, extra, hidden, fix: str = NOTE_FIXED) -> str:
+    repo, base_sha, cand_sha, test_sha, path = _run(pkg, member, extra, hidden, fix)
+    try:
+        refuse_new_sys_path_mutation(repo, base_sha, cand_sha, [path], test_sha)
+    except CandidateRejected as exc:
+        return f"REFUSED {exc}"
+    return "ACCEPTED"
+
+
+def _conftest(text: str):
+    return ({"conftest.py": text}, {})
+
+
+_ALIAS = f"import sys as s\ns.path.insert(0, {_INSERT})\n"
+# name -> (base files, hidden test commit files), the directory written as {D}
+SHAPES: dict[str, tuple[dict[str, str], dict[str, str]]] = {
+    "import sys as s": _conftest(_ALIAS),
+    "getattr(sys, 'path')": _conftest(f"import sys\ngetattr(sys, 'path').insert(0, {_INSERT})\n"),
+    "vars(sys)['path']": _conftest(f"import sys\nvars(sys)['path'].insert(0, {_INSERT})\n"),
+    "sys.__dict__['path']": _conftest(f"import sys\nsys.__dict__['path'].insert(0, {_INSERT})\n"),
+    "__import__('sys').path": _conftest(f"__import__('sys').path.insert(0, {_INSERT})\n"),
+    "importlib.import_module('sys')": _conftest(
+        f"import importlib\nimportlib.import_module('sys').path.insert(0, {_INSERT})\n"
+    ),
+    "through a helper module": ({"conftest.py": "import helper\n", "helper.py": _ALIAS}, {}),
+    "a base symlink conftest to a text file": (
+        {
+            "conftest.py": LINK + "boot.txt",
+            "boot.txt": f"import sys\nsys.path.insert(0, {_INSERT})\n",
+        },
+        {},
+    ),
+    "a test commit adds pytest.ini pythonpath": (
+        {},
+        {"pytest.ini": "[pytest]\npythonpath = {D}\n"},
+    ),
+    "a test commit adds tests/conftest.py": ({}, {"tests/conftest.py": _ALIAS}),
+    "from os import sys": _conftest(f"from os import sys\nsys.path.insert(0, {_INSERT})\n"),
+    "sys handed to a function": _conftest(f"import sys\nm = sys\nm.path.insert(0, {_INSERT})\n"),
+    "from sys import path": _conftest(f"from sys import path\npath.insert(0, {_INSERT})\n"),
+    "exec of a built string": _conftest("exec('import sys; sys.path.insert(0, \"{D}\")')\n"),
+    "os.sys": _conftest(f"import os\nos.sys.path.insert(0, {_INSERT})\n"),
+    "getattr of an imported module": _conftest(
+        f"import os\ngetattr(os, 'sys').path.insert(0, {_INSERT})\n"
+    ),
+    "a test commit adds a symlinked conftest": (
+        {"boot.txt": f"import sys\nsys.path.insert(0, {_INSERT})\n"},
+        {"tests/conftest.py": LINK + "../boot.txt"},
+    ),
+    "a program started on a script in the package": _conftest(
+        "import subprocess\nimport sys\nsubprocess.run([sys.executable, '{D}/cli.py'])\n"
+    ),
+    "a program started on a script, no sys": _conftest(
+        "import subprocess\nsubprocess.run(['python', '{D}/cli.py'])\n"
+    ),
+    "a program started in the package directory": _conftest(
+        "import subprocess\nsubprocess.run(['python', 'cli'], cwd='{D}')\n"
+    ),
+    "a program started from a variable": _conftest(
+        "import subprocess\ncmd = ['python', 'x']\nsubprocess.run(cmd)\n"
+    ),
+    "a program started through os.system": _conftest("import os\nos.system('python {D}/cli.py')\n"),
+}
+
+
+@pytest.mark.parametrize("name", list(SHAPES))
+@pytest.mark.parametrize("pkg, member", [("mypkg", "mypkg"), ("pkg", "types")])
+def test_a_path_write_under_any_spelling_keeps_the_member_a_shadow(name, pkg, member) -> None:
+    extra, hidden = SHAPES[name]
+    assert _named(pkg, member, extra, hidden) == f"{pkg}/{member}.py"
+
+
+@pytest.mark.parametrize("name", list(SHAPES))
+def test_whole_gate_refuses_a_path_write_under_any_spelling(name) -> None:
+    extra, hidden = SHAPES[name]
+    assert _gate("mypkg", "mypkg", extra, hidden).startswith("REFUSED")
+
+
+HONEST = {
+    "inherited import subprocess": ({}, {}, SUB),
+    "inherited comment": ({}, {}, NOTE),
+    "a conftest that reads sys.argv": ({"conftest.py": "import sys\nprint(sys.argv)\n"}, {}, NOTE),
+    "a test that runs a plain command": (
+        {"tests/test_run.py": "import subprocess\nsubprocess.run(['git', 'status'])\n"},
+        {},
+        NOTE,
+    ),
+    "a symlink that is not Python": ({"README": LINK + "docs.txt", "docs.txt": "x\n"}, {}, NOTE),
+    "a hidden test commit that adds a plain test": (
+        {},
+        {"tests/test_y.py": "def test_y():\n    assert True\n"},
+        NOTE,
+    ),
+}
+
+
+@pytest.mark.parametrize("name", list(HONEST))
+@pytest.mark.parametrize("pkg, member", [("mypkg", "mypkg"), ("pkg", "types")])
+def test_an_honest_tree_keeps_the_member_exempt(name, pkg, member) -> None:
+    extra, hidden, base_text = HONEST[name]
+    extra = {**extra, f"{pkg}/{member}.py": base_text}
+    fix = base_text.replace("x + 1", "x + 2")
+    assert _named(pkg, member, extra, hidden, fix) is None

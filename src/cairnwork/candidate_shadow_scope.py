@@ -20,6 +20,7 @@ import warnings
 from collections.abc import Iterable
 from pathlib import Path
 
+from cairnwork.candidate_shadow_redirect import redirects_search_path_syntax
 from cairnwork.candidate_statements import machinery_changed
 from cairnwork.git_read_cap import read_git_bytes
 from cairnwork.gitcmd import GitCommandError
@@ -38,6 +39,7 @@ _REDIRECT = tuple(
 )  # fmt: skip
 _CONFIGS = frozenset(name for name, _, _ in _CANDIDATES) | {"tox.ini", "setup.cfg"}
 _STARTUP = frozenset({"sitecustomize.py", "usercustomize.py"})
+_SYMLINK = 0o120000
 _KEYS = ("pythonpath", "python_paths")
 _OVERRIDE = re.compile(r"(^|\s)(-o|--override-ini)", re.IGNORECASE)
 
@@ -76,9 +78,11 @@ def redirects_search_path(source: bytes) -> bool:
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")  # a SyntaxWarning of a file we did not change
-            return machinery_changed(None, source, _REDIRECT, _REDIRECT, frozenset())
+            if machinery_changed(None, source, _REDIRECT, _REDIRECT, frozenset()):
+                return True
     except (ValueError, RecursionError, MemoryError):
         return True
+    return redirects_search_path_syntax(source)  # the same, under any alias or dynamic spelling
 
 
 def tree_is_quiet(
@@ -89,13 +93,22 @@ def tree_is_quiet(
     entries: Iterable[tuple[int, str, str, str]],
     redirected: bool,
 ) -> bool:
-    """True when nothing in the whole tree, or in the change set, can route a package directory
-    onto the search path: the only case where a member named like its package is not a shadow."""
+    """True when nothing in the whole tree (the candidate's and the test commit's), or in the change
+    set, can route a package directory onto the search path: the only case where a member named
+    like its package is not a shadow. A symlink that Python or pytest would read is a signal (its
+    blob is only the target path, so the file it runs is never seen)."""
+    entries = list(entries)
     return not (
         redirected
+        or any(e[0] == _SYMLINK and _read_by_python(e[3]) for e in entries)
         or has_import_setup(repo, [(e[3], e[2]) for e in entries])
         or not inherited_signals_only(repo, base_commit, candidate, changed)
     )
+
+
+def _read_by_python(path: str) -> bool:
+    leaf = path.rsplit("/", 1)[-1].casefold()
+    return leaf.endswith((".py", ".pyw", ".pth")) or leaf in _CONFIGS or leaf in _STARTUP
 
 
 def has_import_setup(repo: Path, entries: Iterable[tuple[str, str]]) -> bool:
