@@ -26,6 +26,7 @@ from cairnwork.deferred_overlay import TestCommitRejected
 from cairnwork.gitcmd import run_git_bytes
 from cairnwork.issue_task import test_target
 from cairnwork.runtime_reach import CODE, check_runtime_reach
+from cairnwork.static_module import static_closure
 from cairnwork.verifier_spec import VerifierSpec
 from cairnwork.verifiers import run_verifiers
 
@@ -83,6 +84,20 @@ def _base_paths(task) -> tuple[str, ...] | None:
         raw = run_git_bytes(task.repo, "ls-tree", "-r", "-z", "--name-only", task.base_commit, "--")
         return tuple(p for p in raw.decode("utf-8", "surrogateescape").split("\0") if p)
     except Exception:  # noqa: BLE001 - unknown base: the folded match stands
+        return None
+
+
+def _base_modes(task) -> dict[str, str] | None:
+    """Every base path with its git mode (a symlink is 120000); None when unreadable."""
+    try:
+        raw = run_git_bytes(task.repo, "ls-tree", "-r", "-z", task.base_commit, "--")
+        out = {}
+        for rec in raw.decode("utf-8", "surrogateescape").split("\0"):
+            if rec:
+                meta, path = rec.split("\t", 1)
+                out[path] = meta.split(" ")[0]
+        return out
+    except Exception:  # noqa: BLE001 - unreadable is never quiet
         return None
 
 
@@ -167,11 +182,18 @@ SIGNAL = re.compile(rb"sys|path|plugin|importlib|import_module|__import__|exec|e
 
 
 def _quiet(task, dropped: tuple[str, ...]) -> bool:
-    """True when no dropped file's base text shows a sys.path or plugin signal (unreadable: no)."""
+    """True when no dropped file's base text shows a sys.path or plugin signal and each file (with
+    the base files its imports reach) is static by the default-deny rule (#1834); unreadable: no."""
     try:
-        return not any(
-            SIGNAL.search(run_git_bytes(task.repo, "show", f"{task.base_commit}:{p}"))
-            for p in dropped
+        modes = _base_modes(task)
+        if modes is None:
+            return False
+
+        def read(p: str) -> bytes:
+            return run_git_bytes(task.repo, "show", f"{task.base_commit}:{p}")
+
+        return not any(SIGNAL.search(read(p)) for p in dropped) and all(
+            static_closure(p, modes, read) for p in dropped
         )
     except Exception:  # noqa: BLE001 - unreadable is never quiet
         return False
