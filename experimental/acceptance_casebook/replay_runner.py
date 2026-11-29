@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from cairnwork.safe_kill import safe_killpg
 from experimental.acceptance_casebook.origin import REFUSALS
 from experimental.acceptance_casebook.store import CasebookError
 
@@ -260,7 +261,7 @@ def run_verifier(argv: list[str], timeout: int) -> subprocess.CompletedProcess[s
         stdout, stderr = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired as exc:
         try:
-            os.killpg(process.pid, signal.SIGKILL)
+            safe_killpg(process.pid, signal.SIGKILL)
         except ProcessLookupError:  # the group exited in the instant after the timeout
             pass
         process.wait()

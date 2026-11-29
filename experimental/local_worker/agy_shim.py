@@ -14,6 +14,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from cairnwork.safe_kill import safe_killpg
+
 RUNS = Path("/Users/Shared/cairnwork-worker/local-runs")
 OUT = Path.home() / ".local/state/cairnwork-88/episodes"
 CANARY = OUT / "canary/local-worker-canary-current.json"
@@ -264,7 +266,7 @@ def _collect_output(child: subprocess.Popen, timeout: int) -> str | None:
     try:
         output, _ = child.communicate(timeout=timeout - 10)
     except subprocess.TimeoutExpired:
-        os.killpg(child.pid, signal.SIGKILL)
+        safe_killpg(child.pid, signal.SIGKILL)
         output, _ = child.communicate()
         print(output, end="")
         return None
