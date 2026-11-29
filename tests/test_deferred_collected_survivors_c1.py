@@ -269,7 +269,7 @@ def test_collect_failure_message_uses_fallback_and_logs_warning(monkeypatch, cap
     assert str(err.value) == (
         "DEFERRED_TESTS_COLLECT_FAILED: pytest's collect-only run on the test commit gave no "
         "usable record (collect-no-record: timeout, crash, output over the cap or no report), "
-        "so Cairnwork cannot tell which tests it adds; rerun the task"
+        "so Cairnwork cannot tell which tests it adds; rerunning will not change this result"
     )
     assert [r.getMessage() for r in caplog.records] == [
         "DEFERRED_TESTS_COLLECT_FAILED: collect-no-record (1 files)"
