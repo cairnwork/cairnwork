@@ -129,13 +129,16 @@ def test_a_repo_without_git_dir_is_judged_with_the_store(store, tmp_path, monkey
     assert seen == [(Path(tempfile.gettempdir()), store.path)]
 
 
-def test_a_failing_scratch_init_is_ours_and_leaves_nothing(store, project, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("vanish", [False, True], ids=["real_scratch", "vanished_scratch"])
+def test_a_failing_scratch_init_is_ours_and_leaves_nothing(store, project, monkeypatch, vanish):  # noqa: F811
     seen = spy_storage(monkeypatch)
     real = ds.run_git
 
     def run(repo, *args, **kwargs):
         if args[:1] == ("init",):
             real(repo, *args, **kwargs)  # a real, non-empty scratch: only the cleanup removes it
+            if vanish:
+                ds.shutil.rmtree(repo)  # a vanished scratch: the cleanup must not raise
             raise ds.GitCommandError("boom")
         return real(repo, *args, **kwargs)
 
@@ -179,12 +182,17 @@ def test_a_scratch_without_a_repo_borrows_nothing(store):  # noqa: F811
         assert not (path / "objects" / "info" / "alternates").exists()
 
 
-def test_an_os_error_while_writing_the_alternates_removes_the_scratch(store, project, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("vanish", [False, True], ids=["real_scratch", "vanished_scratch"])
+def test_an_os_error_while_writing_the_alternates_removes_the_scratch(
+    store, project, monkeypatch, vanish
+):  # noqa: F811
     real = Path.write_text
 
     def write(self, *args, **kwargs):
         if self.name == "alternates":
             real(self, *args, **kwargs)  # the file is written, then the disk fails
+            if vanish:
+                ds.shutil.rmtree(self.parent.parent.parent)  # vanished: cleanup must not raise
             raise OSError("disk says no")
         return real(self, *args, **kwargs)
 
