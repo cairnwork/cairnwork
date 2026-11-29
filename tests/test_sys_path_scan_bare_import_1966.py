@@ -45,6 +45,15 @@ BLOCKS = {
     "store_attr": "import inspect\n\ninspect.signature = 1\n",
     "def_name": "import inspect\n\ndef inspect():\n    pass\n\ninspect.signature\n",
     "global": "import inspect\n\ndef f():\n    global inspect\n    inspect.signature\n",
+    "star": "from inspect import *\n",
+    "rebind_other": "import inspect\n\ninspect.signature\ninspect = other\n",
+    "eval_call": "import inspect\n\ninspect.signature\neval('1')\n",
+    "inspect_sys": "import inspect, sys\n\ninspect.signature\nsys.path.append('x')\n",
+    "sys_modules": "import inspect\nimport sys\n\ninspect.signature\nsys.modules['x'] = m\n",
+    "module_type": "import types\n\nm = types.ModuleType('x')\n",
+    "function_type": "import types\n\nf = types.FunctionType\n",
+    "code_type": "import types\n\nc = types.CodeType\n",
+    "types_exec": "import types\n\ntypes.SimpleNamespace\nexec(compile('1', 'x', 'exec'))\n",
 }
 
 
@@ -56,3 +65,22 @@ def test_benign_import_passes(src: str) -> None:
 @pytest.mark.parametrize("src", BLOCKS.values(), ids=BLOCKS.keys())
 def test_suspicious_import_blocks(src: str) -> None:
     assert scan_sys_path_blob(src.encode()) is True
+
+
+@pytest.mark.parametrize("src", BLOCKS.values(), ids=BLOCKS.keys())
+def test_blocks_also_true_on_old_rule(src: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """With the exemption off (the rule before #1966) every BLOCKS row is still True."""
+    monkeypatch.setattr("cairnwork.sys_path_scan.benign_imports", lambda tree: set())
+    assert scan_sys_path_blob(src.encode()) is True
+
+
+def test_exposure_not_wider_than_repr_len() -> None:
+    """A malicious ``__signature__`` is flagged in the file that defines it; a file that only
+    calls ``inspect.signature`` has the same exposure as one that calls ``repr``/``len``."""
+    evil = "class E:\n    @property\n    def __signature__(self):\n        import sys\n"
+    evil += "        sys.path.insert(0, 'x')\n"
+    assert scan_sys_path_blob(evil.encode()) is True
+    sig = "import inspect\n\ndef f(x):\n    return inspect.signature(x)\n"
+    plain = "def f(x):\n    return repr(x), len(x)\n"
+    assert scan_sys_path_blob(sig.encode()) is False
+    assert scan_sys_path_blob(plain.encode()) is False
