@@ -4,8 +4,11 @@ the name by a string (#1924). Every string-lookup form below must keep the refus
 from __future__ import annotations
 
 import pytest
+from conftest import commit_change, git
 
+from cairnwork import candidate_sys_path
 from cairnwork.candidate_alias import runtime_shadow_added
+from cairnwork.workspace import CandidateRejected
 
 PATH_EDIT = "import sys\nsys.path.insert(0,'deep')\n"
 ORIG = "from pathlib import Path\norig = Path.write_text\n"
@@ -132,3 +135,40 @@ def test_each_dynamic_entry_voids_the_exemption_without_spelling_the_name(entry,
     module = _HEAD + _BASES[base]
     assert _flagged(module) is False
     assert _flagged(module + _ENTRIES[entry]) is True
+
+
+def _run(repo, base, cand):
+    allowed = tuple(git(repo, "diff", "--name-only", base, cand).split())
+    candidate_sys_path.refuse_new_sys_path_mutation(repo, base, cand, allowed)
+
+
+_E2E_CALLS = {
+    "globals": "globals()['orig']",
+    "vars": "vars()['orig']",
+    "sys_modules": "sys.modules[__name__].orig",
+    "eval": "eval('orig')",
+    "dunder_import": "__import__('__main__').orig",
+}
+_E2E_HEAD = "import sys\nfrom pathlib import Path\n"
+
+
+@pytest.mark.parametrize("shape", sorted(_E2E_CALLS))
+def test_e2e_base_string_lookup_plus_new_path_edit_and_alias_is_refused(repo, shape):
+    run = f"def run():\n    {_E2E_CALLS[shape]}(Path('deep/foo.py'), 'x')\n"
+    commit_change(repo, {"src/a.py": _E2E_HEAD + run})
+    base = git(repo, "rev-parse", "HEAD")
+    new = _E2E_HEAD + "sys.path.insert(0,'deep')\norig = Path.write_text\n" + run
+    cand = commit_change(repo, {"src/a.py": new})
+    with pytest.raises(CandidateRejected):
+        _run(repo, base, cand)
+
+
+@pytest.mark.parametrize(
+    "body",
+    ["from pathlib import Path\norig = Path.write_text\n", "import io\nr = io.open\nr('f','r')\n"],
+    ids=["path_write_text", "io_open_read"],
+)
+def test_e2e_path_edit_and_bare_alias_without_a_dynamic_entry_is_not_refused(repo, body):
+    base = git(repo, "rev-parse", "HEAD")
+    cand = commit_change(repo, {"src/a.py": "import sys\nsys.path.insert(0,'deep')\n" + body})
+    _run(repo, base, cand)
