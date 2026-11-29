@@ -1,7 +1,8 @@
 """Issue #1954 (M1 of #1948): machinery words inside prose strings, docstrings and plain
 comparisons are not machinery; code, string-built names and strings handed to an API still are.
 
-Every case commits a base file with an import-system signal (``import inspect``), then a
+Every case commits a base file whose only file-level signal is a comment naming ``subprocess``
+(the sweep's shape: without a file signal the statement check never runs), then a
 candidate that adds the given source (synthetic repos only). HONEST edits must be accepted;
 ATTACKS must stay refused; PINNED are honest-looking edits that stay refused because #1779's
 tests pin them (whole-word names in identifiers and strings).
@@ -13,7 +14,7 @@ from conftest import git
 from cairnwork.candidate_sys_path import refuse_new_sys_path_mutation
 from cairnwork.workspace import CandidateRejected
 
-HEAD = "import re\nimport inspect\n\n"
+HEAD = "import re\n# note: this used to call subprocess\n\n"
 TAIL = "def f():\n    pass\n"
 NAME = "pkg/mod.py"
 BLOCKED = "CANDIDATE_SYS_PATH_MUTATION"
