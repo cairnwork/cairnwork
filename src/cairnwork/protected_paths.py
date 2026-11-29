@@ -21,6 +21,7 @@ from typing import Any
 from cairnwork.protected_policy import POLICY_ENV, ResolvedPolicy, resolve
 from cairnwork_protocol.ids import MAX_ID_BYTES
 
+GITIGNORE = ".gitignore"  # the one dotted file name an allowed file may have
 SAFE_PATH = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]*")
 PROTECTED_PATHS = (
     ".github",
@@ -89,9 +90,12 @@ def path_refusal(path: Any) -> tuple[str, str] | None:
         return "TASK_ALLOWED_FILES_INVALID", f"{path[:40]!r}... is over {MAX_ID_BYTES} bytes"
     if is_protected(path):  # first, so ".github/x" is "protected" rather than "dotted"
         return "TASK_ALLOWED_FILES_PROTECTED", protected_note(path)
-    if not SAFE_PATH.fullmatch(path) or PurePosixPath(path).as_posix() != path:
+    checked = path  # only a final segment of exactly ".gitignore" is let through (as "x")
+    if path == GITIGNORE or path.endswith("/" + GITIGNORE):
+        checked = path[: -len(GITIGNORE)] + "x"
+    if not SAFE_PATH.fullmatch(checked) or PurePosixPath(checked).as_posix() != checked:
         return "TASK_ALLOWED_FILES_INVALID", repr(path)
-    if any(part.startswith(".") for part in PurePosixPath(path).parts):  # a/.env, a/../b
+    if any(part.startswith(".") for part in PurePosixPath(checked).parts):  # a/.env, a/../b
         return "TASK_ALLOWED_FILES_INVALID", path
     return None
 
