@@ -106,3 +106,42 @@ def test_a_module_opener_used_as_a_value_is_flagged():
     for module in ("io", "codecs", "builtins", "gzip", "bz2", "lzma", "tarfile"):
         assert _flagged(f"import {module}\n" + value.format(module)) is True, module
     assert _flagged("import io\nio.open('data.txt')") is False
+
+
+_PATH_PREFIX = "import sys\nsys.path.insert(0,'deep')\n"
+
+
+@pytest.mark.parametrize(
+    "shape",
+    [
+        "from pathlib import Path as P\nw = P.write_text\nw(P('deep/foo.py'),'x')",
+        "from pathlib import Path\nw = Path.write_text",
+        "from pathlib import Path\nw = Path.write_bytes",
+        "from pathlib import Path\nw = Path.open",
+        "from pathlib import PurePath as Q\nw = Q.touch",
+        "from pathlib import PosixPath\nw = PosixPath.write_text",
+        "from pathlib import WindowsPath\nw = WindowsPath.write_bytes",
+        "import pathlib\nw = pathlib.Path.write_text",
+        "import pathlib as pl\nw = pl.Path.write_bytes",
+        "from pathlib import Path\nw = Path('x').write_text",
+        "from pathlib import Path\nlist(map(Path.write_text, []))",
+        "from pathlib import Path\ng = getattr(Path, 'write_text')",
+        "import pathlib\ng = getattr(pathlib.Path, 'open')",
+    ],
+)
+def test_a_pathlib_method_used_as_a_value_is_flagged(shape):
+    assert runtime_shadow_added(None, (_PATH_PREFIX + shape + "\n").encode())
+
+
+@pytest.mark.parametrize(
+    "shape",
+    [
+        "from pathlib import Path\nw = Path.read_text",
+        "from pathlib import Path\nw = Path.exists",
+        "from pathlib import Path\nPath('data.txt').read_text()",
+        "from pathlib import Path\nPath('data.txt').open()",
+        "from pathlib import Path\ng = getattr(Path, 'read_text')",
+    ],
+)
+def test_pathlib_reads_are_not_flagged(shape):
+    assert not runtime_shadow_added(None, (_PATH_PREFIX + shape + "\n").encode())

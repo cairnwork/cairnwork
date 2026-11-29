@@ -17,6 +17,8 @@ STAR_OS = "\0star_os"
 LOADER_PREFIX = "\0loader:"
 IMPORTED_PREFIX = "\0imported:"
 STAR_PREFIX = "\0star_writer:"
+PATH_CLASS_PREFIX = "\0pathlib_class:"
+PATH_CLASSES = frozenset({"Path", "PurePath", "PosixPath", "WindowsPath"})
 
 WRITER_ATTRS = frozenset(
     {
@@ -74,6 +76,8 @@ def imported_writer_names(tree: ast.Module) -> frozenset[str]:
                 names.update(STAR_PREFIX + attr for attr in WRITER_ATTRS - {"FileIO"})
             elif node.module in FROM_MODULES and alias.name in WRITER_ATTRS - {"FileIO"}:
                 names.add(bound)
+            elif node.module == "pathlib" and alias.name in PATH_CLASSES:
+                names.add(PATH_CLASS_PREFIX + bound)
             elif alias.name in _LOADERS and node.module in {"importlib", "builtins"}:
                 names.add(LOADER_PREFIX + bound)
     return frozenset(names)
@@ -87,6 +91,19 @@ def _resolved(name: str, modules: dict[str, str]) -> str | None:
 def _module_name(node: ast.AST, modules: dict[str, str], names: frozenset[str]) -> bool:
     """An imported module name, rebound or not: a name bound by import is judged as a module."""
     return isinstance(node, ast.Name) and (node.id in modules or IMPORTED_PREFIX + node.id in names)
+
+
+def _path_class(node: ast.AST, modules: dict[str, str], names: frozenset[str]) -> bool:
+    """``Path``, ``pathlib.Path`` or an instance ``Path('x')``: its methods are file writers."""
+    if isinstance(node, ast.Call):
+        return _path_class(node.func, modules, names)
+    if isinstance(node, ast.Name):
+        return PATH_CLASS_PREFIX + node.id in names
+    return (
+        isinstance(node, ast.Attribute)
+        and node.attr in PATH_CLASSES
+        and _module_name(node.value, modules, names)
+    )
 
 
 def _is_loader(func: ast.AST, names: frozenset[str]) -> bool:
@@ -112,8 +129,10 @@ def _reflects_module(call: ast.Call, modules: dict[str, str], names: frozenset[s
     if not isinstance(func, ast.Name) or not call.args:
         return False
     target = call.args[0]
-    on_module = _module_name(target, modules, names) or (
-        isinstance(target, ast.Call) and _loads_writer_module(target, names)
+    on_module = (
+        _module_name(target, modules, names)
+        or _path_class(target, modules, names)
+        or (isinstance(target, ast.Call) and _loads_writer_module(target, names))
     )
     if not on_module:
         return False
@@ -137,6 +156,8 @@ def _writer_value(node: ast.AST, modules: dict[str, str], names: frozenset[str])
         node.attr == "__dict__" and _module_name(node.value, modules, names)
     ):
         return True
+    if _path_class(node.value, modules, names):
+        return node.attr in WRITER_ATTRS | {"open"}
     if not _module_name(node.value, modules, names):
         return False
     assert isinstance(node.value, ast.Name)
