@@ -49,6 +49,14 @@ def _under_any(path: str, tops: tuple[str, ...]) -> bool:
     return any(_prefixed(path.split("/"), top.split("/")) for top in tops)
 
 
+def _under_exact(path: str, tops: tuple[str, ...]) -> bool:
+    """Casefold-only ``_under_any``: the test-root exclusion is an exemption, so it never widens."""
+    parts = [p.casefold() for p in path.split("/")]
+    return any(
+        parts[: len(t)] == [p.casefold() for p in t] for top in tops if (t := top.split("/"))
+    )
+
+
 def _prefixed(parts: list[str], tops: list[str]) -> bool:
     """Whether the leading parts equal tops, part by part, on either key (more is refused)."""
     return len(parts) >= len(tops) and all(

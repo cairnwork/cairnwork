@@ -36,7 +36,14 @@ from pathlib import Path
 
 from cairnwork.gitcmd import GitCommandError, run_git
 from cairnwork.namespace_open_init import opens_its_path
-from cairnwork.namespace_shadow_paths import _dir_prefixes, _fold, _relative, _spellings, _under_any
+from cairnwork.namespace_shadow_paths import (
+    _dir_prefixes,
+    _fold,
+    _relative,
+    _spellings,
+    _under_any,
+    _under_exact,
+)
 from cairnwork.test_commit_paths import _keys
 
 # Python imports first-level source, sourceless bytecode and extension files by their suffix.
@@ -127,7 +134,7 @@ def namespace_shadows(
     allow_deletions: bool,
 ) -> set[str]:
     """The paths below the first level of an import root that take over a dotted name."""
-    candidates = [p for p in paths if not _under_any(p, test_roots) and _chains(p, import_roots)]
+    candidates = [p for p in paths if not _under_exact(p, test_roots) and _chains(p, import_roots)]
     if not candidates or repo is None or base_commit is None:
         return set()
     try:
