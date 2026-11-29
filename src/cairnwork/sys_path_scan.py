@@ -71,6 +71,7 @@ from cairnwork.sys_path_names import (
     SAFE_SYS,
 )
 from cairnwork.sys_path_runners import RUNNERS, Runners
+from cairnwork.sys_path_scope import param_reads
 
 MAX_FILES = 20_000
 MAX_BYTES = 64 << 20  # 64 MiB of Python source, read at once
@@ -270,7 +271,10 @@ def _uses_import_system(tree: ast.AST) -> bool:
     if runners.run_in_process(nodes):
         return True
     roots |= modules | sys_names | os_names
-    return _reaches(nodes, sys_names, os_names, modules, roots, from_modules - modules - sys_names)
+    own = param_reads(tree, _PARSE_NAMES)  # a parameter is not the module (#1941)
+    return _reaches(
+        nodes, sys_names, os_names, modules, roots, from_modules - modules - sys_names, own
+    )
 
 
 def _reaches(
@@ -280,13 +284,15 @@ def _reaches(
     modules: set[str],
     roots: set[str],
     from_modules: set[str],
+    own: set[int],
 ) -> bool:
     """Whether an attribute reaches sys, os or the import system, sys is used for anything but a
     SAFE_SYS attribute, os.environ is written, or an imported module is used but through one of
     its attributes (``m = logging``, ``f(os)``: the receiver may then take any attribute). roots
     are the names an import binds, where a HELD_IF_IMPORTED chain counts. from_modules are the
     lowercase names a ``from`` import binds (``from os import path``), which may be a module or
-    a function: they may also be called or decorate."""
+    a function: they may also be called or decorate. own are the loads of a function's own
+    parameter (sys and os are never exempt: a bare ``sys`` is judged by its name)."""
     safe: set[int] = set()
     for node in nodes:
         if isinstance(node, ast.Call) and _named(node.func, from_modules):
@@ -311,6 +317,7 @@ def _reaches(
             safe.update(id(c) for c in node.comparators if _environ(c, os_names))
     return any(
         id(node) not in safe
+        and not (id(node) in own and getattr(node, "id", "") not in sys_names | os_names)
         and (
             (
                 _named(node, sys_names | modules | from_modules)
