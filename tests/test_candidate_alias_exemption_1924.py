@@ -83,3 +83,52 @@ def test_the_name_bound_elsewhere_loses_the_exemption(extra):
 
 def test_a_second_store_of_the_name_loses_the_exemption():
     assert _flagged(PREFIX + "orig = 1\n") is True
+
+
+# One entry per branch of candidate_alias_dynamic.has_dynamic_entry. The exempted name never
+# appears in these snippets; only the entry itself may void the exemption.
+_NAMES = (
+    "globals vars locals dir eval exec compile __import__ importlib import_module __builtins__ "
+    "__dict__ __getattribute__ f_globals f_locals _getframe currentframe getmembers attrgetter "
+    "__main__ inspect gc"
+).split()
+_ENTRIES = {f"name_{n}": f"x = {n}\n" for n in _NAMES}
+_ENTRIES.update({f"attr_{n}": f"x = obj.{n}\n" for n in ("f_globals", "getmembers", "compile")})
+_ENTRIES.update(
+    {f"import_{m}": f"import {m}\n" for m in ("importlib", "inspect", "gc", "__main__")}
+)
+_ENTRIES.update({f"from_{m}": f"from {m} import x\n" for m in ("importlib", "inspect", "gc")})
+_ENTRIES["from_main"] = "from __main__ import x\n"
+_ENTRIES["from_dotted_importlib"] = "from importlib.util import x\n"
+_ENTRIES["from_other_dynamic_name"] = "from os import getmembers\n"
+_ENTRIES["sys_modules"] = "x = sys.modules\n"
+_ENTRIES.update({f"{r}_variable_name": f"{r}(o, n)\n" for r in ("getattr", "setattr", "delattr")})
+_ENTRIES["hasattr_variable_name"] = "hasattr(o, n)\n"
+_ENTRIES["getattr_one_arg"] = "getattr(o)\n"
+_ENTRIES["getattr_starred"] = "getattr(*a, 'x')\n"
+_ENTRIES["getattr_nonliteral_const"] = "getattr(o, 1)\n"
+_ENTRIES["subscript_concat"] = "d['a' + k]\n"
+_ENTRIES["subscript_concat_left"] = "d[k + 'a']\n"
+_ENTRIES["subscript_fstring"] = "d[f'a{k}']\n"
+_ENTRIES["subscript_join"] = "d[','.join(k)]\n"
+_ENTRIES["subscript_format"] = "d['{}'.format(k)]\n"
+_ENTRIES["call_arg_concat"] = "f('a' + k)\n"
+_ENTRIES["call_arg_fstring"] = "f(f'a{k}')\n"
+_ENTRIES["call_arg_join"] = "f(','.join(k))\n"
+_ENTRIES["call_arg_format"] = "f('{}'.format(k))\n"
+_ENTRIES["call_keyword_concat"] = "f(key='a' + k)\n"
+
+# The two #1310 must-pass shapes, each as a whole module.
+_BASES = {
+    "path_write_text": "orig = Path.write_text\n",
+    "io_open_read": "import io\nr = io.open\nr('f','r')\n",
+}
+_HEAD = "import sys\nsys.path.insert(0,'deep')\nfrom pathlib import Path\n"
+
+
+@pytest.mark.parametrize("base", sorted(_BASES))
+@pytest.mark.parametrize("entry", sorted(_ENTRIES))
+def test_each_dynamic_entry_voids_the_exemption_without_spelling_the_name(entry, base):
+    module = _HEAD + _BASES[base]
+    assert _flagged(module) is False
+    assert _flagged(module + _ENTRIES[entry]) is True
