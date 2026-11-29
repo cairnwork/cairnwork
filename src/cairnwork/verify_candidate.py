@@ -42,7 +42,7 @@ from cairnwork.deferred_tests import (
     never_seen,
 )
 from cairnwork.gitcmd import CLONE_ISOLATED, OID, GitCommandError, run_git
-from cairnwork.intake import Intake, IntakeRefused
+from cairnwork.intake import Intake, IntakeRefused, require_dir
 from cairnwork.notary_verify import binding_hash
 from cairnwork.ownership import request_digest
 from cairnwork.p2p import base_env_check, p2p_for
@@ -179,8 +179,8 @@ def _source(intake: Intake, repo: Path) -> Path:
     """The repository the worker path would use as task.repo: the state's mirror when it
     names one, else the caller's. It is only read."""
     mirror = intake.config()["mirror"]
-    if mirror and not Path(mirror).is_dir():
-        raise IntakeRefused("BAD_CONFIG", f"mirror {mirror} does not exist")
+    if mirror:
+        require_dir(mirror, "BAD_CONFIG", "mirror")
     return Path(mirror) if mirror else repo
 
 
