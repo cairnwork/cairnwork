@@ -3,22 +3,22 @@
 Deny evidence proves a denial, never its absence (a busy host can lose the run's own line). The
 tables below list every file under ``src/`` that may touch it today, and how. A new reader fails
 here on purpose: ask ``Evidence.denial_of(operation, target)`` (DENIED or UNKNOWN) and add the file
-to the tables with a reason, in the change that lets a verdict read the channel.
-The scan is syntactic: it cannot follow a value through every indirection, so it is a tripwire for
-the usual shapes (and fails closed on the carrier names), not a proof. Not covered: a name built at
-run time (getattr(ev, 'den' + 'ied')), a CLEAN set imported from another module, a helper that tests
-its own argument, ``from x import *``, and presence-style reads that name no CLEAN (``ev.state !=
-'DENIED'``, ``ev.detail == ''``), evidence turned into text another way (``f'{ev}'``, ``repr(ev)``,
-``format(ev)``, ``'%s' % ev``), a CLEAN held as a default, loop variable, walrus or class attribute,
-``''.join([...])`` or ``f'CL{"EAN"}'``, and a helper that returns ``e.state``. A carrier name may be
-passed as a keyword value to a call that builds a value, held as a field, tested bare in an ``if``
-whose body only calls ``append`` or a logger, or put in an f-string that is an argument of such a
-logging call; a bare call argument is refused because the callee could be len, bool or re.match. An
-alias of ``denied`` is tracked through assignment (also tuple, augmented, walrus), ``for``/``async
-for``, ``with``/``async with``, ``except ... as`` and ``match`` captures (#1797), and refused as a
-keyword value or in ``f(*d)``; ``self.x = ev.denied`` marks ``self``. ``.eperm_paths`` is the same
-dict: readable only in the files of EPERM_READERS. Not followed: a class attribute, a function
-return, ``map``/``partial`` positional hand-off, a default argument, ``vars()``/``__dict__``.
+to the tables with a reason, in the change that lets a verdict read the channel. The scan is
+syntactic: it cannot follow a value through every indirection, so it is a tripwire for the usual
+shapes (and fails closed on the carrier names), not a proof. Not covered: a name built at run time
+(getattr(ev, 'den' + 'ied')), a CLEAN set imported from another module, a helper that tests its own
+argument, ``from x import *``, and presence reads that name no CLEAN (``ev.state != 'DENIED'``,
+``ev.detail == ''``), evidence turned into text (``f'{ev}'``, ``repr(ev)``, ``format(ev)``, ``'%s' %
+ev``), a CLEAN held as a default, loop variable, walrus or class attribute, ``''.join([...])`` or
+``f'CL{"EAN"}'``, and a helper that returns ``e.state``. A carrier name may be passed as a keyword
+value to a call that builds a value, held as a field, tested bare in an ``if`` whose body only calls
+``append`` or a logger, or put in an f-string that is an argument of such a logging call; a bare
+call argument is refused. An alias of ``denied`` is tracked through assignment (also tuple,
+augmented, walrus), ``for``/``async for``, ``with``/``async with``, ``except ... as`` and ``match``
+captures (#1797), and refused as a keyword value or in ``f(*d)``; ``self.x = ev.denied`` marks
+``self``. ``.eperm_paths`` is the same dict: readable only in the files of EPERM_READERS. Not
+followed: a class attribute, a function return, a positional hand-off (``pool.submit``), a default
+argument, ``vars()``/``__dict__``. A ``match`` naming CLEAN is refused on purpose.
 """
 
 import ast

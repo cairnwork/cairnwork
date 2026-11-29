@@ -19,11 +19,13 @@ from cairnwork.gitcmd import GitCommandError, run_git
 from cairnwork.import_path_tree import normalize_import_paths
 from cairnwork.issue_task import DEFAULT_TEST_ROOTS, test_target
 from cairnwork.module_inventory import importable_names as _importable_names
+from cairnwork.name_keys import rest_under, same_name
 from cairnwork.namespace_shadow import import_name as _import_name
 from cairnwork.namespace_shadow import is_init_file as _is_init_file
 from cairnwork.namespace_shadow import namespace_shadows
 from cairnwork.refusal_types import _shown_detail
 from cairnwork.sealed_packages import sealed_packages
+from cairnwork.test_commit_paths import _keys
 
 _OPTIONS = {("-q",), ("-p", "no:cacheprovider")}
 _PROTECTED_NAMES = frozenset(
@@ -124,10 +126,10 @@ def protected_verifier_inputs(
     above = _dirs_above_roots(tuple(roots))
     under_above = tuple(path for path in paths if _under(path, above))
     sealed = sealed_packages(repo, base_commit, tuple(roots), above, under_above, test_commit)
-    known = {path.casefold() for path in normalize_import_paths(import_paths)}
+    known = {k for path in normalize_import_paths(import_paths) for k in _keys(path)}
     gate_paths = (
         *import_paths,
-        *(d for d in above if d.casefold() not in known and d not in sealed),
+        *(d for d in above if set(_keys(d)).isdisjoint(known) and d not in sealed),
     )
     import_roots = _import_roots(gate_paths)
     first_level_units = tuple(
@@ -153,7 +155,7 @@ def protected_verifier_inputs(
     return tuple(
         path
         for path in paths
-        if path.casefold() in {r.casefold() for r in roots}  # APFS: TESTS/ is tests/ (PR #405)
+        if any(same_name(path, r) for r in roots)  # APFS: TESTS/ is tests/ (PR #405)
         or _under(path, tuple(roots))
         or path.rsplit("/", 1)[-1].casefold() in _PROTECTED_NAMES
         or _is_first_level_pth(path, import_roots)
@@ -173,9 +175,8 @@ def _dirs_above_roots(roots: tuple[str, ...]) -> tuple[str, ...]:
 
 
 def _under(path: str, tops: tuple[str, ...]) -> list[tuple[str, str]]:
-    """(directory, rest of the path) for each of tops that path is inside, casefolded for APFS."""
-    low = path.casefold()
-    return [(top, path[len(top) + 1 :]) for top in tops if low.startswith(f"{top}/".casefold())]
+    """(directory, rest of the path) for each of tops that path is inside (either name key)."""
+    return [(top, rest) for top in tops if (rest := rest_under(path, top)) is not None]
 
 
 def _risky_above_roots(
@@ -204,7 +205,7 @@ def _risky_above_roots(
     if not paths:
         return set()
     try:
-        names = _importable_names(python or sys.executable)
+        names = _module_keys(python or sys.executable)
     except (OSError, ValueError, subprocess.SubprocessError):
         return set(paths)  # no proof of safety: refuse before binding or verification
     if project is None:
@@ -221,8 +222,11 @@ def _risky_above_roots(
             name = head if "/" in rest else _import_name(head)
             if name is None or top in sealed:
                 continue
-            others = entries.get(name.casefold(), set()) - {f"{top}/{head}".casefold()}
-            if others or (name.casefold() in names and top.casefold() not in import_paths):
+            others = set().union(*(entries.get(k, set()) for k in _keys(name)))
+            others -= set(_keys(f"{top}/{head}"))
+            if others or (
+                not names.isdisjoint(_keys(name)) and set(_keys(top)).isdisjoint(import_paths)
+            ):
                 risky.add(path)
     return risky
 
@@ -256,7 +260,8 @@ def _project_entries(
 
     def add(name: str | None, path: str) -> None:
         if name is not None and name.casefold() != "__init__":
-            entries.setdefault(name.casefold(), set()).add(path.casefold())
+            for key in _keys(name):
+                entries.setdefault(key, set()).update(_keys(path))
 
     for entry in filter(None, listing.split("\0")):
         meta, path = entry.split("\t", 1)
@@ -296,9 +301,7 @@ def _first_level_unit(
                 name = path.split("/")[0]
                 return (path, r, name, True, name)
         else:
-            prefix = f"{r}/"
-            if path.casefold().startswith(prefix.casefold()):
-                rel = path[len(prefix) :]  # prefix is the same length in any case
+            if (rel := rest_under(path, r)) is not None:
                 if "/" not in rel:
                     name = _import_name(rel)
                     if name is not None:
@@ -315,9 +318,7 @@ def _is_first_level_pth(path: str, import_roots: tuple[str, ...]) -> bool:
             if "/" not in path and path.casefold().endswith(".pth"):
                 return True
         else:
-            prefix = f"{r}/"
-            if path.casefold().startswith(prefix.casefold()):
-                rel = path[len(prefix) :]
+            if (rel := rest_under(path, r)) is not None:
                 if "/" not in rel and rel.casefold().endswith(".pth"):
                     return True
     return False
@@ -347,7 +348,7 @@ def _safe_root_modules(
         return set()
     try:
         listing = run_git(repo, "ls-tree", "-z", base_commit, "--", *(u[0] for u in units))
-        names = _importable_names(python or sys.executable)
+        names = _module_keys(python or sys.executable)
     except (GitCommandError, OSError, ValueError, subprocess.SubprocessError):
         return set()  # no proof of safety: refuse before binding or verification
     tracked_blobs = {}
@@ -374,11 +375,19 @@ def _safe_root_modules(
         is_tracked = tracked_blobs.get(path_str, False) or (
             is_pkg and pkg_dir in tracked_trees and _only_entry(project, name, pkg_dir)
         )
-        if is_tracked and name.isidentifier() and name.casefold() not in names:
+        if is_tracked and name.isidentifier() and names.isdisjoint(_keys(name)):
             safe.add(path_str)
     return safe
 
 
+def _module_keys(python: str) -> set[str]:
+    """The interpreter's importable names under every comparison key (#1714): a candidate name in
+    another Unicode form must meet the module it is the same file as."""
+    return {key for name in _importable_names(python) for key in _keys(name)}
+
+
 def _only_entry(project: tuple[dict[str, set[str]], set[str]] | None, name: str, path: str) -> bool:
     """Whether path is the base's only entry named name (None: unknown, so no)."""
-    return project is not None and not project[0].get(name.casefold(), set()) - {path.casefold()}
+    if project is None:
+        return False
+    return not set().union(*(project[0].get(k, set()) for k in _keys(name))) - set(_keys(path))

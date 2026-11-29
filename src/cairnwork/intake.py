@@ -49,8 +49,9 @@ from cairnwork.intake_request import (
     read_request,
     task_from_payload,
 )
+from cairnwork.intake_status import task_status
 from cairnwork.issue_task import check_import_paths, check_test_roots
-from cairnwork.journal import Journal, no_evidence
+from cairnwork.journal import Journal
 from cairnwork.lineage import require_on_main, verify_single_branch
 from cairnwork.notary import Notary
 from cairnwork.notary_migrate import refuse_unmigrated
@@ -70,6 +71,18 @@ from cairnwork.workers.agy_dispatch import valid_run_as_user
 from cairnwork_protocol.http import CoreHttpError, check_core_url, http_core_verify
 
 _spawn = subprocess.Popen  # replaced in tests
+
+
+def require_dir(path: Any, code: str, what: str) -> None:
+    """Refuse unless ``path`` is a directory; an unreadable one says why (#1844)."""
+    try:
+        found = present.is_dir(path)
+    except OSError as exc:
+        raise IntakeRefused(
+            code, f"cannot look for the {what} {shown(str(path))}: {shown(exc.strerror or exc)}"
+        ) from exc
+    if not found:
+        raise IntakeRefused(code, f"{what} {shown(str(path))} does not exist")
 
 
 @dataclass(frozen=True)
@@ -243,8 +256,7 @@ class Intake:
         check_submitted_paths(task, check_task(task, verifier_python=python))
         mirror, source = config["mirror"], task.repo  # a bad config is refused here, not by runner
         if mirror:  # the task is bound to Cairnwork's own repository, whatever the caller's
-            if not Path(mirror).is_dir():
-                raise IntakeRefused("BAD_CONFIG", f"mirror {mirror} does not exist")
+            require_dir(mirror, "BAD_CONFIG", "mirror")
             verify_single_branch(Path(mirror))
             payload = {**payload, "repo": mirror}
             task = task_from_payload(payload, task.test_roots, self.test_store(), task.import_paths)
@@ -323,33 +335,9 @@ class Intake:
             os.close(fd)
 
     def status(self, *, task_id: str | None = None, key: str | None = None) -> dict[str, Any]:
-        record = self.ledger.get(task_id=task_id, idempotency_key=key)
-        entries = self.journal.entries(record.task_id)
-        attempt = entries[-1].attempt_id if entries else ""
-        phases = [e for e in entries if e.attempt_id == attempt]
-        candidates = [e.detail for e in phases if e.phase == "CANDIDATE"]
-        verified = False
-        if candidates:
-            verdict = self.notary.verdict(
-                record.task_id, attempt, expected_candidate=candidates[-1]
-            )
-            verified = bool(verdict and verdict.verified)
-        held = self.ledger.unswept_attempt(record.task_id)  # its processes are not shown gone
-        return {
-            "unswept": {"attempt_id": held.attempt_id, "last_refusal": held.refusal}
-            if record.status in ("BOUND", "FAILED") and held
-            else None,
-            "task_id": record.task_id,
-            "idempotency_key": record.idempotency_key,
-            "owner": record.owner,
-            "status": record.status,
-            "attempt_id": attempt,
-            "phase": phases[-1].phase if phases else "",
-            "detail": phases[-1].detail if phases else "",
-            "uncomparable": no_evidence(phases),  # journaled by the owner, never the log (#234)
-            "candidate_commit": candidates[-1] if candidates else "",
-            "core_verified": verified,
-        }
+        return task_status(
+            lambda: self.ledger, lambda: self.journal, lambda: self.notary, task_id=task_id, key=key
+        )
 
     def cancel(self, task_id: str) -> dict[str, Any]:
         """Only a task that has not started can be cancelled; a running one finishes.
@@ -382,8 +370,7 @@ class Intake:
 
     def in_flight(self) -> dict[str, Any]:
         """A missing state directory is an error, not "nothing in flight" (fail closed)."""
-        if not self.state.is_dir():
-            raise IntakeRefused("BAD_STATE", f"{self.state} does not exist")
+        require_dir(self.state, "BAD_STATE", "state directory")
         try:
             has_ledger = present.exists(self.state / "ownership.sqlite")  # #1823
         except OSError as exc:

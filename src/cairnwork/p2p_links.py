@@ -11,15 +11,20 @@ from __future__ import annotations
 
 from cairnwork.collect_parity import nested_naming
 from cairnwork.gitcmd import run_git_bytes
+from cairnwork.test_commit_paths import _keys
 
 SYMLINK_MODE = b"120000"
 
 
 def _reaches_root(path: str, roots: tuple[str, ...]) -> bool:
-    """``path`` is at, above (a parent prefix of) or under one of ``roots``,
-    case-folded (#1289)."""
-    low = path.casefold()
-    return any(low == r or low.startswith(f"{r}/") or r.startswith(f"{low}/") for r in roots)
+    """``path`` is at, above (a parent prefix of) or under one of ``roots``, part by part on
+    either key of ``_keys``: case-folded (#1289), NFC and NFD spellings alike (#1714)."""
+    parts = path.split("/")
+    for root in roots:
+        pairs = zip(parts, root.split("/"), strict=False)  # the shorter one ends the walk
+        if all(not set(_keys(a)).isdisjoint(_keys(b)) for a, b in pairs):
+            return True
+    return False
 
 
 def base_tree(task, exclude=frozenset(), strict=False) -> tuple[bytes, list[str]]:
@@ -28,7 +33,7 @@ def base_tree(task, exclude=frozenset(), strict=False) -> tuple[bytes, list[str]
     if strict:  # #1768: a config below the root that sets the naming keys
         nested_naming(task)
     raw = run_git_bytes(task.repo, "ls-tree", "-r", "-z", task.base_commit, "--")
-    roots = tuple(root.casefold() for root in task.test_roots)
+    roots = tuple(task.test_roots)
     names, links = [], []
     for entry in raw.split(b"\0"):
         meta, tab, name = entry.partition(b"\t")

@@ -9,7 +9,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from cairnwork.gitcmd import GitCommandError, run_git
-from cairnwork.refusal_types import _shown_detail
+from cairnwork.refusal_types import CandidateRejected, _shown_detail
 
 _REGULAR = ("100644", "100755")
 MAX_DELETED_TEST_PATHS = (
@@ -32,6 +32,14 @@ FIXED_HINTS = {
         "a test class whose base is imported from another file is not read unless it is named"
         " Test* or the base is named *TestCase: rename such a class to Test*"
     ),
+    "CANDIDATE_SYS_PATH_MUTATION": (
+        "do not add or change files that shadow a standard-library or imported module, and do not"
+        " edit sys.path, the import machinery or pytest_plugins"
+    ),
+    "DEFERRED_TESTS_COLLECT_FAILED": (
+        "rerunning will not change this result and the cause is not in your change; it may be a"
+        " problem of the verification environment"
+    ),
 }
 
 
@@ -44,6 +52,8 @@ def author_reason(exc: BaseException, hidden: bool) -> str:
     if hidden and isinstance(exc, TestCommitRejected) and exc.has_detail:
         hint = FIXED_HINTS.get(exc.code)
         return f"{exc.code}: 1 refusal (detail withheld)" + (f"; {hint}" if hint else "")
+    if hidden and isinstance(exc, CandidateRejected) and exc.code in FIXED_HINTS:
+        return f"{exc}; {FIXED_HINTS[exc.code]}"  # the candidate's own refusal text stays as is
     return str(exc)
 
 
