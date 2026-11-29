@@ -241,3 +241,35 @@ def test_other_names_stay_apart() -> None:
     for path, root in (("café/x.py", "cafe"), ("Ａ/x.py", "A"), ("①/x.py", "1")):
         assert verifier_spec._first_level_unit(path, (root,)) is None
         assert protected_verifier_inputs((path,), (root,)) == ()
+
+
+# --- the interpreter's module names, NFC vs NFD (#1714, Codex round 1 on #1947) ---
+
+
+def test_a_candidate_name_in_another_form_meets_the_module_it_aliases(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(verifier_spec, "_importable_names", lambda _python: {"möd"})
+    project: tuple[dict[str, set[str]], set[str]] = ({}, set())
+    paths = ("src/möd/x.py",)  # NFD spelling of the module möd
+    names = verifier_spec._module_keys("py")
+    risky = verifier_spec._risky_above_roots(paths, ("src",), set(), "py", project, True)
+    assert risky == set(paths)  # a shadow of the interpreter's module: must be refused
+    assert "möd" in names and "möd" not in names  # the NFC key is what meets it
+
+
+def test_a_tracked_unit_in_another_form_is_not_safe_when_it_aliases_a_module(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(verifier_spec, "run_git", lambda *_a: "100644 blob abc\tmöd.py\0")
+    monkeypatch.setattr(verifier_spec, "_importable_names", lambda _python: {"möd"})
+    project: tuple[dict[str, set[str]], set[str]] = ({}, set())
+    safe = verifier_spec._safe_root_modules(("möd.py",), Path("."), "HEAD", project=project)
+    assert safe == set()
+
+
+def test_names_that_only_look_like_a_module_stay_safe(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(verifier_spec, "_importable_names", lambda _python: {"cafe"})
+    project: tuple[dict[str, set[str]], set[str]] = ({}, set())
+    paths = ("src/café/x.py",)  # café is not cafe
+    assert verifier_spec._risky_above_roots(paths, ("src",), set(), "py", project, True) == set()

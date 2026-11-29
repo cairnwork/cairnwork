@@ -205,7 +205,7 @@ def _risky_above_roots(
     if not paths:
         return set()
     try:
-        names = _importable_names(python or sys.executable)
+        names = _module_keys(python or sys.executable)
     except (OSError, ValueError, subprocess.SubprocessError):
         return set(paths)  # no proof of safety: refuse before binding or verification
     if project is None:
@@ -224,7 +224,9 @@ def _risky_above_roots(
                 continue
             others = set().union(*(entries.get(k, set()) for k in _keys(name)))
             others -= set(_keys(f"{top}/{head}"))
-            if others or (name.casefold() in names and set(_keys(top)).isdisjoint(import_paths)):
+            if others or (
+                not names.isdisjoint(_keys(name)) and set(_keys(top)).isdisjoint(import_paths)
+            ):
                 risky.add(path)
     return risky
 
@@ -346,7 +348,7 @@ def _safe_root_modules(
         return set()
     try:
         listing = run_git(repo, "ls-tree", "-z", base_commit, "--", *(u[0] for u in units))
-        names = _importable_names(python or sys.executable)
+        names = _module_keys(python or sys.executable)
     except (GitCommandError, OSError, ValueError, subprocess.SubprocessError):
         return set()  # no proof of safety: refuse before binding or verification
     tracked_blobs = {}
@@ -373,9 +375,15 @@ def _safe_root_modules(
         is_tracked = tracked_blobs.get(path_str, False) or (
             is_pkg and pkg_dir in tracked_trees and _only_entry(project, name, pkg_dir)
         )
-        if is_tracked and name.isidentifier() and name.casefold() not in names:
+        if is_tracked and name.isidentifier() and names.isdisjoint(_keys(name)):
             safe.add(path_str)
     return safe
+
+
+def _module_keys(python: str) -> set[str]:
+    """The interpreter's importable names under every comparison key (#1714): a candidate name in
+    another Unicode form must meet the module it is the same file as."""
+    return {key for name in _importable_names(python) for key in _keys(name)}
 
 
 def _only_entry(project: tuple[dict[str, set[str]], set[str]] | None, name: str, path: str) -> bool:
