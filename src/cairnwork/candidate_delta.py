@@ -47,13 +47,9 @@ _FIXED = (
     {"sys", "os", "posix", "nt"} | _VERBS | DYNAMIC_NAMES | DYNAMIC_ATTRS | HELD | HELD_IF_IMPORTED
     | {part for module in IMPORT_MODULES for part in module.split(".")} | set(RUNNERS)
 )  # fmt: skip
-# words that make a file's signal a real redirect (or a way to run one), not just a module name
-_STRONG = (_VERBS | DYNAMIC_NAMES | DYNAMIC_ATTRS | HELD | set(RUNNERS)) - {
-    "sys",
-    "os",
-    "posix",
-    "nt",
-}
+# words that make a file's signal a real redirect (or a way to run one), not just a module name:
+# every fixed word except the four module names themselves
+_STRONG = _FIXED - {"sys", "os", "posix", "nt"}
 
 
 def redirect_is_inherited(old: bytes, new: bytes) -> bool:
@@ -69,6 +65,9 @@ def redirect_is_inherited(old: bytes, new: bytes) -> bool:
     strong = {w.lstrip("_") for w in _STRONG} | _STRONG
     if not (_words(old_text) | _words(new_text)).isdisjoint(strong):
         return False  # the base may hold a real redirect: nothing in it is inherited
+    whole = (old_text + "\n" + new_text).casefold()
+    if any(word in whole for word in _PATH_BYTES):
+        return False  # a scanner path word anywhere in either file, strings included
     old_lines, new_lines = old_text.split("\n"), new_text.split("\n")
     if max(len(old_lines), len(new_lines)) > MAX_LINES:
         return False
