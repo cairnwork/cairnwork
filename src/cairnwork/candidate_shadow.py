@@ -11,6 +11,7 @@ from importlib.machinery import all_suffixes
 from pathlib import Path
 
 from cairnwork import git_read_cap as cap
+from cairnwork.candidate_pkg_submodule import packaged_submodule
 from cairnwork.candidate_recognise import recognised_test_imports
 from cairnwork.candidate_recognise_names import base_roots_from_tree
 from cairnwork.git_read_cap import read_git_bytes
@@ -95,7 +96,15 @@ def find_shadow_file(
         for p in paths
         if p.rsplit("/", 1)[-1] == "__init__.py" and changed.get(p) != "ADD"
     }
+    modes = {path: mode for mode, _, _, path in trees[candidate]}
     for path in sorted(changed):
+        module = _module_name(path)
+        if (  # pkg/html.py is pkg.html: a stdlib name inside a regular package is no shadow (#1966)
+            module
+            and set(_keys(module)) & always
+            and packaged_submodule(path, modes, init_dirs, always)
+        ):
+            continue
         if _is_shadow(
             path, changed, always, imported, counts, init_dirs, importer_dirs, top_importers
         ):
