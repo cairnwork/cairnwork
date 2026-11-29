@@ -126,9 +126,15 @@ def symlink(name: str):
 
 
 def gitlink(name: str):
-    return lambda repo: git(
-        repo, "update-index", "--add", "--cacheinfo", f"160000,{'a' * 40},{name}"
-    )
+    def link(repo: Path) -> None:
+        inner = repo / name
+        inner.mkdir(parents=True)
+        git(inner, "init", "-q", "-b", "main")
+        write(inner, "f.txt")
+        git(inner, "add", "-A")
+        git(inner, "commit", "-q", "-m", "inner")
+
+    return link
 
 
 MUST_RUN = [

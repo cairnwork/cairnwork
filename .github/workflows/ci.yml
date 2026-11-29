@@ -267,38 +267,26 @@ jobs:
           done
 
   # Decides whether a pull request changes documentation only (scripts/ci/docs_only.py, pinned by
-  # tests/test_ci_docs_only.py). Only a pull request is ever documentation only; any failure here
-  # leaves docs_only empty and the macOS shards run as before.
+  # tests/test_ci_docs_only.py and tests/test_ci_docs_only_commit.py). The list of files is the
+  # diff of the checked-out merge commit against its first parent, so the verdict belongs to the
+  # commit under test (a re-run or a later push cannot change it). Only a pull request is ever
+  # documentation only; any failure here leaves docs_only empty and the macOS shards run as before.
   docs-only:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions:
-      contents: read
-      pull-requests: read
     outputs:
       docs_only: ${{ steps.classify.outputs.docs_only }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          fetch-depth: 2
           persist-credentials: false
-      - name: List the changed files
-        id: list
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
-        run: |
-          rc=0
-          gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" > "$RUNNER_TEMP/pr-files.json" || rc=$?
-          echo "fetch_rc=$rc" >> "$GITHUB_OUTPUT"
-      - name: Classify
+      - name: Classify the merge commit
         id: classify
         env:
           EVENT: ${{ github.event_name }}
-          FETCH_RC: ${{ steps.list.outputs.fetch_rc }}
-          PR_CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
-        run: python3 -I scripts/ci/docs_only.py classify "$RUNNER_TEMP/pr-files.json"
+        run: python3 -I scripts/ci/docs_only.py classify
 
   # The required check keeps its name. It passes in exactly two cases: the pull request is
   # documentation only and the shards were skipped, or every shard passed. A failed or cancelled

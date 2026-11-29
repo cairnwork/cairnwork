@@ -1,36 +1,44 @@
 """Decide whether a pull request changes documentation only, and gate the macOS aggregate.
 
 A pull request whose every changed file is a plain document skips the two macOS shards; the
-required check ``test-macos`` still runs and passes through ``gate`` below. The rule fails
-closed: anything unclear (no list, wrong count, odd name, not a pull request) means "not
-documentation only", so the shards run. File names are data: nothing here evaluates them, and
-the only name ever printed is escaped so a ``::`` or ``##[`` line cannot become a workflow command.
+required check ``test-macos`` still runs and passes through ``gate`` below. The list of changed
+files is the diff of the checked-out merge commit against its first parent (the base), so the
+verdict is bound to the very commit the shards would test, never to a live pull request listing.
+The rule fails closed: anything unclear (not a pull request, a checkout that is not the merge
+commit of this run, an unreadable diff, an odd name, a link or submodule) means "not documentation
+only", so the shards run. File names are data: nothing here evaluates them or hands them to a
+shell, and the only name ever printed is escaped so a ``::`` or ``##[`` line cannot become a
+workflow command.
 
-    docs_only.py classify FILES_JSON   env: PR_CHANGED_FILES, FETCH_RC, EVENT; writes GITHUB_OUTPUT
-    docs_only.py gate                  env: DOCS_ONLY, SHARD_RESULT; exit 0 = pass, 1 = fail
+    docs_only.py classify   run in the checkout; env: EVENT, GITHUB_SHA; writes GITHUB_OUTPUT
+    docs_only.py gate       env: DOCS_ONLY, SHARD_RESULT; exit 0 = pass, 1 = fail
 """
 
 from __future__ import annotations
 
-import json
 import os
+import re
+import subprocess
 import sys
 from pathlib import PurePosixPath
-from typing import Any
 
 # Top-level paths that are never "documentation", whatever their extension (compared lowercase,
 # so a case-insensitive checkout cannot turn SRC/x.md into src/x.md behind our back).
-GUARDED_DIRS = ("src", "scripts", ".github", "experimental", "tests")
+GUARDED_DIRS = ("src", "scripts", ".github", ".nexus-core", "experimental", "tests")
 GUARDED_FILES = ("agents.md", "muse_proto.md")
-# The GitHub API lists at most 3000 files of a pull request; a full list cannot be told apart.
-API_FILE_CAP = 3000
+# Only plain files count: a symlink (120000) or a submodule (160000) is not a document.
+PLAIN_MODES = ("100644", "100755", "000000")
+ALLOWED_STATUS = ("A", "M", "D")
+SHA = re.compile(r"[0-9a-f]{40}")
+GIT_TIMEOUT = 120
 
 
 def is_docs_path(path: object) -> bool:
     """True only for a plain, well-formed repository path that is documentation."""
     if not isinstance(path, str) or not path or path != path.strip():
         return False
-    if any(ord(c) < 32 or ord(c) == 127 for c in path) or "\\" in path or path.startswith("/"):
+    # printable only: no control characters, line separators or zero-width characters
+    if not path.isprintable() or "\\" in path or path.startswith("/"):
         return False
     # a name that could pass for a workflow command is odd enough to run everything
     if "::" in path or "##[" in path or "//" in path or path.endswith("/"):
@@ -44,68 +52,95 @@ def is_docs_path(path: object) -> bool:
     return low.endswith((".md", ".txt")) or parts[0] == "docs"
 
 
-def parse_pages(text: str) -> list[Any] | None:
-    """`gh api --paginate` prints one JSON array per page back to back; join them."""
-    decoder, pos, out = json.JSONDecoder(), 0, []
-    text = text.strip()
-    if not text:
-        return None
+def parse_raw(raw: bytes) -> list[tuple[str, str, str, str]] | None:
+    """`git diff --raw -z --no-renames`: ':old new oldsha newsha S' NUL path NUL, per file.
+
+    Returns (old mode, new mode, status, path) tuples, or None when the text is not that shape.
+    """
     try:
-        while pos < len(text):
-            page, end = decoder.raw_decode(text, pos)
-            if not isinstance(page, list):
-                return None
-            out.extend(page)
-            pos = end
-            while pos < len(text) and text[pos] in " \t\r\n":
-                pos += 1
-    except ValueError:
+        tokens = raw.decode("utf-8").split("\0")
+    except UnicodeDecodeError:
         return None
+    if tokens and tokens[-1] == "":
+        tokens.pop()
+    if not tokens or len(tokens) % 2:
+        return None
+    out = []
+    for meta, path in zip(tokens[0::2], tokens[1::2], strict=True):
+        fields = meta.split(" ")
+        if len(fields) != 5 or not fields[0].startswith(":"):
+            return None
+        out.append((fields[0][1:], fields[1], fields[4], path))
     return out
 
 
-def _paths(entry: Any) -> list[Any]:
-    """Every path an entry touches; a rename or copy also has the old one."""
-    if not isinstance(entry, dict):
-        return [None]
-    found = [entry.get("filename")]
-    if "previous_filename" in entry:
-        found.append(entry["previous_filename"])
-    return found
-
-
-def docs_only(files: list[Any] | None, expected_count: int | None) -> bool:
-    if not files or expected_count is None or len(files) != expected_count:
+def docs_only(entries: list[tuple[str, str, str, str]] | None) -> bool:
+    if not entries:
         return False
-    if len(files) >= API_FILE_CAP:
-        return False
-    return all(is_docs_path(p) for entry in files for p in _paths(entry))
+    for old_mode, new_mode, status, path in entries:
+        if status not in ALLOWED_STATUS:
+            return False
+        if old_mode not in PLAIN_MODES or new_mode not in PLAIN_MODES:
+            return False
+        if not is_docs_path(path):
+            return False
+    return True
 
 
-def first_offender(files: list[Any]) -> str:
-    for entry in files:
-        for path in _paths(entry):
-            if not is_docs_path(path):
-                # ascii() escapes newlines; the quotes keep a "::" off the start of the line
-                return ascii(path)
+def first_offender(entries: list[tuple[str, str, str, str]] | None) -> str:
+    for old_mode, new_mode, status, path in entries or []:
+        if (
+            status not in ALLOWED_STATUS
+            or old_mode not in PLAIN_MODES
+            or new_mode not in PLAIN_MODES
+            or not is_docs_path(path)
+        ):
+            return ascii(path)  # ascii() escapes newlines; the quotes keep "::" off column 0
     return "(none)"
 
 
-def classify(files_path: str, env: dict[str, str]) -> bool:
-    if env.get("EVENT") != "pull_request" or env.get("FETCH_RC") != "0":
-        print("not documentation only: not a pull request, or the file list was not fetched")
+def run_git(*args: str) -> bytes:
+    done = subprocess.run(
+        ["git", *args],
+        capture_output=True,
+        timeout=GIT_TIMEOUT,
+        check=True,
+        stdin=subprocess.DEVNULL,
+    )
+    return done.stdout
+
+
+def changed_entries(sha: str) -> list[tuple[str, str, str, str]] | None:
+    """The diff of this run's merge commit against its first parent, or None on any doubt."""
+    if not SHA.fullmatch(sha):
+        return None
+    if run_git("rev-parse", "--verify", "HEAD").decode().strip() != sha:
+        return None  # the checkout is not the commit this run was started for
+    parents = run_git("rev-list", "--parents", "-n", "1", sha).decode().split()
+    if len(parents) != 3 or parents[0] != sha:
+        return None  # not a merge commit: HEAD^1 would not be the base
+    raw = run_git(
+        "diff", "--raw", "-z", "--no-renames", "--no-abbrev", "--no-ext-diff", f"{parents[1]}", sha
+    )
+    return parse_raw(raw)
+
+
+def classify(env: dict[str, str]) -> bool:
+    if env.get("EVENT") != "pull_request":
+        print("not documentation only: not a pull request")
         return False
     try:
-        count: int | None = int(env.get("PR_CHANGED_FILES", ""))
-        with open(files_path, encoding="utf-8") as handle:
-            files = parse_pages(handle.read())
-    except (OSError, ValueError):
-        print("not documentation only: no usable file list")
+        entries = changed_entries(env.get("GITHUB_SHA", ""))
+    except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
+        print("not documentation only: the changed files could not be read")
         return False
-    if not docs_only(files, count):
-        print(f"not documentation only; deciding file: {first_offender(files or [])}")
+    if not docs_only(entries):
+        if entries:
+            print(f"not documentation only; deciding file: {first_offender(entries)}")
+        else:
+            print("not documentation only: no usable file list")
         return False
-    print(f"documentation only: {len(files or [])} file(s)")
+    print(f"documentation only: {len(entries or [])} file(s)")
     return True
 
 
@@ -117,8 +152,8 @@ def gate(docs: str, shard_result: str) -> bool:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) == 3 and argv[1] == "classify":
-        result = classify(argv[2], dict(os.environ))
+    if len(argv) == 2 and argv[1] == "classify":
+        result = classify(dict(os.environ))
         out = os.environ.get("GITHUB_OUTPUT")
         if out:
             with open(out, "a", encoding="utf-8") as handle:

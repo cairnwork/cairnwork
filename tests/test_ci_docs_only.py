@@ -1,13 +1,13 @@
 """A documentation-only pull request skips the macOS shards; every doubt runs them.
 
-Must-run inputs are the dangerous ones (a code file dressed as a document, an odd name, an empty
-or unreadable list); must-skip inputs are plain documents. The aggregate gate is pinned as a table
-of every shard result against both verdicts, and the workflow wiring is pinned as text.
+Must-run inputs are the dangerous ones (a code file dressed as a document, an odd name, a link, an
+empty or unreadable list); must-skip inputs are plain documents. The aggregate gate is pinned as a
+table of every shard result against both verdicts, and the workflow wiring is pinned as text. The
+verdict being read from the commit under test is pinned in test_ci_docs_only_commit.py.
 """
 
 from __future__ import annotations
 
-import json
 import subprocess
 import sys
 from pathlib import Path
@@ -19,152 +19,129 @@ from scripts.ci import docs_only as d
 ROOT = Path(__file__).resolve().parent.parent
 CI = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
 
-
-def f(name: str, **extra: str) -> dict[str, str]:
-    return {"filename": name, "status": "modified", **extra}
+Entry = tuple[str, str, str, str]
 
 
-MUST_RUN = [
-    [f("src/x.md")],
-    [f("scripts/readme.txt")],
-    [f(".github/workflows/a.md")],
-    [f("AGENTS.md")],
-    [f("MUSE_PROTO.md")],
-    [f("agents.md")],
-    [f("SRC/x.md")],
-    [f("tests/notes.md")],
-    [f("experimental/x/README.md")],
-    [f("docs/a.md"), f("src/b.py")],
-    [f("README.md"), f("pyproject.toml")],
-    [f("a.py")],
-    [],
-    [f("docs/a\nsrc/b.md")],
-    [f("docs/a\rb.md")],
-    [f("::error::x.md")],
-    [f("docs/::notice::x.md")],
-    [f("##[error]x.md")],
-    [f("../x.md")],
-    [f("docs/../src/x.md")],
-    [f("/etc/x.md")],
-    [f("docs\\a.md")],
-    [f("docs//a.md")],
-    [f(" docs/a.md")],
-    [f("")],
-    [f("docs/a.md", status="renamed", previous_filename="src/a.md")],
-    [f("src/a.md", status="renamed", previous_filename="docs/a.md")],
-    [f("docs/a.md", status="renamed", previous_filename="")],
-    [f("src/a.py", status="removed")],
-    [{"status": "modified"}],
-    [{"filename": 5}],
-    ["docs/a.md"],
-    [None],
+def e(path: str, status: str = "M", old: str = "100644", new: str = "100644") -> Entry:
+    return (old, new, status, path)
+
+
+MUST_RUN_PATHS = [
+    "src/x.md",
+    "scripts/readme.txt",
+    ".github/workflows/a.md",
+    ".nexus-core/x.md",
+    "AGENTS.md",
+    "MUSE_PROTO.md",
+    "agents.md",
+    "SRC/x.md",
+    ".GitHub/x.md",
+    "tests/notes.md",
+    "experimental/x/README.md",
+    "a.py",
+    "pyproject.toml",
+    "::error::x.md",
+    "docs/::notice::x.md",
+    "##[error]x.md",
+    "docs/a\nsrc/b.md",
+    "docs/a\rb.md",
+    "docs/a\x85b.md",
+    "docs/a\x00b.md",
+    "../x.md",
+    "docs/../src/x.md",
+    "./src/x.md",
+    "/etc/x.md",
+    "docs\\a.md",
+    "docs//a.md",
+    " docs/a.md",
+    "docs/a.md ",
+    "",
+    "docs/",
 ]
-MUST_SKIP = [
-    [f("README.md")],
-    [f("docs/a/b.md")],
-    [f("notes.txt")],
-    [f("docs/img/a.png")],
-    [f("README.md"), f("docs/a/b.md"), f("notes.txt")],
-    [f("docs/b.md", status="renamed", previous_filename="docs/a.md")],
-    [f("Docs/Guide.MD")],
-    [f("pkg/src/readme.md")],
+MUST_SKIP_PATHS = [
+    "README.md",
+    "docs/a/b.md",
+    "notes.txt",
+    "docs/img/a.png",
+    "Docs/Guide.MD",
+    "pkg/src/readme.md",
 ]
 
 
-@pytest.mark.parametrize("files", MUST_RUN)
-def test_these_run_the_macos_shards(files: list) -> None:
-    assert d.docs_only(files, len(files)) is False
+@pytest.mark.parametrize("path", MUST_RUN_PATHS)
+def test_these_paths_run_the_macos_shards(path: str) -> None:
+    assert d.docs_only([e(path)]) is False
+    assert d.docs_only([e("README.md"), e(path)]) is False
 
 
-@pytest.mark.parametrize("files", MUST_SKIP)
-def test_these_skip_the_macos_shards(files: list) -> None:
-    assert d.docs_only(files, len(files)) is True
+@pytest.mark.parametrize("path", MUST_SKIP_PATHS)
+def test_these_paths_skip_the_macos_shards(path: str) -> None:
+    assert d.docs_only([e(path)]) is True
 
 
-def test_a_wrong_or_missing_count_or_a_full_api_page_runs_everything() -> None:
-    files = [f("README.md")]
-    assert d.docs_only(files, 2) is False
-    assert d.docs_only(files, 0) is False
-    assert d.docs_only(files, None) is False
-    many = [f(f"docs/{i}.md") for i in range(d.API_FILE_CAP)]
-    assert d.docs_only(many, len(many)) is False
-    assert d.docs_only(None, 1) is False
-
-
-def test_paginated_output_is_joined_and_garbage_is_refused() -> None:
-    two_pages = json.dumps([f("a.md")]) + json.dumps([f("b.md")]) + "\n"
-    assert d.parse_pages(two_pages) == [f("a.md"), f("b.md")]
-    for bad in ("", "  \n", "not json", '{"message": "Not Found"}', '[{"a": 1}] trailing', "[1]x"):
-        assert d.parse_pages(bad) is None
-
-
-def run_classify(tmp_path: Path, text: str, **env: str) -> tuple[str, str]:
-    files = tmp_path / "files.json"
-    files.write_text(text, encoding="utf-8")
-    out = tmp_path / "out"
-    base = {"EVENT": "pull_request", "FETCH_RC": "0", "GITHUB_OUTPUT": str(out)}
-    proc = subprocess.run(
-        [sys.executable, "-I", str(ROOT / "scripts/ci/docs_only.py"), "classify", str(files)],
-        env={**base, **env},
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=True,
-    )
-    return out.read_text(encoding="utf-8").strip(), proc.stdout
-
-
-def test_classify_end_to_end_writes_the_output(tmp_path: Path) -> None:
-    text = json.dumps([f("README.md"), f("docs/a.md")])
-    assert run_classify(tmp_path, text, PR_CHANGED_FILES="2")[0] == "docs_only=true"
+def test_a_mixed_list_and_an_empty_list_run_everything() -> None:
+    assert d.docs_only([e("docs/a.md"), e("src/b.py")]) is False
+    assert d.docs_only([]) is False
+    assert d.docs_only(None) is False
 
 
 @pytest.mark.parametrize(
-    "env",
+    "entry",
     [
-        {"PR_CHANGED_FILES": "2", "EVENT": "push"},
-        {"PR_CHANGED_FILES": "2", "EVENT": "schedule"},
-        {"PR_CHANGED_FILES": "2", "EVENT": "workflow_dispatch"},
-        {"PR_CHANGED_FILES": "2", "EVENT": ""},
-        {"PR_CHANGED_FILES": "2", "FETCH_RC": "1"},
-        {"PR_CHANGED_FILES": "2", "FETCH_RC": ""},
-        {"PR_CHANGED_FILES": "3"},
-        {"PR_CHANGED_FILES": ""},
-        {"PR_CHANGED_FILES": "two"},
+        e("docs/link.md", old="000000", new="120000", status="A"),  # a symlink
+        e("docs/sub", old="000000", new="160000", status="A"),  # a submodule
+        e("docs/a.md", old="100644", new="120000"),  # a document turned into a link
+        e("docs/a.md", status="T"),  # a type change
+        e("docs/a.md", status="U"),
+        e("docs/a.md", status="R"),
+        e("docs/a.md", status="C"),
+        e("docs/a.md", status=""),
     ],
 )
-def test_classify_runs_everything_when_the_list_or_event_is_doubtful(
-    tmp_path: Path, env: dict[str, str]
-) -> None:
-    text = json.dumps([f("README.md"), f("docs/a.md")])
-    assert run_classify(tmp_path, text, **env)[0] == "docs_only=false"
+def test_links_submodules_and_other_statuses_run_everything(entry: Entry) -> None:
+    assert d.docs_only([entry]) is False
 
 
-def test_classify_with_a_missing_or_garbled_list_runs_everything(tmp_path: Path) -> None:
-    assert run_classify(tmp_path, "oops", PR_CHANGED_FILES="1")[0] == "docs_only=false"
-    out = tmp_path / "out2"
-    proc = subprocess.run(
-        [sys.executable, "-I", str(ROOT / "scripts/ci/docs_only.py"), "classify", "/no/such/file"],
-        env={"EVENT": "pull_request", "FETCH_RC": "0", "PR_CHANGED_FILES": "1"}
-        | {"GITHUB_OUTPUT": str(out)},
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=True,
-    )
-    assert out.read_text(encoding="utf-8").strip() == "docs_only=false", proc.stdout
+def test_added_modified_and_deleted_documents_skip() -> None:
+    entries = [
+        e("docs/a.md", "A", "000000", "100644"),
+        e("docs/b.md", "M"),
+        e("docs/c.md", "D", "100644", "000000"),
+        e("run.txt", "M", "100755", "100755"),
+    ]
+    assert d.docs_only(entries) is True
 
 
-@pytest.mark.parametrize("name", ["::error::x", "##[error]x", "a\n::error::boom", "\r::warning::x"])
-def test_a_hostile_file_name_cannot_start_a_workflow_command_line(
-    tmp_path: Path, name: str
-) -> None:
-    text = json.dumps([f("README.md"), f(name)])
-    result, printed = run_classify(tmp_path, text, PR_CHANGED_FILES="2")
-    assert result == "docs_only=false"
-    for line in printed.splitlines():
-        assert not line.lstrip().startswith(("::", "##["))
-    assert "\r" not in printed and printed.count("\n") == 1
+def raw(*records: tuple[str, str]) -> bytes:
+    return b"".join(f"{meta}\0{path}\0".encode() for meta, path in records)
+
+
+META = ":100644 100644 " + "a" * 40 + " " + "b" * 40 + " M"
+
+
+def test_the_raw_diff_is_parsed_and_malformed_text_is_refused() -> None:
+    assert d.parse_raw(raw((META, "README.md"), (META, "docs/a b.md"))) == [
+        ("100644", "100644", "M", "README.md"),
+        ("100644", "100644", "M", "docs/a b.md"),
+    ]
+    assert d.parse_raw(raw((META, "dir/\nname.md"))) == [("100644", "100644", "M", "dir/\nname.md")]
+    for bad in (
+        b"",
+        b"\0",
+        f"{META}\0".encode(),  # a meta with no path
+        raw(("not a meta", "a.md")),
+        raw((META + " extra", "a.md")),
+        raw((META, "a.md")) + b"stray\0",
+        raw((META, "bad\xff".encode("latin-1").decode("latin-1")))[:-2] + b"\xff\0",
+    ):
+        assert d.parse_raw(bad) is None
+
+
+def test_a_hostile_name_is_printed_escaped_on_one_line() -> None:
+    for name in ("::error::x", "##[error]x", "a\n::error::boom", "\r::warning::x", "a\x1b[31m"):
+        shown = d.first_offender([e("README.md"), e(name)])
+        assert "\n" not in shown and "\r" not in shown and "\x1b" not in shown
+        assert not shown.startswith(("::", "##["))
 
 
 # Every shard result against both verdicts. The aggregate is green in exactly two cases.
@@ -202,27 +179,28 @@ def test_the_aggregate_gate_table(docs: str, shard: str, expected: bool) -> None
 
 def job(name: str) -> str:
     start = CI.index(f"\n  {name}:\n")
-    nxt = CI.find("\n  # ", start + 1)
-    nxt2 = CI.find("\n  test-", start + 1)
-    ends = [i for i in (nxt, nxt2) if i != -1]
+    ends = [i for i in (CI.find("\n  # ", start + 1), CI.find("\n  test-", start + 1)) if i != -1]
     return CI[start : min(ends)] if ends else CI[start:]
 
 
 def test_the_workflow_wiring_is_pinned() -> None:
     docs = job("docs-only")
-    assert "if: github.event_name == 'pull_request'" in docs
-    assert "pull-requests: read" in docs and "persist-credentials: false" in docs
-    assert "${{ github.event.pull_request.changed_files }}" in docs
-    # nothing PR-controlled is interpolated into a shell body: values come through env
-    assert "${{" not in next(x for x in docs.splitlines() if "gh api" in x)
-    assert 'classify "$RUNNER_TEMP/pr-files.json"' in docs
+    assert "    if: github.event_name == 'pull_request'\n" in docs
+    assert "      docs_only: ${{ steps.classify.outputs.docs_only }}\n" in docs
+    assert "          fetch-depth: 2\n          persist-credentials: false\n" in docs
+    assert "          EVENT: ${{ github.event_name }}\n" in docs
+    assert "        run: python3 -I scripts/ci/docs_only.py classify\n" in docs
+    # the list comes from the commit under test, not from the live pull request
+    assert "gh api" not in docs and "pull-requests" not in docs and "pulls/" not in docs
     shard = job("test-macos-shard")
-    assert "needs: docs-only" in shard
+    assert "    needs: docs-only\n" in shard
     assert "!cancelled() && needs.docs-only.outputs.docs_only != 'true'" in shard
     agg = job("test-macos")
-    assert "needs: [docs-only, test-macos-shard]" in agg
-    assert "if: ${{ always() &&" in agg
-    assert "run: python3 -I scripts/ci/docs_only.py gate" in agg
-    assert "needs.docs-only.outputs.docs_only" in agg
-    assert "needs.test-macos-shard.result" in agg
+    assert "    needs: [docs-only, test-macos-shard]\n" in agg
+    assert "    if: ${{ always() &&" in agg
+    # the exact env lines: a `|| 'true'` default on DOCS_ONLY would fail open in a cancelled run
+    assert "          DOCS_ONLY: ${{ needs.docs-only.outputs.docs_only }}\n" in agg
+    assert "          SHARD_RESULT: ${{ needs.test-macos-shard.result }}\n" in agg
+    assert "        run: python3 -I scripts/ci/docs_only.py gate\n" in agg
+    assert agg.count("${{") == 3  # the if line and the two env lines; nothing else is interpolated
     assert 'test "$RESULT" = success' not in CI
