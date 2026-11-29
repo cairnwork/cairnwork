@@ -21,6 +21,11 @@ A source counts when its syntax tree
 - launches a program or a process (``subprocess``, ``pty``, ``multiprocessing``,
   ``asyncio.create_subprocess_*``): the child puts the directory of its script on its own path,
   so a launch of ``pkg/tool.py`` makes ``pkg`` an import root despite ``__init__.py``, or
+- takes a name ``sys_path_names.HELD`` lists (``sys``, ``os``, ``posix``, ``subprocess``,
+  ``ctypes``, ``pickle`` ...), leading underscores aside, from another module by any ``from``
+  import or as an attribute (``from random import _os as o``, ``logging.os``): that module may
+  hold sys or os under it. A name of ``sys_path_names.DYNAMIC_NAMES`` / ``DYNAMIC_ATTRS`` taken by
+  ``from`` import counts too, or
 - starts a program (``os.system``, ``os.popen``, ``os.exec*``, ``os.spawn*``,
   ``os.posix_spawn*``, ``run_process``, ``open_process``, also by ``from`` import), or uses ``os``
   as a value (``o = os``, ``f(os)``), or writes ``os.environ`` (a store, ``update``,
@@ -28,8 +33,10 @@ A source counts when its syntax tree
 - cannot be parsed and ``sys_path_scan`` cannot rule it out (its word and name search then
   decides, as before, so an unreadable file is never trusted).
 
-Comments and docstrings never count. Names built at run time beyond the ones listed are not
-followed, as in ``sys_path_scan``: this is not meant to resist code written to go unseen.
+Comments and docstrings never count. ``HELD_IF_IMPORTED`` (``config``, ``types``, ``mock``,
+``util``) is not followed: those names are too common in honest code. Names built at run time
+beyond the ones listed are not followed, as in ``sys_path_scan``: this is not meant to resist
+code written to go unseen.
 """
 
 from __future__ import annotations
@@ -37,7 +44,7 @@ from __future__ import annotations
 import ast
 import warnings
 
-from cairnwork.sys_path_names import SAFE_SYS
+from cairnwork.sys_path_names import DYNAMIC_ATTRS, DYNAMIC_NAMES, HELD, SAFE_SYS
 from cairnwork.sys_path_scan import scan_sys_path_blob
 
 _OS = frozenset({"os", "posix", "nt"})
@@ -128,8 +135,16 @@ def _imports(node: ast.Import, sys_names: set[str], os_names: set[str]) -> bool:
     return False
 
 
+def _held(name: str) -> bool:
+    """Whether ``name`` is one ``sys_path_names.HELD`` lists, leading underscores aside: another
+    module may hold sys, os or an import-system module under it (``logging.os``, ``random._os``)."""
+    return name.lstrip("_") in HELD
+
+
 def _imports_from(node: ast.ImportFrom) -> bool:
     names = [alias.name for alias in node.names]
+    if any(_held(name) or name in DYNAMIC_NAMES | DYNAMIC_ATTRS for name in names):
+        return True  # ``from random import _os as o``, ``from logging import sys as s``
     if node.level == 0 and node.module == "sys":
         return any(name not in SAFE_SYS for name in names)
     if node.level == 0 and node.module in _OS:
@@ -189,7 +204,7 @@ def _signal(
             return True
         return node.id in sys_names | os_names and id(node) not in safe
     if isinstance(node, ast.Attribute):
-        if node.attr in _ATTRS or "syspath" in node.attr.casefold():
+        if node.attr in _ATTRS or _held(node.attr) or "syspath" in node.attr.casefold():
             return True
         if _named(node.value, os_names) and _starts_programs(node.attr):
             return True
