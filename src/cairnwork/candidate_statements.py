@@ -25,8 +25,9 @@ is one of the words. Every other word keeps the substring match, on the code and
 that can act (#1954): a docstring or bare string statement names nothing; a string that is a
 comparison operand or an assignment value, or plain prose (blanks, no code punctuation, no import
 statement), is not matched for substring words unless it holds a dotted one (``sys.modules``).
-Whole-word strings, string arguments and string-built names stay hot. A read of ``self.__dict__``
-or ``cls.__dict__`` is no hit when the file never rebinds the name and the read is not a receiver.
+Whole-word strings, every string inside a call's arguments and string-built names stay hot. A read
+of ``self.__dict__`` or ``cls.__dict__`` is no hit only in a method (a def directly inside a class)
+that the file only ever calls as ``x.f()`` with nothing passed, so ``self`` cannot be a module.
 """
 
 from __future__ import annotations
@@ -38,7 +39,7 @@ from collections import Counter
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 
-from cairnwork.candidate_statement_text import bare_strings, has_word, sub_hit
+from cairnwork.candidate_statement_text import bare_strings, has_word, own_dict_loads, sub_hit
 
 _BLOCKS = ("body", "orelse", "finalbody", "handlers", "cases")
 _DEFS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
@@ -64,11 +65,11 @@ class _Words:
     sub: tuple[bytes, ...]
     exact: frozenset[str]
     safe: Mapping[str, str]
-    own: frozenset[str] = frozenset()  # self/cls names whose __dict__ read is no hit
+    own: frozenset[int] = frozenset()  # ids of vetted self/cls __dict__ loads (no hit)
 
     @classmethod
     def make(
-        cls, words: tuple[bytes, ...], safe: Mapping[str, str], own: frozenset[str] = frozenset()
+        cls, words: tuple[bytes, ...], safe: Mapping[str, str], own: frozenset[int] = frozenset()
     ) -> _Words:
         names = [word.decode() for word in words]
         return cls(
@@ -119,7 +120,7 @@ def _hot_statements(
     try:
         tree = ast.parse(data)
         safe = _safe_roots(tree, shadowed)
-        own = _own_names(tree)
+        own = own_dict_loads(tree, _own_names(tree))
         hot_names = _hot_defs(tree, _Words.make(reach, safe, own))
         found: Counter[Key] = Counter()
         hot: set[Key] = set()

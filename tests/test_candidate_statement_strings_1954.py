@@ -47,13 +47,10 @@ def _verdict(tmp_path, base_extra, added):
 HONEST = [
     # S1: docstring text that merely contains a word
     ("", 'def g(x):\n    """executable-safe helper"""\n    return x\n'),
-    # S4: a prose string, as a return value, an assignment, a call argument and an f-string
+    # S4: a prose string as a return value or an assignment (never as a call argument)
     ("", 'def g(x):\n    return "discovered %d" % x\n'),
     ("", 'msg = "discovered %d"\n'),
-    ("", 'def g(n):\n    log.info("discovered %d", n)\n'),
-    ("", 'def g(n):\n    print(f"discovered {n} items")\n'),
     # S11
-    ("", 'def g(n):\n    raise ValueError("setenv failed for %s" % n)\n'),
     ("", 'err = "setenv failed"\n'),
     # S6: a bare name compared with or assigned
     ("", 'kind = "builtins"\n'),
@@ -107,6 +104,42 @@ ATTACKS = [
     ("", "def g(s):\n    s.append(b'cache.pickle')\n"),
     ("", "T = 'x/exec'\n"),
     ("", "log = 'failed to compile the rules'\n"),
+    # a string handed to a call stays hot even when it reads like prose (#1954 review)
+    ("", 'def g():\n    log.info("importlib is loaded")\n'),
+    ("", 'def g(n):\n    log.info(msg="importlib is loaded")\n'),
+    # self.__dict__ handed out by a method or function is the module dict when called with sys
+    ("import sys\n", 'def f(self):\n    return self.__dict__\n\nf(sys)["modules"]["x"] = m\n'),
+    ("import sys\n", "def f(self):\n    return dict(self.__dict__)\n\nf(sys)\n"),
+    (
+        "import sys\n",
+        'class K:\n    def f(self):\n        return self.__dict__\n\nK.f(sys)["m"] = 1\n',
+    ),
+    (
+        "import sys\n",
+        "class K:\n    def f(self):\n        return self.__dict__\n\nh = K.f\nh(sys)\n",
+    ),
+    (
+        "import sys\n",
+        "class K:\n    def f(self):\n        return self.__dict__\n\nmap(K.f, [sys])\n",
+    ),
+    (
+        "import sys\n",
+        'class K:\n    def f(self):\n        return self.__dict__\n\ngetattr(K, "f")(sys)\n',
+    ),
+    (
+        "import sys\n",
+        "class K:\n    @staticmethod\n    def f(self):\n        return self.__dict__\n\nK.f(sys)\n",
+    ),
+    (
+        "import sys\n",
+        "class K:\n    def f(self, o):\n        return self.__dict__\n\nK.f(sys, 1)\n",
+    ),
+    (
+        "",
+        "class K:\n    def f(self):\n        def inner(self):\n"
+        "            return self.__dict__\n        return inner\n",
+    ),
+    ("", "def f(self):\n    return dict(self.__dict__)\n"),
     # an own __dict__ pass does not cover a store, another receiver, or builtins
     ("", "class K:\n    def g(self, o):\n        self.__dict__ = o\n"),
     ("", "class K:\n    def g(self, o):\n        self.__dict__.update(o)\n"),
@@ -119,6 +152,9 @@ ATTACKS = [
 ]
 
 PINNED = [
+    ("", 'def g(n):\n    log.info("discovered %d", n)\n'),  # S4 as a call argument
+    ("", 'def g(n):\n    print(f"discovered {n} items")\n'),  # S4 as an f-string argument
+    ("", 'def g(n):\n    raise ValueError("setenv failed for %s" % n)\n'),  # S11 as an argument
     ("", "p = compile_pattern(x)\n"),  # S2
     ("", "d = obj.get_vars()\n"),  # S8
     ("", "v = cfg.globals_cfg\n"),  # S9
@@ -139,5 +175,5 @@ def test_machinery_in_code_or_as_a_target_string_stays_refused(tmp_path, base_ex
 
 
 @pytest.mark.parametrize(("base_extra", "added"), PINNED)
-def test_whole_word_names_stay_refused_as_pinned_by_1779(tmp_path, base_extra, added):
+def test_honest_looking_edits_that_stay_refused_by_design(tmp_path, base_extra, added):
     assert _verdict(tmp_path, base_extra, added) == BLOCKED
