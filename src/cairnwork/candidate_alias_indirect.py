@@ -18,6 +18,8 @@ LOADER_PREFIX = "\0loader:"
 IMPORTED_PREFIX = "\0imported:"
 STAR_PREFIX = "\0star_writer:"
 PATH_CLASS_PREFIX = "\0pathlib_class:"
+BENIGN_PREFIX = "\0benign_ref:"
+_READ_MODES = frozenset({"r", "rb", "rt", "rU"})
 PATH_CLASSES = frozenset({"Path", "PurePath", "PosixPath", "WindowsPath"})
 
 WRITER_ATTRS = frozenset(
@@ -81,7 +83,51 @@ def imported_writer_names(tree: ast.Module) -> frozenset[str]:
             elif alias.name in _LOADERS and node.module in {"importlib", "builtins"}:
                 names.add(LOADER_PREFIX + bound)
     _follow_path_class_aliases(tree, names)
+    names.update(_benign_references(tree))
     return frozenset(names)
+
+
+def _position(node: ast.AST) -> str:
+    return f"{getattr(node, 'lineno', 0)}:{getattr(node, 'col_offset', 0)}"
+
+
+def _reads_only(call: ast.Call, name: str) -> bool:
+    """``r('f', 'r')``: a call of the bound name with an explicit literal read mode."""
+    mode = call.args[1] if len(call.args) > 1 else None
+    return (
+        isinstance(call.func, ast.Name)
+        and call.func.id == name
+        and not call.keywords
+        and not any(isinstance(a, ast.Starred) for a in call.args)
+        and isinstance(mode, ast.Constant)
+        and mode.value in _READ_MODES
+    )
+
+
+def _benign_references(tree: ast.AST) -> set[str]:
+    """``orig = Path.write_text`` that nothing uses, and ``r = io.open`` only ever called with a
+    literal read mode: a bare reference that cannot write. Judged over the whole module, keyed by
+    the position of the attribute. Any other use of the name keeps the value refusal."""
+    nodes = list(ast.walk(tree))
+    marks: set[str] = set()
+    for node in nodes:
+        if not (
+            isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+            and isinstance(node.value, ast.Attribute)
+            and node.value.attr in WRITER_ATTRS | {"open"}
+        ):
+            continue
+        name = node.targets[0].id
+        stores = [n for n in nodes if isinstance(n, ast.Name) and n.id == name]
+        if sum(isinstance(n.ctx, ast.Store) for n in stores) != 1:
+            continue
+        loads = {id(n) for n in stores if isinstance(n.ctx, ast.Load)}
+        calls = [n for n in nodes if isinstance(n, ast.Call) and _reads_only(n, name)]
+        if not loads or (node.value.attr == "open" and loads == {id(c.func) for c in calls}):
+            marks.add(BENIGN_PREFIX + _position(node.value))
+    return marks
 
 
 def _is_path_class_value(node: ast.AST, names: set[str]) -> bool:
@@ -183,6 +229,8 @@ def _writer_value(node: ast.AST, modules: dict[str, str], names: frozenset[str])
     if isinstance(node, ast.Name):
         return isinstance(node.ctx, ast.Load) and node.id in names
     if not isinstance(node, ast.Attribute) or not isinstance(node.ctx, ast.Load):
+        return False
+    if BENIGN_PREFIX + _position(node) in names:
         return False
     if node.attr in _LOADERS or (
         node.attr == "__dict__" and _module_name(node.value, modules, names)

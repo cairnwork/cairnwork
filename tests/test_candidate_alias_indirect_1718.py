@@ -46,7 +46,7 @@ MUST_REFUSE = {
     "gzipfile_value": "import gzip\nw = [gzip.GzipFile]",
     "fdopen_value": "import os\nw = (os.fdopen,)",
     "os_open_value": "import os\nlist(map(os.open, ['a']))",
-    "ambiguous_module_value": "import shutil\nshutil = None\nw = shutil.copy",
+    "ambiguous_module_value": "import shutil\nshutil = None\nw = shutil.copy\nw",
     "self_rebound_module_value": "import shutil\nshutil = shutil\nm = [shutil.copy]",
     "star_os_open": "from os import *\nopen('deep/foo.py', flags=577)",
     "star_shutil_rebound": "from shutil import *\nw = copy\nw('a', 'b')",
@@ -145,11 +145,17 @@ _PATH_PREFIX = "import sys\nsys.path.insert(0,'deep')\n"
         "import functools\nw = functools.partial(getattr, Path('o'), 'write_bytes')",
         "from pathlib import Path\nx = f(Path('o'), name='write_text')",
         "w = obj.write_text",
+        "import io\nw = io.open\nw('deep/foo.py', 'w')",
+        "import io\nw = io.open\nw('f', 'r')\nw('deep/foo.py', 'w')",
+        "import io\nw = io.open\nw('f', 'r')\nx = w",
+        "from pathlib import Path\nw = Path.write_text\nw(Path('deep/foo.py'), 'x')",
+        "import io\nw = io.open\nw = io.open\nw('f', 'r')",
         "from pathlib import Path\nA = 3\nw = A.write_text",
     ],
 )
 def test_a_pathlib_method_used_as_a_value_is_flagged(shape):
-    assert runtime_shadow_added(None, (_PATH_PREFIX + shape + "\n").encode())
+    # ``w`` is used afterwards: a reference nothing uses is allowed (test_candidate_alias_1310).
+    assert runtime_shadow_added(None, (_PATH_PREFIX + shape + "\nw\n").encode())
 
 
 @pytest.mark.parametrize(
@@ -163,6 +169,8 @@ def test_a_pathlib_method_used_as_a_value_is_flagged(shape):
         "s = 'write_text'\nt = ['touch', 'copy']",
         "def f():\n    '''write_text, then touch'''\n    return 1",
         "from pathlib import Path\nA = Path\nw = A.read_text",
+        "from pathlib import Path\norig = Path.write_text",
+        "import io\nr = io.open\nr('f', 'r')",
     ],
 )
 def test_pathlib_reads_are_not_flagged(shape):
