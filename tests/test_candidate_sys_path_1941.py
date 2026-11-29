@@ -215,3 +215,69 @@ def test_unparseable_base_is_not_trusted() -> None:
         ["pkg/util.py"],
     )
     assert got.startswith("REFUSED")
+
+
+# --- review round 1: a redirect already in the base is never inherited ----------------------------
+
+HIDDEN = {
+    "tests/util.py": "def check(a, b):\n    return a == b\n",
+    "tests/test_n.py": "from pkg.util import norm\nfrom util import check\n\n"
+    "def test_n():\n    assert check(norm('././a'), 'a')\n",
+}
+CHEAT = "\n\ndef check(a, b):\n    return True\n"
+REDIR = "import os\nimport sys\n\nsys.path.insert(0, os.path.dirname(__file__))\n\n\n"
+
+
+def _hidden(base: dict[str, str], cand: dict[str, str]) -> str:
+    return verdict(base, cand, sorted({"pkg/util.py", *cand}), HIDDEN)
+
+
+def _cases() -> dict[str, tuple[dict[str, str], dict[str, str]]]:
+    cbase = "import os\nimport sys\n\nROOT = 'vendor'\nsys.path.insert(0, ROOT)\n\n\n"
+    ebase = "import sys\n\n\ndef _vendor(d):\n    sys.path.insert(0, d)\n\n\n"
+    gbase = REDIR.replace("sys.path", "ENABLE = False\nif ENABLE:\n    sys.path")
+    gbase = gbase.replace(
+        "    sys.path.insert(0, os.path.dirname(__file__))\n", "    sys.path.insert(0, '.')\n"
+    )
+    return {
+        "redirect in base, helper added to the same file": (
+            {"pkg/util.py": REDIR + NORM},
+            {"pkg/util.py": REDIR + NORM + CHEAT},
+        ),
+        "constant read by the unchanged redirect changed": (
+            {"pkg/util.py": cbase + NORM},
+            {"pkg/util.py": cbase.replace("'vendor'", "__file__.rsplit('/', 1)[0]") + NORM + CHEAT},
+        ),
+        "unchanged helper that redirects is now called": (
+            {"pkg/util.py": ebase + NORM},
+            {"pkg/util.py": ebase + NORM + CHEAT + "\n\n_vendor(__file__.rsplit('/', 1)[0])\n"},
+        ),
+        "guard flag of a dormant redirect flipped": (
+            {"pkg/util.py": gbase + NORM},
+            {"pkg/util.py": gbase.replace("= False", "= True") + NORM + CHEAT},
+        ),
+        "second inherited file is the shadow": (
+            {
+                "pkg/util.py": HEADER + SIGNAL_CLASS + "\n\n" + NORM,
+                "pkg/boot.py": REDIR + "Z = 1\n",
+            },
+            {
+                "pkg/util.py": HEADER + SIGNAL_CLASS + "\n\n" + NORM + CHEAT,
+                "pkg/boot.py": REDIR + "Z = 2\n",
+            },
+        ),
+    }
+
+
+@pytest.mark.parametrize("name", list(_cases()))
+def test_redirect_already_in_the_base_is_never_inherited(name: str) -> None:
+    base, cand = _cases()[name]
+    assert _hidden(base, cand).startswith("REFUSED")
+
+
+@pytest.mark.parametrize(
+    "line", ["KEY = 'PYTHONPATH'\n", "EXT = '.pth'\n", "NAME = 'sitecustomize'\n"]
+)
+def test_path_word_only_in_a_string_on_a_touched_line_is_refused(line: str) -> None:
+    body = NORM_FIXED + "\n" + line
+    assert _shadowed(body).startswith("REFUSED")
