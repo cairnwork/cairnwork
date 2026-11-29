@@ -69,3 +69,19 @@ def test_an_oserror_without_a_reason_is_still_named(tmp_path, monkeypatch):
     monkeypatch.setattr(intake_module.present, "is_dir", boom)
     with pytest.raises(IntakeRefused, match=r"BAD_STATE.*cannot look for the state directory"):
         Intake(tmp_path).in_flight()
+
+
+def test_the_path_and_the_reason_in_a_refusal_are_shown_not_raw(tmp_path, monkeypatch):
+    from cairnwork import intake as intake_module
+
+    def boom(path):
+        raise OSError(5, "bad\n::error::reason")
+
+    monkeypatch.setattr(intake_module.present, "is_dir", boom)
+    with pytest.raises(IntakeRefused) as unreadable:
+        intake_module.require_dir(tmp_path / "x\n::error::path", "BAD_CONFIG", "mirror")
+    assert "\n" not in str(unreadable.value)
+    monkeypatch.undo()
+    with pytest.raises(IntakeRefused) as absent:
+        intake_module.require_dir(tmp_path / "gone\n::error::path", "BAD_CONFIG", "mirror")
+    assert "\n" not in str(absent.value)

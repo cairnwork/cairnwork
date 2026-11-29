@@ -79,10 +79,10 @@ def require_dir(path: Any, code: str, what: str) -> None:
         found = present.is_dir(path)
     except OSError as exc:
         raise IntakeRefused(
-            code, f"cannot look for the {what} {path}: {exc.strerror or exc}"
+            code, f"cannot look for the {what} {shown(str(path))}: {shown(exc.strerror or exc)}"
         ) from exc
     if not found:
-        raise IntakeRefused(code, f"{what} {path} does not exist")
+        raise IntakeRefused(code, f"{what} {shown(str(path))} does not exist")
 
 
 @dataclass(frozen=True)
