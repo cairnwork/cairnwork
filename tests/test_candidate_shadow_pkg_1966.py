@@ -12,7 +12,7 @@ from cairnwork import candidate_shadow
 from cairnwork.candidate_sys_path import refuse_new_sys_path_mutation
 from cairnwork.workspace import CandidateRejected
 
-TEST = "import html\n\n\ndef test_x():\n    assert html\n"
+TEST = "import pkg\n\n\ndef test_x():\n    assert pkg\n"
 BODY = "X = 1\n"
 ENV = {
     "GIT_AUTHOR_NAME": "t",
@@ -71,10 +71,18 @@ def _gate(tmp_path: Path, base: dict, cand: dict) -> str:
     return ""
 
 
+def root_names():
+    from cairnwork import candidate_stdlib_root
+
+    return candidate_stdlib_root._NAMES
+
+
 def _shadow(tmp_path: Path, base: dict, cand: dict, kind: str = "ADD") -> str | None:
     repo, first, last = _commits(tmp_path, base, cand)
     changed = {p: kind for p in cand}
-    return candidate_shadow.find_shadow_file(repo, last, changed=changed, base_commit=first)
+    return candidate_shadow.find_shadow_file(
+        repo, last, changed=changed, base_commit=first, exempt_names=root_names()
+    )
 
 
 # must-pass: the shadow check does not name a module of a regular package
@@ -194,3 +202,85 @@ def test_unicode_lookalike_names_are_not_exempt():
     for added in ("pkg/hтml.py", "pкg/html.py", "pkg/htKml.py"):
         modes = {added: 0o100644, "pkg/__init__.py": 0o100644}
         assert not packaged_submodule(added, modes, {"pkg"}, {"html"})
+
+
+# a test run with the package directory as working directory resolves a bare import to the file
+PROBES = {
+    "import-html": "import html\n\n\ndef test_p():\n    assert html\n",
+    "from-import": "from html import escape\n\n\ndef test_p():\n    assert escape\n",
+    "dotted-import": "import html.parser\n\n\ndef test_p():\n    assert html\n",
+    "importlib": "import importlib\n\n\ndef test_p():\n    importlib.import_module('html')\n",
+    "dynamic-name": "def test_p(n):\n    __import__(n)\n",
+}
+
+
+@pytest.mark.parametrize("probe", sorted(PROBES))
+def test_stdlib_name_imported_anywhere_in_the_tree_is_not_exempt(tmp_path, probe):
+    base = {**BASE_PKG, "pkg/test_probe.py": PROBES[probe]}
+    assert _shadow(tmp_path, base, {"pkg/html.py": BODY}) == "pkg/html.py"
+
+
+def test_import_in_a_non_test_module_is_not_exempt(tmp_path):
+    base = {**BASE_PKG, "pkg/util.py": "import html\n"}
+    assert _shadow(tmp_path, base, {"pkg/html.py": BODY}) == "pkg/html.py"
+
+
+def test_import_of_another_stdlib_name_keeps_the_exemption(tmp_path):
+    base = {**BASE_PKG, "pkg/test_probe.py": PROBES["import-html"]}
+    assert _shadow(tmp_path, base, {"pkg/json.py": BODY}) is None
+
+
+def test_cwd_inside_package_resolves_to_the_candidate_file(tmp_path):
+    """Evidence for the guard: from the repository root the standard library wins, from the
+    package directory the candidate file does."""
+    import sys
+
+    pkg = tmp_path / "pkg"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("")
+    (pkg / "html.py").write_text(BODY)
+    code = "import html; print(html.__file__)"
+
+    def run(cwd):
+        done = subprocess.run(
+            [sys.executable, "-c", code], cwd=cwd, capture_output=True, text=True, timeout=60
+        )
+        return done.stdout
+
+    assert "pkg" not in run(tmp_path)
+    assert run(pkg).strip().endswith("html.py") and str(pkg) in run(pkg)
+
+
+# names only the running interpreter lists (not the fixed list that backs the check) stay refused
+@pytest.mark.parametrize(
+    "name", ["_compression", "_crypt", "_msi", "_sha256", "_sha512", "_bootsubprocess"]
+)
+@pytest.mark.parametrize("kind", ["ADD", "MODIFY"])
+def test_names_outside_the_fixed_list_are_never_exempt(tmp_path, monkeypatch, name, kind):
+    from cairnwork import candidate_shadow as shadow
+    from cairnwork import candidate_stdlib_root as root
+
+    monkeypatch.setattr(root, "_NAMES", root._NAMES - {name})  # as on an interpreter lacking it
+    monkeypatch.setattr(shadow.sys, "stdlib_module_names", frozenset({name}), raising=False)
+    path = f"pkg/{name}.py"
+    base = dict(BASE_PKG)
+    if kind == "MODIFY":
+        base[path] = "X = 0\n"
+    assert _shadow(tmp_path, base, {path: BODY}, kind) == path
+
+
+def test_every_exempt_name_is_on_the_fixed_list():
+    from cairnwork.candidate_pkg_submodule import pkg_exempt
+    from cairnwork.candidate_stdlib_root import _NAMES
+
+    modes = {"pkg/_compression.py": 0o100644, "pkg/__init__.py": 0o100644}
+    assert "_compression" not in _NAMES  # the known gap (#1966 review), judged elsewhere
+    assert not pkg_exempt("pkg/_compression.py", modes, {"pkg"}, {"_compression"}, set(), _NAMES)
+
+
+def test_no_fixed_list_means_no_exemption(tmp_path):
+    repo, first, last = _commits(tmp_path, BASE_PKG, {"pkg/html.py": BODY})
+    got = candidate_shadow.find_shadow_file(
+        repo, last, changed={"pkg/html.py": "ADD"}, base_commit=first
+    )
+    assert got == "pkg/html.py"

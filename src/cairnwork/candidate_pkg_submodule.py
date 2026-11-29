@@ -58,3 +58,28 @@ def packaged_submodule(
         if pkg not in base_init_dirs or modes.get(f"{pkg}/__init__.py") not in _REGULAR:
             return False
     return True
+
+
+def pkg_exempt(
+    path: str,
+    modes: Mapping[str, int],
+    base_init_dirs: Collection[str],
+    always: Collection[str],
+    imported: Collection[str],
+    fixed_names: Collection[str] = (),
+) -> bool:
+    """Whether the shadow check may skip ``path`` (#1966): a package module whose name is on the
+    shadow list and also in ``fixed_names`` (``candidate_stdlib_root._NAMES``, the fixed list that
+    backs this check when a path signal exists; a name only the running interpreter lists stays
+    refused, and no list means no exemption), and that no source file imports, because a run with
+    the package directory as working directory would resolve a bare import to the file. A path
+    signal anywhere in the tree is refused by ``candidate_stdlib_root`` itself."""
+    from cairnwork.test_commit_paths import _keys
+
+    name = path.rsplit("/", 1)[-1][:-3]
+    keys = set(_keys(name))
+    if not keys & set(always) or name not in fixed_names:
+        return False
+    if keys & set(imported) or "*" in imported:
+        return False
+    return packaged_submodule(path, modes, base_init_dirs, always)

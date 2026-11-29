@@ -43,6 +43,7 @@ import subprocess
 from collections.abc import Iterable
 from pathlib import Path
 
+from cairnwork import candidate_stdlib_root
 from cairnwork.candidate_alias import (
     alias_machinery_changed,
     frozen_search_path_change,
@@ -195,7 +196,14 @@ def refuse_new_sys_path_mutation(
                         f"{path!r}: writes a file and edits the import path in the same change "
                         "(a shadow module can be created at run time)",
                     )
-                shadow = find_shadow_file(repo, candidate, test_commit, changed, base_commit=base)
+                shadow = find_shadow_file(
+                    repo,
+                    candidate,
+                    test_commit,
+                    changed,
+                    base,
+                    exempt_names=candidate_stdlib_root._NAMES,
+                )
                 if shadow:
                     raise CandidateRejected(
                         "CANDIDATE_SYS_PATH_MUTATION",

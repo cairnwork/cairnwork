@@ -11,7 +11,7 @@ from importlib.machinery import all_suffixes
 from pathlib import Path
 
 from cairnwork import git_read_cap as cap
-from cairnwork.candidate_pkg_submodule import packaged_submodule
+from cairnwork.candidate_pkg_submodule import pkg_exempt
 from cairnwork.candidate_recognise import recognised_test_imports
 from cairnwork.candidate_recognise_names import base_roots_from_tree
 from cairnwork.git_read_cap import read_git_bytes
@@ -31,6 +31,7 @@ def find_shadow_file(
     test_commit: str | None = None,
     changed: dict[str, str] | None = None,
     base_commit: str | None = None,
+    exempt_names: frozenset[str] = frozenset(),
 ) -> str | None:
     """Return the first changed nested file that can shadow an imported module.
 
@@ -38,9 +39,7 @@ def find_shadow_file(
     import calls in test files. Added, duplicate, or uniquely named modules outside import roots
     may shadow imports; existing packages and import roots are handled by ``_is_shadow``.
     Source-loader residuals are documented in ``candidate_sys_path.py``."""
-    commits = tuple(
-        dict.fromkeys((candidate,) if test_commit is None else (candidate, test_commit))
-    )
+    commits = tuple(dict.fromkeys((candidate, candidate if test_commit is None else test_commit)))
     always = {key for name in (*sys.stdlib_module_names, *_ALWAYS_SHADOW) for key in _keys(name)}
     changed = changed or {}
     base_roots = _base_roots(repo, base_commit)
@@ -96,14 +95,9 @@ def find_shadow_file(
         for p in paths
         if p.rsplit("/", 1)[-1] == "__init__.py" and changed.get(p) != "ADD"
     }
-    modes = {path: mode for mode, _, _, path in trees[candidate]}
+    exempt = ({t[3]: t[0] for t in trees[candidate]}, init_dirs, always, imported, exempt_names)
     for path in sorted(changed):
-        module = _module_name(path)
-        if (  # pkg/html.py is pkg.html: a stdlib name inside a regular package is no shadow (#1966)
-            module
-            and set(_keys(module)) & always
-            and packaged_submodule(path, modes, init_dirs, always)
-        ):
+        if pkg_exempt(path, *exempt):  # pkg/html.py is pkg.html
             continue
         if _is_shadow(
             path, changed, always, imported, counts, init_dirs, importer_dirs, top_importers
