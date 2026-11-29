@@ -237,7 +237,9 @@ class _Base:
                 stem = "__init__" if is_init_file(parts[-1]) else name
                 key = tuple(parts[:-1]) if stem == "__init__" else (*parts[:-1], name)
                 self.folded.update((root, f) for f in _fold(key))
-                if path in regular and parts[-1] in {stem + suffix for suffix in suffixes}:
+                # only an exact entry wins (the exemption): the widened match grants nothing
+                exact = not root or path.casefold().startswith(f"{root}/".casefold())
+                if exact and path in regular and parts[-1] in {stem + s for s in suffixes}:
                     self.exact.setdefault((root, key), set()).add(path)
 
     def elsewhere(self, root: str, parts: tuple[str, ...]) -> bool:

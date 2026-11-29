@@ -46,3 +46,19 @@ def test_base_entry_under_another_root_matches_normalization_only(
         [f"other/{listed}/__init__.py"], ("src", "other"), keys, set(), {}, frozenset(), tmp_path
     )
     assert base.elsewhere("src", (chain,)) is expected
+
+
+def test_nfd_spelled_base_directory_does_not_make_a_module_concrete(tmp_path, monkeypatch):
+    """concrete() is an exemption: it keeps the old exact-root match (wider would refuse less)."""
+    monkeypatch.setattr(ns, "opens_its_path", lambda *_: False)
+    path = "src/e\u0301/mod.py"
+    base = ns._Base(
+        [path],
+        ("src/\u00e9",),
+        set(ns._keys("mod")),
+        set(),
+        {path: "100644"},
+        frozenset({".py"}),
+        tmp_path,
+    )
+    assert not base.concrete("src/\u00e9", ("mod",))
