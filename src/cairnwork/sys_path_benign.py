@@ -88,15 +88,57 @@ def _evaluates(node: ast.AST) -> bool:
     return isinstance(node, ast.keyword) and node.arg == "eval_str"
 
 
+def _class_scoped_imports(root: ast.AST) -> set[int]:
+    """ids of ``Import`` nodes whose nearest enclosing scope is a class body: they bind a class
+    attribute (``C.inspect``), which no ``Name`` load shows."""
+    found: set[int] = set()
+    stack: list[tuple[ast.AST, bool]] = [(root, False)]
+    while stack:
+        node, in_class = stack.pop()
+        if isinstance(node, ast.Import) and in_class:
+            found.add(id(node))
+        scope = isinstance(node, ast.ClassDef) or (
+            in_class and not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda))
+        )
+        stack.extend((child, scope) for child in ast.iter_child_nodes(node))
+    return found
+
+
+def free_names(tree: ast.AST) -> bool:
+    """Whether the file loads ``inspect`` or ``types`` without binding the name anywhere (a star
+    import may have brought it in), as main does for a free ``sys``/``os``."""
+    loaded: set[str] = set()
+    bound: set[str] = set()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Name):
+            (loaded if isinstance(n.ctx, ast.Load) else bound).add(n.id)
+        elif isinstance(n, ast.alias):
+            bound.add((n.asname or n.name).partition(".")[0])
+        elif isinstance(n, ast.arg):
+            bound.add(n.arg)
+        elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            bound.add(n.name)
+        elif isinstance(n, (ast.Global, ast.Nonlocal)):
+            bound.update(n.names)
+        elif isinstance(n, ast.ExceptHandler) and n.name:
+            bound.add(n.name)
+        elif isinstance(n, (ast.MatchAs, ast.MatchStar)) and n.name:
+            bound.add(n.name)
+        elif isinstance(n, ast.MatchMapping) and n.rest:
+            bound.add(n.rest)
+    return bool((loaded & SAFE_ATTRS.keys()) - bound)
+
+
 def benign_imports(tree: ast.AST) -> set[int]:
     """ids of the bare ``import inspect`` / ``import types`` nodes that only read SAFE_ATTRS."""
     nodes = list(ast.walk(tree))  # iterative: a deeply nested source cannot recurse
+    class_scoped = _class_scoped_imports(tree)
     candidates = {
         a.name: id(n)
         for n in nodes
         if isinstance(n, ast.Import) and len(n.names) == 1
         for a in n.names
-        if a.asname is None and a.name in SAFE_ATTRS
+        if a.asname is None and a.name in SAFE_ATTRS and id(n) not in class_scoped
     }
     bad: set[str] = set()
     ok_loads: set[int] = set()  # Name loads that are the receiver of a safe attribute read

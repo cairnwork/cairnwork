@@ -61,7 +61,7 @@ import warnings
 from pathlib import Path
 
 from cairnwork.gitcmd import GitCommandError, run_git, run_git_bytes
-from cairnwork.sys_path_benign import benign_imports, is_import_module
+from cairnwork.sys_path_benign import benign_imports, free_names, is_import_module
 from cairnwork.sys_path_names import (
     DYNAMIC_ATTRS,
     DYNAMIC_NAMES,
@@ -242,7 +242,9 @@ def _uses_import_system(tree: ast.AST) -> bool:
     nodes = list(ast.walk(tree))
     sys_names, os_names, modules, roots = {"sys"}, set(_OS_MODULES), set(), set()
     from_modules = set()  # names a ``from`` import binds that are spelled like a module
-    runners, plain = Runners(), benign_imports(tree)  # entry points; bare inspect/types (#1966)
+    if free_names(tree):  # a star import may bring in ``inspect``/``types`` (#1966)
+        return True
+    runners, plain = Runners(), benign_imports(tree)  # entry points; bare inspect/types
     for node in nodes:
         if id(node) not in plain and _dynamic(node):
             return True

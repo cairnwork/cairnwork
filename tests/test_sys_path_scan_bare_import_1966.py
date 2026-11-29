@@ -31,6 +31,10 @@ PASSES = {
     ),
     "arity_len": "import inspect\n\ndef a(f):\n    return len(inspect.signature(f).parameters)\n",
     "ret_annotation": "import inspect\n\nr = inspect.signature(f).return_annotation\n",
+    "pass_helper": "import inspect\n",
+    "pass_func_import": "def a(f):\n    import inspect\n    return inspect.signature(f).parameters\n",
+    "pass_annotation": "import inspect\ndef g(x: 'int'): pass\na = inspect.signature(g).parameters['x'].annotation\n",
+    "pass_methodtype": "import types\nm = types.MethodType(len, 1)\n",
     "both": "import inspect\nimport types\n\nt = types.MethodType\ns = inspect.Parameter\n",
 }
 BLOCKS = {
@@ -132,6 +136,31 @@ BLOCKS = {
     "b_match": "import inspect\nmatch x:\n    case inspect:\n        pass\ninspect.isclass(1)\n",
     "b_mapping": "import inspect\nmatch x:\n    case {**inspect}:\n        pass\ninspect.isclass(1)\n",
     "b_sig_kw": "import inspect\nsig = inspect.signature\nsig(f, **{'eval_' 'str': True})\n",
+    "c_get_ann": "import inspect\n"
+    + _A
+    + "class C:\n    import inspect\nC.inspect.get_annotations(f, **{'eval_' 'str': True})\n",
+    "c_sig": "import inspect\n"
+    + _A
+    + "class C:\n    import inspect\nC.inspect.signature(f, **{'eval_' 'str': True})\n",
+    "c_inst": "import inspect\n"
+    + _A
+    + "class C:\n    import inspect\nC().inspect.get_annotations(f, **{'eval_' 'str': True})\n",
+    "c_self": "import inspect\n"
+    + _A
+    + "class C:\n    import inspect\n    def run(self):\n        return self.inspect.get_annotations(f, **{'eval_' 'str': True})\nC().run()\n",
+    "c_sub": "import inspect\n"
+    + _A
+    + "class C:\n    import inspect\nclass D(C):\n    pass\nD.inspect.get_annotations(f, **{'eval_' 'str': True})\n",
+    "c_types": "class C:\n    import types\nC.types.ModuleType('x')\n",
+    "star_sig": "from helper import *\n" + _A + "inspect.signature(f, eval_str=True)\n",
+    "star_get": "from helper import *\n" + _A + "inspect.get_annotations(f, eval_str=True)\n",
+    "star_rel": "from .helper import *\n" + _A + "inspect.signature(f, eval_str=True)\n",
+    "star_types": "from helper import *\nm = types.ModuleType('x')\n",
+    "p_arg": "import inspect\ndef f(inspect):\n    return inspect.isclass(1)\n",
+    "p_lambda": "import inspect\ng = lambda inspect: inspect.isclass(1)\n",
+    "p_def": "import inspect\ndef inspect():\n    pass\ninspect.isclass(1)\n",
+    "p_class": "import inspect\nclass inspect:\n    pass\ninspect.isclass(1)\n",
+    "p_global": "import inspect\ndef g():\n    global inspect\n    inspect.isclass(1)\n",
 }
 
 
