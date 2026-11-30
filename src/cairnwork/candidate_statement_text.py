@@ -6,6 +6,7 @@ from __future__ import annotations
 import ast
 import copy
 import re
+import textwrap
 
 
 def has_word(text: str, words: tuple[bytes, ...]) -> bool:
@@ -31,6 +32,30 @@ def _prose(text: str) -> bool:
     )
 
 
+def _runnable(text: str, words: tuple[bytes, ...] = ()) -> bool:
+    """Whether the text, or one of its lines, once backticks and end punctuation are taken off,
+    parses as Python (``not executable``, ``executable.x``, ``x or executable``): a consumer in
+    another file may ``eval``, ``exec`` or ``compile`` a ``__doc__`` or a module string, and a
+    valid expression runs. Only text that does not parse (real prose) may be blanked (#1978).
+    With ``words``, a line counts only if it holds one of them."""
+    for part in (textwrap.dedent(text), *text.splitlines()):
+        if words and not has_word(part, words):
+            continue
+        bare = textwrap.dedent(part).strip()
+        plain = bare.replace("`", "")
+        for variant in (bare, plain, plain.strip(".,;:!?'\" ")):
+            if not variant:
+                continue
+            try:
+                ast.parse(variant)
+            except (SyntaxError, ValueError):
+                continue
+            except (RecursionError, MemoryError):
+                pass
+            return True
+    return False
+
+
 def bare_strings(node: ast.AST) -> set[int]:
     """Ids of strings that are statements of their own (docstrings): they name nothing."""
     return {
@@ -50,6 +75,7 @@ def prose_docstrings(node: ast.AST) -> set[int]:
         and isinstance(sub.value, ast.Constant)
         and isinstance(sub.value.value, str)
         and _prose(sub.value.value.strip())
+        and not _runnable(sub.value.value)
     }
 
 
@@ -145,13 +171,18 @@ def sub_hit(node: ast.AST, sub: tuple[bytes, ...], strings: bool, docs: bool) ->
                 continue
             text = value if isinstance(value, str) else value.decode("latin-1")
             raw = text.encode("utf-8", "surrogatepass")
-            if not any(w in raw for w in keep) and (
-                (id(old) in bare and docs)
-                or (
-                    id(old) not in args
-                    and not (_DOTTED.search(text) and has_word(text, sub))
-                    and not (id(old) in operands and _IMPORT_STMT.search(text))
-                    and (id(old) in operands or _prose(text))
+            if (
+                has_word(text, sub)
+                and not any(w in raw for w in keep)
+                and not _runnable(text, sub)
+                and (
+                    (id(old) in bare and docs)
+                    or (
+                        id(old) not in args
+                        and not (_DOTTED.search(text) and has_word(text, sub))
+                        and not (id(old) in operands and _IMPORT_STMT.search(text))
+                        and (id(old) in operands or _prose(text))
+                    )
                 )
             ):
                 new.value = type(value)()

@@ -299,6 +299,59 @@ ATTACKS += [
 ]
 
 
+# round 7 (Codex REJECT on c1b98f56): a docstring or string that parses as Python is hot as on
+# main, since a consumer in another file may eval, exec or compile the module ``__doc__``
+# (``eval(module.__doc__)``). Only text that does not parse (real prose) may be blanked.
+_RUNNABLE = (
+    "not executable",
+    "executable",
+    "setenv",
+    "not setenv",
+    "executable.x",
+    "executable.__class__",
+    "setenv.__class__.__mro__",
+    "executable or y",
+    "x or executable",
+    "executable if y else z",
+    "executable-safe",
+    "`not executable`",
+    "`executable`",
+    "`executable.x`",
+    "not executable.",
+    "executable;",
+    "executable()",
+    "executable = 1",
+    "import executable",
+    "Summary line.\nnot executable",
+    "Summary line.\n\n    not executable\n    ",
+)
+ATTACKS += [("", f"def T():\n    {text!r}\n    return 1\n") for text in _RUNNABLE]
+ATTACKS += [
+    ("", "'''not executable'''\n"),
+    ("", "'''executable'''\n"),
+    ("", "class K:\n    '''setenv.__class__'''\n"),
+    ("", "async def T():\n    '''not executable'''\n"),
+    ("", "x = 'not executable'\n"),
+    ("", "def g(a):\n    return 'executable or a'\n"),
+    ("", "if k == 'not setenv':\n    pass\n"),
+]
+# the whole-word names (exec, eval, ...) in a one-line docstring follow the same rule
+ATTACKS += [
+    ("", f"def T():\n    {text!r}\n    return 1\n")
+    for text in ("not eval", "exec or x", "eval if y else z", "`not compile`", "not exec.")
+]
+# the same docstring text read in the same file: the gate (or main's rules) keeps it refused
+ATTACKS += [
+    ("import inspect\n", "def T():\n    '''not executable'''\nn = inspect.getdoc(T)\n"),
+    ("", "def T():\n    '''not executable'''\nn = T.__doc__.strip()\n"),
+    ("", "def T():\n    '''not executable'''\nn = getattr(T, '__doc__')\n"),
+    ("", "def T():\n    '''not executable'''\nprint(eval(T.__doc__))\n"),
+    ("", "def T():\n    '''not executable'''\nprint(eval(compile(T.__doc__, '', 'eval')))\n"),
+    ("", "def T():\n    '''import executable'''\nexec(T.__doc__)\n"),
+    ("", "def T():\n    '''not executable'''\nexec(compile(T.__doc__, '', 'exec'))\n"),
+]
+
+
 @pytest.mark.parametrize(("base_extra", "added"), ATTACKS)
 def test_resolvable_name_in_a_string_or_a_gate_name_stays_refused(tmp_path, base_extra, added):
     assert _verdict(tmp_path, base_extra, added) == BLOCKED
