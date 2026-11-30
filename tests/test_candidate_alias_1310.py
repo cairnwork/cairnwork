@@ -20,7 +20,7 @@ from cairnwork.candidate_alias import runtime_shadow_added
 )
 def test_runtime_shadow_added_detects_writer_aliases(snippet):
     wrapped = f"import sys\n{snippet}\nsys.path.insert(0, 'deep')\n"
-    assert runtime_shadow_added(None, wrapped.encode()) is True
+    assert runtime_shadow_added(None, wrapped.encode(), solo=True) is True
 
 
 @pytest.mark.parametrize(
@@ -32,7 +32,7 @@ def test_runtime_shadow_added_detects_writer_aliases(snippet):
 )
 def test_runtime_shadow_added_detects_print_file_openers(snippet):
     wrapped = f"import sys\n{snippet}\nsys.path.insert(0, 'deep')\n"
-    assert runtime_shadow_added(None, wrapped.encode()) is True
+    assert runtime_shadow_added(None, wrapped.encode(), solo=True) is True
 
 
 @pytest.mark.parametrize(
@@ -59,7 +59,7 @@ def test_runtime_shadow_added_detects_print_file_openers(snippet):
 )
 def test_runtime_shadow_added_keeps_read_only_openers_false(snippet):
     wrapped = f"import sys\n{snippet}sys.path.insert(0, 'deep')\n"
-    assert runtime_shadow_added(None, wrapped.encode()) is False
+    assert runtime_shadow_added(None, wrapped.encode(), solo=True) is False
 
 
 # Pinned by the independent review of b8703f10 (must refuse / must allow), one shape each.
@@ -85,10 +85,10 @@ _MUST_ALLOW = [
 @pytest.mark.parametrize("snippet", _MUST_REFUSE)
 def test_runtime_shadow_added_refuses_rebound_writers(snippet):
     wrapped = f"import sys\n{snippet}\nsys.path.insert(0, 'deep')\n"
-    assert runtime_shadow_added(None, wrapped.encode()) is True
+    assert runtime_shadow_added(None, wrapped.encode(), solo=True) is True
 
 
 @pytest.mark.parametrize("snippet", _MUST_ALLOW)
 def test_runtime_shadow_added_allows_reader_and_pipe_references(snippet):
     wrapped = f"import sys\n{snippet}\nsys.path.insert(0, 'deep')\n"
-    assert runtime_shadow_added(None, wrapped.encode()) is False
+    assert runtime_shadow_added(None, wrapped.encode(), solo=True) is False

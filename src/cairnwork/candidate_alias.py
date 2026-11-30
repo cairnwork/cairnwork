@@ -253,7 +253,7 @@ def frozen_search_path_change(old: bytes | None, new: bytes) -> bool:
     return _frozen_search_path_file(new_tree, _parse_source(old))
 
 
-def runtime_shadow_added(old: bytes | None, new: bytes, solo: bool = True) -> bool:
+def runtime_shadow_added(old: bytes | None, new: bytes, solo: bool = False) -> bool:
     new_tree = _parse_source(new)
     if new_tree is None:
         raise ValueError("candidate source could not be parsed")

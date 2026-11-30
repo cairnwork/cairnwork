@@ -112,6 +112,12 @@ def _callees_never_rebound(tree: ast.Module) -> frozenset[str]:
     anywhere (``shutil.os.stat = ...``), no ``__setattr__``, no star import."""
     bound = _bound_names(tree)
     nodes = list(ast.walk(tree))
+    if any(
+        (isinstance(n, ast.Name) and n.id in {"setattr", "delattr", "globals", "vars"})
+        or (isinstance(n, ast.Attribute) and n.attr in {"os", "builtins", "__dict__"})
+        for n in nodes
+    ):
+        return frozenset()
     bases = {id(n.value) for n in nodes if isinstance(n, ast.Attribute)}
     if any(isinstance(n, ast.ImportFrom) and any(a.name == "*" for a in n.names) for n in nodes):
         return frozenset()
@@ -208,6 +214,32 @@ def _self_class_parts(tree: ast.Module, cls: ast.ClassDef) -> tuple[set[int], se
     methods = [n for n in cls.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
     docs = [n for n in cls.body if isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant)]
     if cls.decorator_list or cls.bases or cls.keywords or len(methods) + len(docs) != len(cls.body):
+        return none
+    if any(
+        m.args.defaults
+        or any(value is not None for value in m.args.kw_defaults)
+        or any(
+            arg.annotation is not None
+            for arg in (
+                *m.args.posonlyargs,
+                *m.args.args,
+                *m.args.kwonlyargs,
+                *((m.args.vararg,) if m.args.vararg else ()),
+                *((m.args.kwarg,) if m.args.kwarg else ()),
+            )
+        )
+        or m.returns is not None
+        for m in methods
+    ):
+        return none
+    method_names = {m.name for m in methods}
+    method_nodes = {m.name: {id(child) for child in ast.walk(m)} for m in methods}
+    if any(
+        isinstance(node, ast.Name)
+        and node.id in method_names
+        and id(node) not in method_nodes.get(node.id, set())
+        for node in ast.walk(tree)
+    ):
         return none
     if _mentions(tree, cls.name) != 1 or any(m.decorator_list for m in methods) or _reflects(tree):
         return none

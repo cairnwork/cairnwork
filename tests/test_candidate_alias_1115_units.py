@@ -39,7 +39,7 @@ def test_sys_star_import_binds_all_table_names():
 
 def test_runtime_shadow_added_open_write_and_path_insert():
     src = b"import sys\nopen('f', 'w').write('x')\nsys.path.insert(0, 'd')\n"
-    assert runtime_shadow_added(None, src) is True
+    assert runtime_shadow_added(None, src, solo=True) is True
 
 
 @pytest.mark.parametrize(
@@ -52,17 +52,17 @@ def test_runtime_shadow_added_open_write_and_path_insert():
 )
 def test_runtime_shadow_added_imported_opener_alias(source):
     src = f"import sys\n{source}sys.path.insert(0, 'd')\n".encode()
-    assert runtime_shadow_added(None, src) is True
+    assert runtime_shadow_added(None, src, solo=True) is True
 
 
 def test_runtime_shadow_added_open_default_read_mode_is_false():
     src = b"import sys\nopen('f')\nsys.path.insert(0, 'd')\n"
-    assert runtime_shadow_added(None, src) is False
+    assert runtime_shadow_added(None, src, solo=True) is False
 
 
 def test_runtime_shadow_added_open_single_argument_that_looks_like_mode_is_read():
     src = b"import sys\nopen('w')\nsys.path.insert(0, 'd')\n"
-    assert runtime_shadow_added(None, src) is False
+    assert runtime_shadow_added(None, src, solo=True) is False
 
 
 def test_runtime_shadow_added_path_open_alias_with_single_mode_argument_is_write():
@@ -70,23 +70,23 @@ def test_runtime_shadow_added_path_open_alias_with_single_mode_argument_is_write
         b"import sys\nfrom gzip import open as opener\nfrom pathlib import Path\n"
         b"opener = Path('f').open\nopener('w')\nsys.path.insert(0, 'd')\n"
     )
-    assert runtime_shadow_added(None, src) is True
+    assert runtime_shadow_added(None, src, solo=True) is True
 
 
 def test_runtime_shadow_added_rebound_builtin_open_single_mode_argument_is_write():
     src = b"import sys\nopen = something\nopen('w')\nsys.path.insert(0, 'd')\n"
-    assert runtime_shadow_added(None, src) is True
+    assert runtime_shadow_added(None, src, solo=True) is True
 
 
 @pytest.mark.parametrize("call", ["open('x', 'w')", "open('x', mode='a')"])
 def test_runtime_shadow_added_open_positional_and_keyword_write_modes(call):
     src = f"import sys\n{call}\nsys.path.insert(0, 'd')\n".encode()
-    assert runtime_shadow_added(None, src) is True
+    assert runtime_shadow_added(None, src, solo=True) is True
 
 
 def test_runtime_shadow_added_open_non_literal_mode_is_true():
     src = b"import sys\nopen('f', mode)\nsys.path.insert(0, 'd')\n"
-    assert runtime_shadow_added(None, src) is True
+    assert runtime_shadow_added(None, src, solo=True) is True
 
 
 def test_runtime_shadow_added_detects_method_and_helper_writes():
@@ -100,9 +100,11 @@ def test_runtime_shadow_added_detects_method_and_helper_writes():
         "copyfileobj(src, dst)",
     ):
         source = f"import sys\n{write}\nsys.path.insert(0, 'd')\n".encode()
-        assert runtime_shadow_added(None, source), write
+        assert runtime_shadow_added(None, source, solo=True), write
     assert (
-        runtime_shadow_added(None, b"import sys\nPath('f').open()\nsys.path.insert(0, 'd')\n")
+        runtime_shadow_added(
+            None, b"import sys\nPath('f').open()\nsys.path.insert(0, 'd')\n", solo=True
+        )
         is False
     )
 
@@ -110,18 +112,18 @@ def test_runtime_shadow_added_detects_method_and_helper_writes():
 def test_runtime_shadow_added_combines_added_signal_with_base_state_signal():
     old = b"import sys\nsys.path.insert(0, 'd')\nopen('f', 'w')\n"
     new_write_added = old + b"open('g', 'w')\n"
-    assert runtime_shadow_added(old, new_write_added) is True
+    assert runtime_shadow_added(old, new_write_added, solo=True) is True
 
     old = b"import sys\nopen('f', 'w')\n"
     new_path_added = old + b"sys.path.insert(0, 'd')\n"
-    assert runtime_shadow_added(old, new_path_added) is True
+    assert runtime_shadow_added(old, new_path_added, solo=True) is True
 
 
 def test_unparseable_new_raises_value_error():
     with pytest.raises(ValueError):
         alias_machinery_changed(None, b"def (syntax error")
     with pytest.raises(ValueError):
-        runtime_shadow_added(None, b"def (syntax error")
+        runtime_shadow_added(None, b"def (syntax error", solo=True)
 
 
 @pytest.mark.parametrize(
@@ -140,7 +142,7 @@ def test_unparseable_new_raises_value_error():
 )
 def test_runtime_shadow_added_open_write_through_module_and_path_receivers(call):
     src = f"import sys\n{call}\nsys.path.insert(0, 'd')\n".encode()
-    assert runtime_shadow_added(None, src) is True
+    assert runtime_shadow_added(None, src, solo=True) is True
 
 
 @pytest.mark.parametrize(
@@ -153,7 +155,7 @@ def test_runtime_shadow_added_open_write_through_module_and_path_receivers(call)
 )
 def test_runtime_shadow_added_open_read_through_module_and_path_receivers(call):
     src = f"import sys\n{call}\nsys.path.insert(0, 'd')\n".encode()
-    assert runtime_shadow_added(None, src) is False
+    assert runtime_shadow_added(None, src, solo=True) is False
 
 
 @pytest.mark.parametrize(
@@ -209,20 +211,20 @@ def test_runtime_shadow_added_open_read_through_module_and_path_receivers(call):
 )
 def test_runtime_shadow_added_review_cases(snippet, expected):
     src = f"import sys\n{snippet}\nsys.path.insert(0, 'd')\n".encode()
-    assert runtime_shadow_added(None, src) is expected
+    assert runtime_shadow_added(None, src, solo=True) is expected
 
 
 def test_runtime_shadow_added_in_memory_write_is_an_accepted_false_refusal():
     # Codex R2 on #1176: io.StringIO().write() next to a sys.path edit stays refused (by design;
     # a receiver-trust exemption was bypassable, see candidate_sys_path.py docstring and #1178)
     src = b"import io, sys\nbuf = io.StringIO()\nbuf.write('x')\nsys.path.insert(0, 'd')\n"
-    assert runtime_shadow_added(None, src) is True
+    assert runtime_shadow_added(None, src, solo=True) is True
 
 
 @pytest.mark.parametrize("call", ["open(*a)", "open(**k)", "p.open(**k)", "io.open(*a)"])
 def test_runtime_shadow_added_open_with_unpacked_arguments_fails_closed(call):
     src = f"import sys\n{call}\nsys.path.insert(0, 'd')\n".encode()
-    assert runtime_shadow_added(None, src) is True
+    assert runtime_shadow_added(None, src, solo=True) is True
 
 
 @pytest.mark.parametrize(
@@ -254,7 +256,7 @@ def test_runtime_shadow_added_open_with_unpacked_arguments_fails_closed(call):
 )
 def test_runtime_shadow_added_rejects_aliased_file_writers(snippet):
     src = f"import sys\n{snippet}sys.path.insert(0, 'd')\n".encode()
-    assert runtime_shadow_added(None, src) is True
+    assert runtime_shadow_added(None, src, solo=True) is True
 
 
 @pytest.mark.parametrize(
@@ -280,10 +282,10 @@ def test_runtime_shadow_added_rejects_aliased_file_writers(snippet):
 )
 def test_runtime_shadow_added_preserves_reads_and_unrelated_calls(snippet):
     src = f"import sys\n{snippet}sys.path.insert(0, 'd')\n".encode()
-    assert runtime_shadow_added(None, src) is False
+    assert runtime_shadow_added(None, src, solo=True) is False
 
 
 def test_runtime_shadow_added_detects_old_aliased_write_with_new_path_edit():
     old = b"from bz2 import BZ2File as e\ne('f','w')\n"
     new = old + b"import sys\nsys.path.insert(0,'d')\n"
-    assert runtime_shadow_added(old, new) is True
+    assert runtime_shadow_added(old, new, solo=True) is True

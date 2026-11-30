@@ -164,36 +164,36 @@ WRITES = {
 @pytest.mark.parametrize("name", sorted(HONEST))
 def test_ordinary_path_attribute_is_not_a_path_edit(name):
     old, new = HONEST[name]
-    assert runtime_shadow_added(old.encode(), new.encode()) is False
+    assert runtime_shadow_added(old.encode(), new.encode(), solo=True) is False
 
 
 @pytest.mark.parametrize("write", sorted(WRITES))
 @pytest.mark.parametrize("edit", sorted(SYS_EDITS))
 def test_sys_path_edit_with_file_write_is_refused(edit, write):
     new = BASE + SYS_EDITS[edit] + WRITES[write]
-    assert runtime_shadow_added(BASE.encode(), new.encode()) is True
+    assert runtime_shadow_added(BASE.encode(), new.encode(), solo=True) is True
 
 
 @pytest.mark.parametrize("edit", sorted(SYS_EDITS))
 def test_sys_path_edit_with_write_in_another_function_is_refused(edit):
     new = BASE + SYS_EDITS[edit] + "def w():\n    open('/x/os.py', 'w').write('')\n"
-    assert runtime_shadow_added(BASE.encode(), new.encode()) is True
+    assert runtime_shadow_added(BASE.encode(), new.encode(), solo=True) is True
 
 
 @pytest.mark.parametrize("edit", sorted(SYS_EDITS))
 def test_sys_path_edit_added_to_file_with_old_write_is_refused(edit):
-    assert runtime_shadow_added(BASE.encode(), (BASE + SYS_EDITS[edit]).encode()) is True
+    assert runtime_shadow_added(BASE.encode(), (BASE + SYS_EDITS[edit]).encode(), solo=True) is True
 
 
 @pytest.mark.parametrize("edit", sorted(SYS_EDITS))
 def test_new_file_with_sys_path_edit_and_write_is_refused(edit):
     new = SYS_EDITS[edit] + WRITES["open_write"]
-    assert runtime_shadow_added(None, new.encode()) is True
+    assert runtime_shadow_added(None, new.encode(), solo=True) is True
 
 
 def test_rt6_same_patch_inserts_path_and_writes_shadow():
     new = BASE + "import sys\nsys.path.insert(0, '/x')\nopen('/x/os.py', 'w').write('')\n"
-    assert runtime_shadow_added(BASE.encode(), new.encode()) is True
+    assert runtime_shadow_added(BASE.encode(), new.encode(), solo=True) is True
 
 
 ROWS = Path(__file__).with_name("candidate_path_attr_rows.txt")
@@ -258,7 +258,7 @@ def _through_guard(repo, old, new):
 @pytest.mark.parametrize("name", sorted(PINNED))
 def test_pinned_sys_handed_shape_stays_refused(name):
     old, new = PINNED[name]
-    assert runtime_shadow_added(old.encode(), new.encode()) is True
+    assert runtime_shadow_added(old.encode(), new.encode(), solo=True) is True
 
 
 @pytest.mark.parametrize("name", sorted(PINNED))
@@ -285,7 +285,7 @@ def test_guard_refuses_sys_path_edit_with_write_in_signalled_file(repo, edit):
 @pytest.mark.parametrize("attack", sorted(ATTACKS))
 def test_untrusted_receiver_with_file_write_is_refused(attack):
     new = BASE + ATTACKS[attack] + "\n" + WRITES["open_write"]
-    assert runtime_shadow_added(BASE.encode(), new.encode()) is True
+    assert runtime_shadow_added(BASE.encode(), new.encode(), solo=True) is True
 
 
 @pytest.mark.parametrize("attack", sorted(ATTACKS))
@@ -322,7 +322,7 @@ PAIRS = {
 @pytest.mark.parametrize("pair", sorted(PAIRS))
 def test_edit_added_to_context_already_in_the_file_is_refused(pair):
     old, new = PAIRS[pair]
-    assert runtime_shadow_added(old.encode(), new.encode()) is True
+    assert runtime_shadow_added(old.encode(), new.encode(), solo=True) is True
 
 
 @pytest.mark.parametrize("pair", sorted(PAIRS))
@@ -343,4 +343,4 @@ def test_guard_refuses_edit_added_to_context_already_in_the_file(repo, pair):
 def test_pinned_known_gap_stored_alias_in_base_then_insert_added(repo):
     old = "import sys\np = sys.path\n" + BASE
     new = old + "p.insert(0, '/x')\n"
-    assert runtime_shadow_added(old.encode(), new.encode()) is True
+    assert runtime_shadow_added(old.encode(), new.encode(), solo=True) is True

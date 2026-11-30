@@ -38,7 +38,7 @@ from cairnwork.candidate_alias import runtime_shadow_added
 )
 def test_rebound_module_alias_write_is_flagged(snippet):
     source = f"import sys\n{snippet}\nsys.path.insert(0, 'd')\n".encode()
-    assert runtime_shadow_added(None, source) is True
+    assert runtime_shadow_added(None, source, solo=True) is True
 
 
 @pytest.mark.parametrize(
@@ -50,7 +50,7 @@ def test_rebound_module_alias_write_is_flagged(snippet):
 )
 def test_unrebound_module_alias_read_is_allowed(snippet):
     source = f"import sys\n{snippet}\nsys.path.insert(0, 'd')\n".encode()
-    assert runtime_shadow_added(None, source) is False
+    assert runtime_shadow_added(None, source, solo=True) is False
 
 
 @pytest.mark.parametrize(
@@ -122,7 +122,7 @@ def test_unrebound_module_alias_read_is_allowed(snippet):
 )
 def test_review_r3_must_block_inputs_are_rejected(snippet):
     source = f"import sys\n{snippet}\nsys.path.insert(0, 'deep')\n".encode()
-    assert runtime_shadow_added(None, source) is True
+    assert runtime_shadow_added(None, source, solo=True) is True
 
 
 @pytest.mark.parametrize(
@@ -166,7 +166,7 @@ def test_review_r3_must_block_inputs_are_rejected(snippet):
 )
 def test_review_r3_must_pass_inputs_remain_allowed(snippet):
     source = f"import sys\n{snippet}\nsys.path.insert(0, 'deep')\n".encode()
-    assert runtime_shadow_added(None, source) is False
+    assert runtime_shadow_added(None, source, solo=True) is False
 
 
 def test_dead_import_ambiguity_for_non_os_receiver_fails_closed():
@@ -174,4 +174,4 @@ def test_dead_import_ambiguity_for_non_os_receiver_fails_closed():
         "if False:\n    import io as reader\nimport gzip as reader\nreader.open('file.txt', 'rb')"
     )
     source = f"import sys\n{snippet}\nsys.path.insert(0, 'deep')\n".encode()
-    assert runtime_shadow_added(None, source) is True
+    assert runtime_shadow_added(None, source, solo=True) is True

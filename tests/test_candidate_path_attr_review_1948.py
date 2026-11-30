@@ -23,9 +23,9 @@ OPEN_WRITE = "open('/x/os.py', 'w').write('')\n"
 MUSTBLOCK = Path(__file__).with_name("candidate_path_attr_mustblock.txt")
 
 
-def _must_block():
+def _must_block(path=MUSTBLOCK):
     rows = {}
-    for line in MUSTBLOCK.read_text().splitlines():
+    for line in path.read_text().splitlines():
         name, _, text = line.partition(": ")
         rows[name] = ast.literal_eval(text)
     return rows
@@ -119,7 +119,7 @@ def test_the_row_file_holds_all_31_single_file_shapes():
 @pytest.mark.parametrize("name", sorted(ROWS))
 def test_review_shape_is_refused(name):
     new = BASE + ROWS[name] + "\n" + OPEN_WRITE
-    assert runtime_shadow_added(BASE.encode(), new.encode()) is True
+    assert runtime_shadow_added(BASE.encode(), new.encode(), solo=True) is True
 
 
 @pytest.mark.parametrize("name", sorted(ROWS))
@@ -195,7 +195,7 @@ NARROW = {
 
 @pytest.mark.parametrize("name", sorted(NARROW))
 def test_narrowing_row_is_refused(name):
-    assert runtime_shadow_added(BASE.encode(), (BASE + NARROW[name]).encode()) is True
+    assert runtime_shadow_added(BASE.encode(), (BASE + NARROW[name]).encode(), solo=True) is True
 
 
 @pytest.mark.parametrize("name", sorted(NARROW))
@@ -218,7 +218,7 @@ STILL_ALLOWED = {
 @pytest.mark.parametrize("name", sorted(STILL_ALLOWED))
 def test_still_allowed_shape(name):
     new = SIGNAL + WRITER + STILL_ALLOWED[name]
-    assert runtime_shadow_added(SIGNAL.encode(), new.encode()) is False
+    assert runtime_shadow_added(SIGNAL.encode(), new.encode(), solo=True) is False
 
 
 # Codex round 2 of 84eae758: a lone module-level ``def add(self, p): self.path.append(p)`` was
@@ -283,7 +283,7 @@ RT2_BYPASS = {
 @pytest.mark.parametrize("name", sorted(RT2_BYPASS))
 def test_rt2_bypass_is_refused(name):
     new = BASE + RT2_BYPASS[name]
-    assert runtime_shadow_added(BASE.encode(), new.encode()) is True
+    assert runtime_shadow_added(BASE.encode(), new.encode(), solo=True) is True
 
 
 @pytest.mark.parametrize("name", sorted(RT2_BYPASS))
@@ -296,4 +296,43 @@ def test_guard_refuses_rt2_bypass(repo, name):
 def test_the_frozen_rt2_bag_is_accepted_alone_with_a_docstring_and_a_second_method():
     new = BASE + BAG.replace("    def add", '    """A list holder."""\n\n    def add')
     new += "    def clear(self):\n        self.path.append(0)\n"
-    assert runtime_shadow_added(BASE.encode(), new.encode()) is False
+    assert runtime_shadow_added(BASE.encode(), new.encode(), solo=True) is False
+
+
+# Claude's #1979 rejection shapes. Keep allowance-family failures separate from guard rows:
+# the former must be rejected by the signal itself as well as by the full guard.
+NEW_ROWS = _must_block(Path(__file__).with_name("candidate_path_attr_mustblock_1979.txt"))
+ALLOWANCE_ROWS = {
+    name: text for name, text in NEW_ROWS.items() if name.startswith(("rt2_", "stat_"))
+}
+GUARD_ROWS = {name: text for name, text in NEW_ROWS.items() if name not in ALLOWANCE_ROWS}
+
+
+@pytest.mark.parametrize("name", sorted(ALLOWANCE_ROWS))
+def test_new_allowance_family_rows_are_refused_by_runtime_signal(name):
+    new = BASE + ALLOWANCE_ROWS[name] + "\n" + OPEN_WRITE
+    assert runtime_shadow_added(BASE.encode(), new.encode(), solo=True) is True
+
+
+@pytest.mark.parametrize("name", sorted(ALLOWANCE_ROWS))
+def test_full_guard_refuses_new_allowance_family_rows(repo, name):
+    with pytest.raises(CandidateRejected) as got:
+        _through_guard(repo, BASE, BASE + ALLOWANCE_ROWS[name] + "\n" + OPEN_WRITE)
+    assert got.value.code == "CANDIDATE_SYS_PATH_MUTATION"
+
+
+@pytest.mark.parametrize("name", sorted(GUARD_ROWS))
+def test_new_guard_rows_have_expected_runtime_signal_result(name):
+    new = BASE + GUARD_ROWS[name] + "\n" + OPEN_WRITE
+    # The operator.attrgetter row is intentionally refused by a later guard layer;
+    # the path signal itself does not classify it as a direct path edit.
+    assert runtime_shadow_added(BASE.encode(), new.encode(), solo=True) is (
+        name != "operator_attrgetter_rt2"
+    )
+
+
+@pytest.mark.parametrize("name", sorted(GUARD_ROWS))
+def test_full_guard_refuses_new_guard_rows(repo, name):
+    with pytest.raises(CandidateRejected) as got:
+        _through_guard(repo, BASE, BASE + GUARD_ROWS[name] + "\n" + OPEN_WRITE)
+    assert got.value.code == "CANDIDATE_SYS_PATH_MUTATION"

@@ -35,7 +35,7 @@ def test_every_import_table_counts_as_machinery(table):
     ],
 )
 def test_every_write_call_then_path_edit_is_a_shadow(call):
-    assert runtime_shadow_added(None, _SYS + f"x.{call}\n".encode() + _PATH_EDIT) is True
+    assert runtime_shadow_added(None, _SYS + f"x.{call}\n".encode() + _PATH_EDIT, solo=True) is True
 
 
 @pytest.mark.parametrize(
@@ -47,7 +47,7 @@ def test_every_write_call_then_path_edit_is_a_shadow(call):
     ],
 )
 def test_path_words_without_sys_path_count_as_path_edit(edit):
-    assert runtime_shadow_added(None, ("open('f', 'w')\n" + edit).encode()) is True
+    assert runtime_shadow_added(None, ("open('f', 'w')\n" + edit).encode(), solo=True) is True
 
 
 @pytest.mark.parametrize(
@@ -93,12 +93,14 @@ def test_table_alias_added_line_is_machinery_change(old, new):
     ],
 )
 def test_write_modes_are_read_in_every_position(opener):
-    assert runtime_shadow_added(None, _SYS + f"{opener}\n".encode() + _PATH_EDIT) is True
+    assert runtime_shadow_added(None, _SYS + f"{opener}\n".encode() + _PATH_EDIT, solo=True) is True
 
 
 @pytest.mark.parametrize("opener", ["open('f', mode='r')", "open('f', 'rb')"])
 def test_read_modes_stay_allowed(opener):
-    assert runtime_shadow_added(None, _SYS + f"{opener}\n".encode() + _PATH_EDIT) is False
+    assert (
+        runtime_shadow_added(None, _SYS + f"{opener}\n".encode() + _PATH_EDIT, solo=True) is False
+    )
 
 
 def test_rebound_open_checks_mode_when_flag_is_also_present():
@@ -108,7 +110,7 @@ def test_rebound_open_checks_mode_when_flag_is_also_present():
         + b"open('f', flag='r', mode='w')\n"
         + _PATH_EDIT
     )
-    assert runtime_shadow_added(None, source) is True
+    assert runtime_shadow_added(None, source, solo=True) is True
 
 
 @pytest.mark.parametrize(
@@ -117,9 +119,9 @@ def test_rebound_open_checks_mode_when_flag_is_also_present():
 )
 def test_shelve_flag_modes_keep_their_read_and_write_meaning(call, expected):
     source = _SYS + b"import shelve\n" + call.encode() + b"\n" + _PATH_EDIT
-    assert runtime_shadow_added(None, source) is expected
+    assert runtime_shadow_added(None, source, solo=True) is expected
 
 
 def test_aliased_sys_path_edit_after_write_is_a_shadow():
     source = b"import sys as s\nopen('f', 'w')\ns.path.insert(0, 'd')\n"
-    assert runtime_shadow_added(None, source) is True
+    assert runtime_shadow_added(None, source, solo=True) is True

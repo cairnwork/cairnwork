@@ -51,7 +51,7 @@ PATH_EDIT = "import sys\nsys.path.insert(0, 'deep')\n"
 @pytest.mark.parametrize("shape", sorted(SHAPES))
 def test_a_writer_bound_by_a_target_is_flagged(shape):
     source = (PATH_EDIT + SHAPES[shape] + "\n").encode()
-    assert runtime_shadow_added(None, source) is True
+    assert runtime_shadow_added(None, source, solo=True) is True
 
 
 @pytest.mark.parametrize(
@@ -73,7 +73,7 @@ def test_a_writer_bound_by_a_target_is_flagged(shape):
 )
 def test_binding_without_a_writer_is_not_flagged(snippet):
     source = (PATH_EDIT + snippet + "\n").encode()
-    assert runtime_shadow_added(None, source) is False
+    assert runtime_shadow_added(None, source, solo=True) is False
 
 
 def _with_item(code: str) -> ast.withitem:
