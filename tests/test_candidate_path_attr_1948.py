@@ -130,6 +130,24 @@ PINNED = {
     name: HONEST.pop(name) for name in ("item_path_alias", "item_path_element", "self_path_extend")
 }
 
+# Independent review rows B7/B9/B10/B11/B16/B17: each can replace or resolve the
+# apparently read-only ``os.stat`` callee, then bind ``sys`` as the path receiver.
+CALLEE_REBIND_HOLES = {
+    "B7_second_module_binding": "import os\nimport os as o2\no2.stat = f\n",
+    "B9_update_wrapper": (
+        "import os\nimport functools\nfunctools.update_wrapper(os, f, assigned=('stat',))\n"
+    ),
+    "B10_patch_object": (
+        "import os as o2\nfrom unittest.mock import patch\n"
+        "patch.object(o2, 'stat', f).start()\n"
+    ),
+    "B11_patch_string": (
+        "import os\nfrom unittest.mock import patch\npatch('o'+'s.stat', f).start()\n"
+    ),
+    "B16_pydoc_locate": "import os\nimport pydoc\no = pydoc.locate('os')\no.stat = f\n",
+    "B17_second_os_alias": "import os\nimport os as o2\no2.stat = f\n",
+}
+
 SYS_EDITS = {
     "sys_insert": "import sys\nsys.path.insert(0, '/x')\n",
     "alias_insert": "import sys as s\ns.path.insert(0, '/x')\n",
@@ -259,6 +277,17 @@ def _through_guard(repo, old, new):
 def test_pinned_sys_handed_shape_stays_refused(name):
     old, new = PINNED[name]
     assert runtime_shadow_added(old.encode(), new.encode(), solo=True) is True
+
+
+@pytest.mark.parametrize("name", sorted(CALLEE_REBIND_HOLES))
+def test_rebound_os_stat_callee_with_sys_path_edit_is_refused(name):
+    new = (
+        BASE
+        + CALLEE_REBIND_HOLES[name]
+        + "import sys\ndef f(p):\n    p.insert(0, '/x')\n"
+        + "def r(entry):\n    return os.stat(entry.path)\nr(sys)\n"
+    )
+    assert runtime_shadow_added(BASE.encode(), new.encode(), solo=True) is True
 
 
 @pytest.mark.parametrize("name", sorted(PINNED))

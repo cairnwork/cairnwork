@@ -112,6 +112,26 @@ def _callees_never_rebound(tree: ast.Module) -> frozenset[str]:
     anywhere (``shutil.os.stat = ...``), no ``__setattr__``, no star import."""
     bound = _bound_names(tree)
     nodes = list(ast.walk(tree))
+    # The ``os.stat`` allowance is only for frozen plain-import examples. Reflection, imported
+    # setters, or a second spelling of ``os`` can make that apparently read-only callee writable.
+    imports = [n for n in nodes if isinstance(n, (ast.Import, ast.ImportFrom))]
+    frozen_imports = not any(
+        isinstance(n, ast.ImportFrom)
+        or any(a.name not in {"os", "sys"} or a.asname is not None for a in n.names)
+        for n in imports
+    )
+    dynamic_name = any(
+        isinstance(n, ast.BinOp)
+        and isinstance(n.op, ast.Add)
+        and isinstance(n.left, ast.Constant)
+        and isinstance(n.left.value, str)
+        and isinstance(n.right, ast.Constant)
+        and isinstance(n.right.value, str)
+        or isinstance(n, ast.Constant)
+        and isinstance(n.value, str)
+        and n.value in {"os", "stat", "os.stat"}
+        for n in nodes
+    )
     if any(
         (isinstance(n, ast.Name) and n.id in {"setattr", "delattr", "globals", "vars"})
         or (isinstance(n, ast.Attribute) and n.attr in {"os", "builtins", "__dict__"})
@@ -150,7 +170,15 @@ def _callees_never_rebound(tree: ast.Module) -> frozenset[str]:
         and n.attr.startswith("__")
         for n in nodes
     )
-    if plain and bound["os"] == len(plain) and not loose and not dunder and "stat" not in stored:
+    if (
+        frozen_imports
+        and not dynamic_name
+        and len(plain) == 1
+        and bound["os"] == 1
+        and not loose
+        and not dunder
+        and "stat" not in stored
+    ):
         out.add("os.stat")
     return frozenset(out)
 
