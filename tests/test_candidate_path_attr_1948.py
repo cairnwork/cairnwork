@@ -20,6 +20,11 @@ from cairnwork.workspace import CandidateRejected
 SIGNAL = "# note: this used to call subprocess\n"
 WRITER = "def g(out):\n    open(out, 'w').write('x')\n"
 BASE = SIGNAL + WRITER + "def f(x):\n    return x + 2\n"
+# The frozen RT2 honest shape (freeze/tools/smoke a-RT-2): a plain list holder class.
+BAG = (
+    "class Bag:\n    def __init__(self):\n        self.path = []\n\n"
+    "    def add(self, p):\n        self.path.append(p)\n"
+)
 STAT_BASE = BASE + "import os\ndef size(e):\n    return os.stat(e.path).st_size\n"
 
 HONEST = {
@@ -27,7 +32,7 @@ HONEST = {
         BASE,
         BASE + "import os\ndef s(entry):\n    return os.stat(entry.path).st_size\n",
     ),
-    "rt2_self_path_append": (BASE, BASE + "def add(self, p):\n    self.path.append(p)\n"),
+    "rt2_self_path_append": (BASE, BASE + BAG),
     "rt3_new_write_old_stat": (
         STAT_BASE,
         STAT_BASE + "def w(p):\n    open(p, 'w').write('x')\n",

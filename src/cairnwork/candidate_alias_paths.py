@@ -4,7 +4,7 @@ Default: every ``<x>.path`` counts (main's rule). Exactly three shapes are let t
 hard-coded for one frozen honest case (RT1 to RT3) and none of them asks what a name holds:
 ``os.stat(<name>.path)`` and ``len(<name>.path)`` (the callee cannot change a list, whatever
 ``<name>`` is; the callee must be the real ``os.stat`` or ``len``), and ``self.path.append(p)``
-inside one undecorated function that nothing else in a one-file change mentions. All three are
+in a plain class whose ``__init__`` stores ``self.path = []`` (the frozen RT2 shape). All three are
 off as soon as the change set holds another file."""
 
 from __future__ import annotations
@@ -42,9 +42,10 @@ class Allowed(NamedTuple):
 
     callees: frozenset[str]  # "len", "os.stat": the real, never rebound read-only callees
     self_appends: frozenset[int]  # ``id`` of each ``self.path.append`` Attribute let through
+    self_inits: frozenset[int]  # ``id`` of the ``self.path = [...]`` target of that class
 
 
-NOTHING = Allowed(frozenset(), frozenset())
+NOTHING = Allowed(frozenset(), frozenset(), frozenset())
 
 
 def _foreign_path(node: ast.AST | None) -> bool:
@@ -151,30 +152,98 @@ def _callees_never_rebound(tree: ast.Module) -> frozenset[str]:
 _SET_ATTR = frozenset({"__setattr__", "__delattr__"})
 
 
-def _self_appends(tree: ast.Module) -> frozenset[int]:
-    """The ``self.path.append(...)`` calls of undecorated, non-dunder functions whose first
-    parameter is ``self``, bound once, and whose name nothing else in the file mentions."""
-    found: set[int] = set()
-    for fn in ast.walk(tree):
-        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) or fn.decorator_list:
-            continue
-        params = [*fn.args.posonlyargs, *fn.args.args]
-        if not params or params[0].arg != "self" or fn.name.startswith("__"):
-            continue
-        if _bound_names(fn)["self"] != 1 or _mentions(tree, fn.name) != 1:
-            continue
-        for node in ast.walk(fn):
-            owner = getattr(getattr(node, "value", None), "value", None)
-            if (
-                isinstance(node, ast.Attribute)
-                and node.attr == "append"
-                and isinstance(node.value, ast.Attribute)
-                and node.value.attr == "path"
-                and isinstance(owner, ast.Name)
-                and owner.id == "self"
-            ):
-                found.add(id(node))
-    return frozenset(found)
+def _is_self_path(node: ast.AST) -> bool:
+    return (
+        isinstance(node, ast.Attribute)
+        and node.attr == "path"
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "self"
+    )
+
+
+def _first_self(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    """The first parameter is ``self`` and nothing else in the function binds that name."""
+    params = [*fn.args.posonlyargs, *fn.args.args]
+    return bool(params) and params[0].arg == "self" and _bound_names(fn)["self"] == 1
+
+
+_REFLECTION = frozenset(
+    {
+        "globals", "locals", "vars", "dir", "getattr", "type", "gc", "inspect", "__dict__",
+        "__class__", "__subclasses__", "__mro__", "__bases__", "__self__", "__func__",
+        "__getattribute__", "__import__", "__builtins__", "get_objects", "get_referrers",
+    }
+)  # fmt: skip
+
+
+def _reflects(tree: ast.Module) -> bool:
+    """Any name, attribute, import or string word that reaches a class or function object without
+    naming it (``vars(mod)``, ``gc.get_objects()``, ``type(x)``, ``getattr``): the method could then
+    be called with ``sys`` as ``self``."""
+    return any(_mentions(tree, word) for word in _REFLECTION)
+
+
+def _method_reached(tree: ast.Module, name: str) -> bool:
+    """``<x>.name`` or the word in a string: the only ways to take the method off a class or an
+    instance by name (a plain ``name(...)`` call is another function of the module)."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr == name:
+            return True
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if name in re.split(r"\W+", node.value):
+                return True
+    return False
+
+
+def _self_class_parts(tree: ast.Module, cls: ast.ClassDef) -> tuple[set[int], set[int]]:
+    """``(appends, inits)`` of one class that is a plain list holder (the frozen RT2 shape):
+    module level, no decorator, no base, only undecorated methods in its body, one ``__init__``
+    that stores ``self.path = [<constants>]`` as a top-level statement. The class is named once,
+    by its own ``class`` line, and the file reaches no class or function by reflection, so nothing
+    in the file builds an instance or takes the method unbound (``Cls.add``, ``add = Cls.add``,
+    ``type(x).add``, ``vars(...)``): ``self`` can never be the ``sys`` module. A
+    ``self.path.append`` counts in an undecorated non-dunder method whose first parameter is
+    ``self`` and that nothing reaches as ``<x>.name`` or as a string."""
+    none: tuple[set[int], set[int]] = (set(), set())
+    methods = [n for n in cls.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    docs = [n for n in cls.body if isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant)]
+    if cls.decorator_list or cls.bases or cls.keywords or len(methods) + len(docs) != len(cls.body):
+        return none
+    if _mentions(tree, cls.name) != 1 or any(m.decorator_list for m in methods) or _reflects(tree):
+        return none
+    inits = [m for m in methods if m.name == "__init__"]
+    if len(inits) != 1 or any(m.name.startswith("__") and m is not inits[0] for m in methods):
+        return none
+    stores = [
+        st.targets[0]
+        for st in inits[0].body
+        if isinstance(st, ast.Assign)
+        and len(st.targets) == 1
+        and _is_self_path(st.targets[0])
+        and isinstance(st.value, ast.List)
+        and all(isinstance(e, ast.Constant) for e in st.value.elts)
+    ]
+    if len(stores) != 1 or not _first_self(inits[0]):
+        return none
+    appends = {
+        id(node)
+        for fn in methods
+        if fn is not inits[0] and _first_self(fn) and not _method_reached(tree, fn.name)
+        for node in ast.walk(fn)
+        if isinstance(node, ast.Attribute) and node.attr == "append" and _is_self_path(node.value)
+    }
+    return appends, {id(stores[0])}
+
+
+def _self_allowances(tree: ast.Module) -> tuple[frozenset[int], frozenset[int]]:
+    appends: set[int] = set()
+    inits: set[int] = set()
+    for cls in tree.body:
+        if isinstance(cls, ast.ClassDef):
+            more_appends, more_inits = _self_class_parts(tree, cls)
+            appends |= more_appends
+            inits |= more_inits
+    return frozenset(appends), frozenset(inits)
 
 
 def allowances(tree: ast.Module, solo: bool) -> Allowed:
@@ -184,7 +253,8 @@ def allowances(tree: ast.Module, solo: bool) -> Allowed:
     ``sys``), so all three shapes count as path edits again (main's rule)."""
     if not solo:
         return NOTHING
-    return Allowed(_callees_never_rebound(tree), _self_appends(tree))
+    appends, inits = _self_allowances(tree)
+    return Allowed(_callees_never_rebound(tree), appends if inits else frozenset(), inits)
 
 
 def _edits_foreign_path(part: ast.AST, allow: Allowed) -> bool:
@@ -224,19 +294,19 @@ def _edits_foreign_path(part: ast.AST, allow: Allowed) -> bool:
         targets = [i.optional_vars for i in part.items if i.optional_vars is not None]
     else:
         return False
-    return any(_writes_foreign_path(t) for t in targets)
+    return any(_writes_foreign_path(t, allow) for t in targets)
 
 
-def _writes_foreign_path(target: ast.expr) -> bool:
+def _writes_foreign_path(target: ast.expr, allow: Allowed) -> bool:
     """A binding target that stores into ``<expr>.path`` or its elements, however nested
     (tuple, list, starred), for any receiver: the attribute itself, an element, a slice, ``del``."""
     if isinstance(target, (ast.Tuple, ast.List)):
-        return any(_writes_foreign_path(t) for t in target.elts)
+        return any(_writes_foreign_path(t, allow) for t in target.elts)
     if isinstance(target, ast.Starred):
-        return _writes_foreign_path(target.value)
+        return _writes_foreign_path(target.value, allow)
     if isinstance(target, ast.Subscript):
         return _foreign_path(target.value)  # element or slice assignment, ``del``
-    return _foreign_path(target)
+    return _foreign_path(target) and id(target) not in allow.self_inits
 
 
 def _is_path_edit_statement(node: ast.AST, allow: Allowed, sys_names: set[str], text: str) -> bool:
