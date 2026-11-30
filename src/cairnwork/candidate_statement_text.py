@@ -1,5 +1,7 @@
 """String and docstring handling for ``candidate_statements`` (#1954): which strings in a
-statement name no import machinery, so that a substring machinery word in them is no hit."""
+statement name no import machinery, so that a substring machinery word in them is no hit.
+Doctest code holding only ``executable`` or ``setenv`` is inside the accepted child-process
+residual."""
 
 from __future__ import annotations
 
@@ -60,22 +62,6 @@ def bare_strings(node: ast.AST) -> set[int]:
     """Ids of strings that are statements of their own (docstrings): they name nothing."""
     return {
         id(sub.value) for sub in ast.walk(node) if isinstance(sub, ast.Expr) and _is_str(sub.value)
-    }
-
-
-def prose_docstrings(node: ast.AST) -> set[int]:
-    """Ids of docstrings that are one line of plain prose: only these may hold a whole word
-    (``"we compile and eval the rules"``). A doctest example (``>>> exec(1)`` has code
-    punctuation), a multi-line docstring or a code-like line is hot as on main, since a doctest
-    run or a ``__doc__`` read runs it."""
-    return {
-        id(sub.value)
-        for sub in ast.walk(node)
-        if isinstance(sub, ast.Expr)
-        and isinstance(sub.value, ast.Constant)
-        and isinstance(sub.value.value, str)
-        and _prose(sub.value.value.strip())
-        and not _runnable(sub.value.value)
     }
 
 

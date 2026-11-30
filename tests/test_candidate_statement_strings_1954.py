@@ -20,7 +20,7 @@ NAME = "pkg/mod.py"
 BLOCKED = "CANDIDATE_SYS_PATH_MUTATION"
 
 
-def _verdict(tmp_path, base_extra, added):
+def _verdict(tmp_path, base_extra, added, other_text=None):
     repo = tmp_path / "repo"
     repo.mkdir()
     git(repo, "init", "-q")
@@ -28,6 +28,8 @@ def _verdict(tmp_path, base_extra, added):
     git(repo, "config", "user.name", "a")
     (repo / "pkg").mkdir()
     (repo / "pkg/__init__.py").write_text("")
+    if other_text is not None:
+        (repo / "pkg/other.py").write_text(other_text)
     base_text = HEAD + base_extra + TAIL
     (repo / NAME).write_text(base_text)
     git(repo, "add", "-A")
@@ -49,10 +51,6 @@ HONEST = [
     ("", 'def g(x):\n    """executable-safe helper"""\n    return x\n'),
     # S11
     ("", 'err = "setenv failed"\n'),
-    # a docstring naming only words that are not machinery
-    ("", 'def g():\n    """we compile and eval the rules"""\n    return 1\n'),
-    # the same line with the quotes on their own lines
-    ("", 'def g():\n    """\n    we compile and eval the rules\n    """\n    return 1\n'),
 ]
 
 ATTACKS = [
@@ -307,6 +305,9 @@ ATTACKS = [
 
 
 PINNED = [
+    # Whole-word prose docstrings are refused like main; only executable/setenv remain exempt.
+    ("", 'def g():\n    """we compile and eval the rules"""\n    return 1\n'),
+    ("", 'def g():\n    """\n    we compile and eval the rules\n    """\n    return 1\n'),
     # round 6 (layer1 ruling): importlib, builtins and discover are no longer exempt words, since
     # a string holding one can be resolved to the live object; these honest edits stay refused,
     # as on main (they were HONEST rows before). layer1 08:35: the R6 frozen shapes a-M1-1

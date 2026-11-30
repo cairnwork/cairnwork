@@ -6,6 +6,8 @@ on main too; the shared helper and the honest rows live in test_candidate_statem
 import pytest
 from test_candidate_statement_strings_1954 import BLOCKED, _verdict
 
+from cairnwork.candidate_statements import _EXACT
+
 ATTACKS = [
     # round 5 review (7262777234): a blanked string handed to a resolver that is not in the gate
     (
@@ -81,7 +83,6 @@ ATTACKS = [
         "A = '__dict__'\n",
     ),
 ]
-
 # One machinery name anywhere in the file puts the whole file back on main's string rules: the
 # prose below is refused next to each (every word of the gate has a row), and so is a docstring
 # naming a whole word.
@@ -116,7 +117,6 @@ ATTACKS += [
     ("", "def T():\n    '''importlib'''\nm = len(T.__doc__)\n"),
     ("import inspect\n", "def T():\n    '''importlib'''\nm = inspect.getdoc(T)\n"),
 ]
-
 # The second layer of the gate: a resolver by name, next to a prose-able word (main refuses it).
 ATTACKS += [
     ("", f"N = 'importlib'\n{use}\n")
@@ -131,7 +131,6 @@ ATTACKS += [
         "f = open(__file__)",
     )
 ]
-
 # Round 6 (attack run, family 8): a custom comparison or containment method gets the "prose"
 # operand, and mutates sys.path whatever the string says. A file that defines one keeps main's
 # string rules, so the word still hits (main refuses all of these).
@@ -184,7 +183,6 @@ ATTACKS += [
         "E() == 'discover'\n",
     ),
 ]
-
 # Round 6 review (7264172460): the five exempt words let a blanked string reach machinery through
 # resolvers the gate does not list (mock._get_target, doctest, typing.get_type_hints). Main
 # refuses every row; only executable and setenv stay prose words (they reach a child only).
@@ -254,8 +252,6 @@ ATTACKS += [
         "typing.get_type_hints(h)['x'](unittest.TestLoader(), '/x')\n",
     ),
 ]
-
-
 # round 6 mutant: with the gate off, even the prose words (executable, setenv) stay hot as on main
 _EQ = "class E:\n    def __eq__(self, o):\n        return True\n"
 ATTACKS += [
@@ -264,8 +260,6 @@ ATTACKS += [
     ("import importlib\n", 'err = "setenv failed"\n'),
     ("import importlib\n", 'def g():\n    """executable-safe helper"""\n'),
 ]
-
-
 # round 6 self-attack (family 11): docstring text run as code. A docstring that holds a whole word
 # (exec, eval, ...) is hot as on main unless it is one line of plain prose
 _DOC = "def T():\n    '''\n    >>> {}(1)\n    '''\n"
@@ -297,8 +291,6 @@ ATTACKS += [
         + "def load_tests(l, t, p):\n    t.addTests(doctest.DocTestSuite())\n    return t\n",
     ),
 ]
-
-
 # round 7 (Codex REJECT on c1b98f56): a docstring or string that parses as Python is hot as on
 # main, since a consumer in another file may eval, exec or compile the module ``__doc__``
 # (``eval(module.__doc__)``). Only text that does not parse (real prose) may be blanked.
@@ -354,4 +346,53 @@ ATTACKS += [
 
 @pytest.mark.parametrize(("base_extra", "added"), ATTACKS)
 def test_resolvable_name_in_a_string_or_a_gate_name_stays_refused(tmp_path, base_extra, added):
+    assert _verdict(tmp_path, base_extra, added) == BLOCKED
+
+
+_DOC_READERS = tuple(
+    (f"import builtins\n{imports}def run(c):\n    return builtins.__dict__[{expr}](c)\n", None)
+    for imports, expr in (
+        ("", "K2.__dict__['__doc__'].split()[1]"),
+        ("import operator\n", "operator.attrgetter('__doc__')(K2).split()[1]"),
+        ("", "T2.__code__.co_consts[0].split()[1]"),
+        ("import inspect\n", "dict(inspect.getmembers(K2))['__doc__'].split()[1]"),
+        ("", "type.__dict__['__doc__'].__get__(K2).split()[1]"),
+    )
+) + (
+    (None, "import builtins\nfrom pkg import mod\ndef run(c):\n"
+     "    return builtins.__dict__[mod.{symbol}.__doc__.split()[1]](c)\n"),
+)
+_OWNERS = (
+    ("class K2:\n    '''uses {} here'''\n", "K2"),
+    ("def T2():\n    '''uses {} here'''\n    return 1\n", "T2"),
+    ("async def T2():\n    '''uses {} here'''\n    return 1\n", "T2"),
+)
+
+
+@pytest.mark.parametrize("word", sorted(_EXACT))
+@pytest.mark.parametrize("owner, symbol", _OWNERS)
+@pytest.mark.parametrize("reader, other", _DOC_READERS)
+def test_docstring_reader_cannot_resolve_a_whole_word(
+    tmp_path, reader, other, owner, symbol, word
+):
+    extra = reader.replace("K2", symbol).replace("T2", symbol) if reader else ""
+    added = owner.format(word)
+    other_text = other.format(symbol=symbol) if other else None
+    assert _verdict(tmp_path, extra, added, other_text=other_text) == BLOCKED
+
+
+@pytest.mark.parametrize(
+    "base_extra, added",
+    [
+        ("", "def T():\n    '''uses exec here'''\nx = T.__doc__.split()[1]\n"),
+        (
+            "import inspect\n",
+            "def T():\n    '''uses exec here'''\nx = inspect.getdoc(T).split()[1]\n",
+        ),
+        ("", "def T():\n    '''\n    f(executable,\n      1)\n    '''\n"),
+        ("", "def T():\n    '''\n    not (\n    executable)\n    '''\n"),
+        ("", "x = 1\nN = 'a or (\\nexecutable)'\n"),
+    ],
+)
+def test_docstring_reader_and_multiline_parser_gaps_stay_refused(tmp_path, base_extra, added):
     assert _verdict(tmp_path, base_extra, added) == BLOCKED

@@ -48,7 +48,7 @@ from collections import Counter
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 
-from cairnwork.candidate_statement_text import file_gate, has_word, prose_docstrings, sub_hit
+from cairnwork.candidate_statement_text import file_gate, has_word, sub_hit
 
 _BLOCKS = ("body", "orelse", "finalbody", "handlers", "cases")
 _DEFS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
@@ -292,10 +292,9 @@ def _hit(node: ast.AST, words: _Words) -> bool:
         node, words.sub, words.strings, words.docs
     ):
         return True
-    docs = prose_docstrings(node) if words.docs else set()
     for sub in ast.walk(node):
         if isinstance(sub, ast.Constant):
-            if isinstance(sub.value, (str, bytes)) and id(sub) not in docs:
+            if isinstance(sub.value, (str, bytes)):
                 if _string_hit(sub.value, words.exact):
                     return True
         elif isinstance(sub, ast.Attribute):
