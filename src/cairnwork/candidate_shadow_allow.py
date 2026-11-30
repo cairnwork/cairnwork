@@ -104,21 +104,34 @@ def broken_init_dirs(trees: list[list[str]]) -> set[str]:
     return broken
 
 
-def outside_allow_list(source: bytes, local: frozenset[str]) -> bool:
+def outside_allow_list(
+    source: bytes,
+    local: frozenset[str],
+    files: frozenset[str] = frozenset(),
+    exports: frozenset[str] = frozenset(),
+) -> bool:
     """True when the file does anything off the list, or cannot be parsed."""
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             tree = ast.parse(source)
-        return _Check(tree, local).hit
+        return _Check(tree, local, files, exports).hit
     except (SyntaxError, ValueError, RecursionError, MemoryError):
         return True
 
 
 class _Check:
-    def __init__(self, tree: ast.Module, local: frozenset[str]) -> None:
+    def __init__(
+        self,
+        tree: ast.Module,
+        local: frozenset[str],
+        files: frozenset[str],
+        exports: frozenset[str],
+    ) -> None:
         self.inert = local & _INERT  # a tree file named like a harmless stdlib module
         self.local = local - _STDLIB - self.inert
+        self.files = files
+        self.exports = exports
         self.ok_modules = ALLOWED | self.local | self.inert
         self.modules: set[str] = set()
         self.inert_used: set[str] = set()
@@ -146,8 +159,26 @@ class _Check:
                 else:
                     self.modules.add(top)
         elif isinstance(node, ast.ImportFrom) and node.level == 0:
-            top = (node.module or "").split(".")[0]
+            module = node.module or ""
+            top = module.split(".")[0]
             names = {alias.name for alias in node.names}
+            module_path = module.replace(".", "/")
+            if top in self.local and any(
+                not any(
+                    path in {f"{module_path}/{name}.py", f"{module_path}/{name}/__init__.py"}
+                    for path in self.files
+                )
+                and not (
+                    module != top
+                    and any(
+                        path in {f"{module_path}.py", f"{module_path}/__init__.py"}
+                        for path in self.files
+                    )
+                )
+                and f"{module}:{name}" not in self.exports
+                for name in names
+            ):
+                return True
             if top not in self.ok_modules or any(
                 a.asname not in {None, a.name} for a in node.names
             ):
@@ -169,10 +200,14 @@ class _Check:
         if isinstance(node, ast.Attribute):
             return self._attribute(node)
         if isinstance(node, ast.Call):
-            return self._launch(node) and not _listed_command(node)
+            return any(keyword.arg == "file" for keyword in node.keywords) or (
+                self._launch(node) and not _listed_command(node)
+            )
         return False
 
     def _name(self, node: ast.Name) -> bool:
+        if node.id == "open":
+            return True
         if node.id in _DYNAMIC or _odd_dunder(node.id) or _path_word(node.id):
             return True
         if node.id in self.modules or node.id in self.inert_used:

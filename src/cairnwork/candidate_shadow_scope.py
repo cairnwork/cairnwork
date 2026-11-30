@@ -13,6 +13,7 @@ Anything unreadable, unparseable or of another change type counts as a possible 
 
 from __future__ import annotations
 
+import ast
 import configparser
 import re
 import tomllib
@@ -45,6 +46,35 @@ _KEYS = ("pythonpath", "python_paths")
 _OVERRIDE = re.compile(r"(^|\s)(-o|--override-ini)", re.IGNORECASE)
 
 
+def tree_has_redirect(
+    source_bytes: dict[str, bytes], paths: dict[str, str], local, local_files
+) -> bool:
+    """Check cached tree sources and static package exports against the shadow allow list."""
+    exports: set[str] = set()
+    for oid, path in paths.items():
+        if not path.endswith("/__init__.py"):
+            continue
+        package = path.removesuffix("/__init__.py").replace("/", ".")
+        try:
+            tree = ast.parse(source_bytes[oid])
+        except (SyntaxError, ValueError, UnicodeError, MemoryError, RecursionError):
+            continue
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                exports.add(f"{package}:{node.name}")
+            elif isinstance(node, (ast.Import, ast.ImportFrom)):
+                exports.update(f"{package}:{alias.asname or alias.name}" for alias in node.names)
+            elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                exports.update(
+                    f"{package}:{target.id}" for target in targets if isinstance(target, ast.Name)
+                )
+    return any(
+        redirects_search_path(raw, local, local_files, frozenset(exports))
+        for raw in source_bytes.values()
+    )
+
+
 def inherited_signals_only(
     repo: Path, base_commit: str | None, candidate: str, changed: dict[str, str]
 ) -> bool:
@@ -73,7 +103,12 @@ def _blob(repo: Path, commit: str, path: str) -> bytes:
     return read_git_bytes(repo, "cat-file", "blob", f"{commit}:{path}")
 
 
-def redirects_search_path(source: bytes, local: frozenset[str] = frozenset()) -> bool:
+def redirects_search_path(
+    source: bytes,
+    local: frozenset[str] = frozenset(),
+    files: frozenset[str] = frozenset(),
+    exports: frozenset[str] = frozenset(),
+) -> bool:
     """True when the file has a statement naming a way to change the search path or the import
     system, or does anything off the allow list of ``candidate_shadow_allow`` (``local`` names the
     modules of the tree); a file that cannot be parsed counts as one. Comments and plain strings
@@ -85,7 +120,7 @@ def redirects_search_path(source: bytes, local: frozenset[str] = frozenset()) ->
                 return True
     except (ValueError, RecursionError, MemoryError):
         return True
-    return redirects_search_path_syntax(source) or outside_allow_list(source, local)
+    return redirects_search_path_syntax(source) or outside_allow_list(source, local, files, exports)
 
 
 def tree_is_quiet(

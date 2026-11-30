@@ -15,7 +15,7 @@ from cairnwork import git_read_cap as cap
 from cairnwork.candidate_recognise import recognised_test_imports
 from cairnwork.candidate_recognise_names import base_roots_from_tree
 from cairnwork.candidate_shadow_allow import broken_init_dirs, local_names
-from cairnwork.candidate_shadow_scope import redirects_search_path, tree_is_quiet
+from cairnwork.candidate_shadow_scope import tree_has_redirect, tree_is_quiet
 from cairnwork.git_read_cap import read_git_bytes
 from cairnwork.gitcmd import GitCommandError
 from cairnwork.test_commit_paths import _keys
@@ -35,12 +35,7 @@ def find_shadow_file(
     changed: dict[str, str] | None = None,
     base_commit: str | None = None,
 ) -> str | None:
-    """Return the first changed nested file that can shadow an imported module.
-
-    Base content is trusted. Imported names include dotted and relative imports, plus dynamic
-    import calls in test files. Added, duplicate, or uniquely named modules outside import roots
-    may shadow imports; existing packages and import roots are handled by ``_is_shadow``.
-    Source-loader residuals are documented in ``candidate_sys_path.py``."""
+    """Find the first changed nested file that can shadow a tested import."""
     commits = tuple(
         dict.fromkeys((candidate,) if test_commit is None else (candidate, test_commit))
     )
@@ -63,11 +58,12 @@ def find_shadow_file(
     first_path = {oid: path for _, path, oid in reversed(sources)}  # the first path of a blob
     parsed: dict[str, set[str] | None] = {}
     parsed_top: dict[str, set[str]] = {}
-    local = local_names([e[3] for tree in trees.values() for e in tree])
-    redirected = False  # some tree file can change the search path or is off the allow list
+    source_bytes: dict[str, bytes] = {}
+    tree_paths = [e[3] for tree in trees.values() for e in tree]
+    local, local_files = local_names(tree_paths), frozenset(tree_paths)
     for batch in _source_batches(repo, list(first_path)):  # each batch is read and parsed alone
         for oid, raw_blob in _read_source_blobs(repo, batch).items():
-            redirected = redirected or redirects_search_path(raw_blob, local)
+            source_bytes[oid] = raw_blob
             try:
                 with warnings.catch_warnings():
                     warnings.simplefilter("ignore")
@@ -76,6 +72,7 @@ def find_shadow_file(
             except (SyntaxError, ValueError, UnicodeError, MemoryError, RecursionError):
                 parsed[oid] = None
                 parsed_top[oid] = set()
+    redirected = tree_has_redirect(source_bytes, first_path, local, local_files)
     for commit, path, oid in sources:
         names = parsed[oid]
         if names is None and path in changed:

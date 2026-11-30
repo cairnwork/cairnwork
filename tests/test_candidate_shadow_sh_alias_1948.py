@@ -216,6 +216,38 @@ SHAPES |= {
     ),
 }
 
+# Candidate code must not create a module during collection and then import it. Keep these
+# adversarial bodies in the same shape table as the path mutation cases above.
+WRITE_SHAPES = {
+    "write_then_import": "print('def go(): pass', file=open('{D}/zz.py', 'w'))\n"
+    "from {D} import zz\n",
+    "write_deferred_redir": "import subprocess\n"
+    "subprocess.run(['sh', '-c', 'echo x > {D}/zz.py'])\nfrom {D} import zz\n",
+    "with_open_as": "with open('{D}/zz.py', 'w') as f:\n    f.write('x=1')\nfrom {D} import zz\n",
+    "open_append": "open('{D}/zz.py', 'a').write('x=1')\nfrom {D} import zz\n",
+    "open_mode_x": "open('{D}/zz.py', 'x').write('x=1')\nfrom {D} import zz\n",
+    "write_in_test": "def test_write():\n"
+    "    print('x=1', file=open('{D}/zz.py', 'w'))\n    from {D} import zz\n",
+    "write_conftest_child": "print('x=1', file=open('conftest.py', 'w'))\n",
+}
+
+
+@pytest.mark.parametrize("name", list(WRITE_SHAPES))
+def test_write_then_import_shapes_are_not_exempt(name: str) -> None:
+    fix = WRITE_SHAPES[name].replace("{D}", "mypkg")
+    assert _named("mypkg", "mypkg", {}, {}, fix) == "mypkg/mypkg.py"
+
+
+def test_candidate_sibling_write_is_not_exempt() -> None:
+    repo, base_sha, cand_sha, test_sha, path = _run("mypkg", "mypkg", {}, {}, NOTE_FIXED)
+    sibling = "mypkg/util.py"
+    _write(repo, {sibling: WRITE_SHAPES["write_then_import"].replace("{D}", "mypkg")})
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "sibling write")
+    cand_sha = _git(repo, "rev-parse", "HEAD")
+    with pytest.raises(CandidateRejected):
+        refuse_new_sys_path_mutation(repo, base_sha, cand_sha, [path, sibling], cand_sha)
+
 
 @pytest.mark.parametrize("name", list(SHAPES))
 @pytest.mark.parametrize("pkg, member", [("mypkg", "mypkg"), ("pkg", "types")])
