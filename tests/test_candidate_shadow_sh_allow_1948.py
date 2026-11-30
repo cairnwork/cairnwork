@@ -127,6 +127,44 @@ MUST_REFUSE["a dunder reached on a function"] = _in_conftest(
 )
 MUST_REFUSE["a star import of a tree module"] = {**CLI, **_in_conftest("from {D}.cli import *\n")}
 MUST_REFUSE["a module the tree does not hold"] = _in_conftest("import requests\n")
+MUST_REFUSE["import sys under another name"] = _in_conftest(
+    "import sys as s\ns.path.insert(0, '{D}')\n"
+)
+MUST_REFUSE["import subprocess under another name"] = _in_conftest(
+    "import subprocess as sp\nsp.run(['python3', '{D}/cli.py'])\n"
+)
+MUST_REFUSE["from sys import a name under another name"] = _in_conftest(
+    "from sys import argv as a\n"
+)
+MUST_REFUSE["from subprocess import a name off the list"] = _in_conftest(
+    "from subprocess import getoutput\n"
+)
+MUST_REFUSE["from sys import a name off the list"] = _in_conftest("from sys import path\n")
+MUST_REFUSE["from os import a name"] = _in_conftest("from os import getcwd\n")
+MUST_REFUSE["a dunder name"] = _in_conftest("__import__('os')\n")
+MUST_REFUSE["getattr on a plain object"] = _in_conftest("getattr(object, 'x')\n")
+MUST_REFUSE["compile on a plain string"] = _in_conftest("compile('1', 'f', 'eval')\n")
+MUST_REFUSE["a name that spells pythonpath"] = _in_conftest("pythonpath = 'x'\n")
+MUST_REFUSE["an attribute that spells meta_path"] = _in_conftest("class C: ...\n\n\nC.meta_path\n")
+MUST_REFUSE["a safe sys attribute read further"] = _in_conftest("import sys\nsys.flags.dev_mode\n")
+MUST_REFUSE["a write to an attribute of sys"] = _in_conftest("import sys\nsys.path = []\n")
+MUST_REFUSE["a launcher read as a value"] = _in_conftest("import subprocess\nr = subprocess.run\n")
+MUST_REFUSE["a launcher imported by name and read as a value"] = _in_conftest(
+    "from subprocess import run\nr = run\n"
+)
+MUST_REFUSE["a launcher imported by name and called"] = _in_conftest(
+    "from subprocess import run\nrun(['python3', '{D}/cli.py'])\n"
+)
+MUST_REFUSE["a keyword that is a variable"] = T(
+    "flag = True\n    subprocess.run(['git'], check=flag)"
+)
+MUST_REFUSE["a command word that is a variable"] = T("p = 'x'\n    subprocess.run(['python3', p])")
+MUST_REFUSE["a launch with a second positional"] = T("subprocess.run(['git'], 1)")
+MUST_REFUSE["a launch with an empty command"] = T("subprocess.run([])")
+MUST_REFUSE["a file that cannot be parsed"] = _in_conftest("def (:\n")
+MUST_REFUSE["from pytest import a name off the list"] = _in_conftest(
+    "from pytest import importorskip\n"
+)
 
 _KEYS = list(MUST_REFUSE)
 
@@ -150,6 +188,10 @@ MUST_ACCEPT: dict[str, dict[str, str]] = {
     "ok_sys_platform": _in_conftest("import sys\nprint(sys.argv, sys.platform)\n"),
     "ok_pytest_fixture": _in_conftest(
         "import pytest\n\n\n@pytest.fixture\ndef one():\n    return 1\n"
+    ),
+    "ok_package_of_the_tree": {"conftest.py": "import lib\n", "lib/__init__.py": ""},
+    "ok_exception_class": _in_conftest(
+        "import subprocess\ne = subprocess.CalledProcessError(1, 'git')\n"
     ),
     "ok_helper_of_the_tree": {"conftest.py": "import helper\n", "helper.py": "X = 1\n"},
 }
@@ -235,3 +277,51 @@ def test_an_added_member_stays_strict_with_a_signal() -> None:
     base = {**_BASE, "tools/run.py": "# uses subprocess\nX = 1\n"}
     got = _shadow(base, {"synthpkg/types.py": _BODY}, {"synthpkg/types.py": "ADD"})
     assert got == "synthpkg/types.py"
+
+
+# --- the older scan and the star mark are layers of their own (mutants ME and MF) ----------------
+
+
+def test_the_older_scan_alone_still_refuses_a_backslash_script_path() -> None:
+    from cairnwork.candidate_shadow_redirect import redirects_search_path_syntax
+
+    source = b"import subprocess\nsubprocess.run(['git', 'show', 'mypkg\\\\cli'])\n"
+    assert redirects_search_path_syntax(source)
+    assert not redirects_search_path_syntax(b"import subprocess\nsubprocess.run(['git', 'log'])\n")
+
+
+def test_an_import_outside_the_recognised_set_keeps_the_member_a_shadow() -> None:
+    """The allow list passes a module added by the change, but a test importing a name that is
+    neither allowed nor a base root is still marked ``*`` and the member stays a shadow."""
+    base = {
+        "mypkg/__init__.py": "",
+        "mypkg/mypkg.py": "# note: this used to call subprocess\n",
+        "tests/test_x.py": "import mypkg\nimport newhelper\n",
+    }
+    cand = {
+        "mypkg/mypkg.py": "# note: this used to call subprocess\nX = 2\n",
+        "newhelper.py": "Y = 1\n",
+    }
+    kinds = {"mypkg/mypkg.py": "MODIFY", "newhelper.py": "ADD"}
+    assert _shadow(base, cand, kinds) == "mypkg/mypkg.py"
+
+
+# --- the allow list on its own, so no older layer can stand in for a mutated rule ----------------
+
+
+def _list_flags(files: dict[str, str]) -> bool:
+    from cairnwork.candidate_shadow_allow import local_names, outside_allow_list
+
+    files = {k.format(D="mypkg"): v.format(D="mypkg") for k, v in files.items()}
+    local = local_names(["mypkg/__init__.py", "mypkg/mypkg.py", *files])
+    return any(outside_allow_list(v.encode(), local) for k, v in files.items() if k.endswith(".py"))
+
+
+@pytest.mark.parametrize("name", _KEYS)
+def test_the_allow_list_alone_flags_a_launch_or_an_unlisted_import(name) -> None:
+    assert _list_flags(MUST_REFUSE[name])
+
+
+@pytest.mark.parametrize("name", list(MUST_ACCEPT))
+def test_the_allow_list_alone_passes_the_listed_shapes(name) -> None:
+    assert not _list_flags(MUST_ACCEPT[name])

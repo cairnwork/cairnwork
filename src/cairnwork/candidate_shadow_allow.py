@@ -126,7 +126,7 @@ class _Check:
         if node.id in _DYNAMIC or _odd_dunder(node.id) or _path_word(node.id):
             return True
         if node.id in self.modules:
-            return id(node) not in self.bases or not isinstance(node.ctx, ast.Load)
+            return id(node) not in self.bases  # only ever the base of ``name.attribute``
         return node.id in self.launchers and id(node) not in self.callee
 
     def _attribute(self, node: ast.Attribute) -> bool:
