@@ -255,17 +255,9 @@ def test_a_frozen_honest_case_is_not_named_a_shadow(name) -> None:
     assert _shadow({**_BASE, **base}, cand, {p: "MODIFY" for p in cand}) is None
 
 
-_ST_1977 = pytest.mark.xfail(
-    strict=True, reason="stdlib-named MODIFY with a signal: candidate_stdlib_root (ST, #1977)"
-)
-
-
 @pytest.mark.parametrize(
     "name",
-    [
-        pytest.param(n, marks=_ST_1977) if n.startswith(("a-SH-1-sig", "a-SH-2-sig")) else n
-        for n in FROZEN
-    ],
+    [n for n in FROZEN],
 )
 def test_a_frozen_honest_case_passes_the_whole_gate(name) -> None:
     base, cand, _ = FROZEN[name]

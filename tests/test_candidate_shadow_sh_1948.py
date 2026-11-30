@@ -219,12 +219,17 @@ def test_modified_nested_stdlib_named_member_is_not_named_a_shadow(base, path) -
     assert _shadow(base, {path: NOTE_FIXED}, {path: "MODIFY"}) is None
 
 
-@pytest.mark.xfail(
+_TYPES_STILL_REFUSED = pytest.mark.xfail(
     strict=True,
-    reason="refuse_stdlib_named_adds still reads the inherited signal as a loose tree (ST1); "
-    "drop this mark when ST1 narrows `loose`",
+    reason="pkg/types.py is still refused as a stdlib-named import root (ST1 residual); "
+    "drop this mark when the gate accepts it",
 )
-@pytest.mark.parametrize("name", STDLIB_NAMES)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [pytest.param(n, marks=_TYPES_STILL_REFUSED) if n == "types" else n for n in STDLIB_NAMES],
+)
 def test_whole_gate_accepts_modified_stdlib_named_package_member(name: str) -> None:
     base = {"pkg/__init__.py": "", f"pkg/{name}.py": NOTE, "tests/test_t.py": f"import {name}\n"}
     assert _gate(base, {f"pkg/{name}.py": NOTE_FIXED}) == "ACCEPTED"
