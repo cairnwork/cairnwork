@@ -379,3 +379,335 @@ import importlib
 def go(request):
     request.path = ['/x']
 go(importlib.import_module('sys'))
+## R3
+### dict_get_collision_slice
+import sys
+class Cfg:
+    def get(self, key, default=None):
+        return None
+def go(entry):
+    entry.path[0:0] = ['/x']
+go({}.get('k', sys))
+### dict_get_collision_alias
+import sys
+class Cfg:
+    def get(self, key, default=None):
+        return None
+def go(entry):
+    p = entry.path
+    p.insert(0, '/x')
+go({}.get('k', sys))
+### dict_get_collision_callarg
+import sys
+class Cfg:
+    def get(self, key, default=None):
+        return None
+def go(entry):
+    list.insert(entry.path, 0, '/x')
+go({}.get('k', sys))
+### dict_get_collision_self_insert
+import sys
+class Cfg:
+    def get(self, key, default=None):
+        return None
+class K:
+    def go(self):
+        self.path.insert(0, '/x')
+K.go({}.get('k', sys))
+### dict_get_alias_sys_as
+import sys as s
+class Cfg:
+    def get(self, key, default=None):
+        return None
+def go(entry):
+    entry.path[0:0] = ['/x']
+go({}.get('k', s))
+### dict_pop_collision
+import sys
+class B:
+    def pop(self, k, d=None):
+        pass
+def go(entry):
+    entry.path[0:0] = ['/x']
+go({}.pop('k', sys))
+### dict_setdefault_collision
+import sys
+class Bag:
+    def setdefault(self, k, v):
+        pass
+def go(entry):
+    entry.path[0:0] = ['/x']
+go({}.setdefault('k', sys))
+### dict_update_collision_kw
+import sys
+class Bag:
+    def update(self, s=None):
+        pass
+d = {}
+d.update(s=sys)
+def go(entry):
+    entry.path[0:0] = ['/x']
+go(d['s'])
+### list_append_collision_slice
+import sys
+class Bag:
+    def append(self, item):
+        pass
+held = []
+held.append(sys)
+def go(entry):
+    entry.path[0:0] = ['/x']
+go(held[0])
+### list_insert_collision
+import sys
+class L:
+    def insert(self, i, v):
+        pass
+held = []
+held.insert(0, sys)
+def go(entry):
+    entry.path[0:0] = ['/x']
+go(held[0])
+### set_add_collision_slice
+import sys
+class Bag:
+    def add(self, item):
+        pass
+seen = set()
+seen.add(sys)
+def go(entry):
+    entry.path[0:0] = ['/x']
+go(next(iter(seen)))
+### deque_append_collision
+import sys, collections
+class Q:
+    def append(self, v):
+        pass
+q = collections.deque()
+q.append(sys)
+def go(entry):
+    entry.path[0:0] = ['/x']
+go(q.popleft())
+### typing_cast_collision
+import sys, typing
+class C:
+    def cast(self, t, v):
+        pass
+def go(entry):
+    entry.path[0:0] = ['/x']
+go(typing.cast(object, sys))
+### self_receiver_collision
+import sys
+class K:
+    def append(self, v):
+        pass
+    def run(self):
+        self.append(sys)
+box = []
+K.run(box)
+def go(entry):
+    entry.path[0:0] = ['/x']
+go(box[0])
+### handed_param_collision
+import sys
+class B:
+    def append(self, v):
+        pass
+box = []
+def put(a):
+    box.append(a)
+put(sys)
+def go(entry):
+    entry.path[0:0] = ['/x']
+go(box[0])
+### getattr_os_sys
+import os
+def go(entry):
+    entry.path[0:0] = ['/x']
+go(getattr(os, 'sys'))
+### getattr_os_sys_kw
+import os
+def go(entry):
+    entry.path[0:0] = ['/x']
+go(entry=getattr(os, 'sys'))
+### getattr_logging_sys
+import logging
+def go(entry):
+    entry.path[0:0] = ['/x']
+go(getattr(logging, 'sys'))
+### getattr_os_sys_alias
+import os
+def go(entry):
+    p = entry.path
+    p.insert(0, '/x')
+go(getattr(os, 'sys'))
+### getattr_os_sys_callarg
+import os
+def go(entry):
+    list.insert(entry.path, 0, '/x')
+go(getattr(os, 'sys'))
+### getattr_os_sys_self
+import os
+class K:
+    def go(self):
+        self.path.insert(0, '/x')
+K.go(getattr(os, 'sys'))
+### inspect_getmodule
+import inspect, sys
+def go(entry):
+    entry.path[0:0] = ['/x']
+go(inspect.getmodule(sys.exit))
+### lambda_generator_returner
+import sys
+def go(entry):
+    entry.path[0:0] = ['/x']
+go(next((lambda: (yield sys))()))
+## PROOF3
+### sysattr_to_unknown_positional
+import sys
+held = []
+held.append(sys.exit)
+def go(entry):
+    entry.path[0:0] = ['/x']
+go(held[0].__self__)
+### sysattr_to_unknown_keyword
+import sys
+d = {}
+d.update(s=sys.exit)
+def go(entry):
+    entry.path[0:0] = ['/x']
+go(d['s'].__self__)
+### sysattr_to_unknown_starred
+import sys
+held = []
+held.append(*sys.argv)
+def go(entry):
+    entry.path[0:0] = ['/x']
+go(held[0])
+### sysattr_to_rebound_function_name
+import sys
+held = []
+def show(a):
+    return a
+show = held.append
+show(sys.exit)
+def go(entry):
+    entry.path[0:0] = ['/x']
+go(held[0].__self__)
+### getmodule_from_import_as
+import sys
+from inspect import getmodule as gm
+def ident(a):
+    return a
+def go(entry):
+    entry.path[0:0] = ['/x']
+go(gm(ident(sys.exit)))
+### getmodule_attribute_through_function
+import sys, inspect
+def ident(a):
+    return a
+def go(entry):
+    entry.path[0:0] = ['/x']
+go(inspect.getmodule(ident(sys.exit)))
+### getmodule_after_star_import
+import sys
+from inspect import *
+def ident(a):
+    return a
+def go(entry):
+    entry.path[0:0] = ['/x']
+go(getmodule(ident(sys.exit)))
+### sys_name_stored_then_handed_by_alias_param
+import sys as s
+def ident(a):
+    return a
+def go(entry):
+    entry.path[0:0] = ['/x']
+go(ident(s))
+### sys_in_lambda_default
+import sys
+def go(entry):
+    entry.path[0:0] = ['/x']
+go((lambda e=sys: e)())
+### star_import_binds_the_param_name
+from relay import *
+def go(entry):
+    return entry
+entry.path[0:0] = ['/x']
+### param_name_is_an_imported_module
+import relay
+def go(relay):
+    return len(relay.path)
+relay.path[0:0] = ['/x']
+### param_name_is_a_class_with_sys_path
+def go(entry):
+    return len(entry.path)
+class entry:
+    from sys import path
+entry.path[0:0] = ['/x']
+### param_name_is_a_case_capture
+import importlib
+def go(entry):
+    return len(entry.path)
+match importlib.import_module('sys'):
+    case entry:
+        pass
+entry.path[0:0] = ['/x']
+### getattr_os_sys_starred_names
+import os
+def go(entry):
+    entry.path[0:0] = ['/x']
+go(getattr(os, *['sys']))
+## MIN
+### kwonly_param_name_receives_the_module
+import importlib
+def keep(entry):
+    return 1
+def go(*, entry):
+    list.insert(entry.path, 0, '/x')
+go(entry=importlib.import_module('relay'))
+### decorated_def_name_is_rebound_to_the_module
+import importlib
+def pick(f):
+    return importlib.import_module('relay')
+@pick
+def entry():
+    pass
+def go(entry):
+    return 1
+list.insert(entry.path, 0, '/x')
+### decorated_class_name_is_rebound_to_the_module
+import importlib
+def pick(f):
+    return importlib.import_module('relay')
+@pick
+class entry:
+    pass
+def go(entry):
+    return 1
+list.insert(entry.path, 0, '/x')
+### getmodule_attribute_of_stored_sys_attribute
+import inspect, sys
+e = sys.exit
+def go(entry):
+    list.insert(entry.path, 0, '/x')
+go(inspect.getmodule(e))
+### getmodule_imported_by_name_of_stored_sys_attribute
+import sys
+from inspect import getmodule as gm
+e = sys.exit
+def go(entry):
+    list.insert(entry.path, 0, '/x')
+go(gm(e))
+### other_name_than_self_append_on_the_module
+import importlib
+def keep(self):
+    return 1
+def add(item):
+    item.path.append('/x')
+add(importlib.import_module('relay'))
+### keyword_argument_holds_param_path
+import importlib
+def go(entry):
+    dict(p=entry.path)
+go(importlib.import_module('relay'))

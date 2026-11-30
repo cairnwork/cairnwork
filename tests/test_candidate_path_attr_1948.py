@@ -1,11 +1,13 @@
 """RT (#1948): an ordinary ``<obj>.path`` attribute is not an edit of the module search path.
 
-A file that already carries a comment signal and an honest file writer may grow a read of
-``entry.path`` or a ``self.path.append`` without being refused. A change that adds a real
-``sys.path`` edit (through any import alias) next to a file write stays refused."""
+Minimal widening (frozen cases RT1 to RT3): a file that already carries a comment signal and an
+honest file writer may grow ``os.stat(entry.path)`` (``<param>.path`` as a positional call
+argument) or ``self.path.append(p)`` without being refused. Everything else, and every real
+``sys.path`` edit (through any import alias) next to a file write, stays on main's rule."""
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -78,6 +80,22 @@ HONEST.update(
             BASE,
             BASE + "import os\ndef r(*, entry):\n    return os.stat(entry.path).st_size\n",
         ),
+        "class_with_get_no_sys": (
+            BASE,
+            BASE
+            + "class Cfg:\n    def get(self, key, default=None):\n        return default\n"
+            + "d = {}\nd.get('k', 1)\n"
+            + _OS
+            + _READ,
+        ),
+        "sys_attribute_to_file_function": (
+            BASE,
+            BASE + _OS + "def show(a):\n    return a\nshow(sys.argv)\n" + _READ,
+        ),
+        "sys_exit_called": (
+            BASE,
+            BASE + _OS + "def stop():\n    sys.exit(0)\n" + _READ,
+        ),
         "sys_returned_by_function_called_as_statement": (
             BASE,
             BASE + _OS + "def go(s):\n    return s\ngo(sys)\n" + _READ,
@@ -96,6 +114,36 @@ HONEST.update(
         ),
     }
 )
+
+# Honest shapes outside the frozen cases RT1 to RT3 (#1948 minimal widening): ``sys`` handed to a
+# call, returned or passed on (the trust proof gives up on every bare ``sys``; the review found
+# 15 ways to hand ``sys`` back to a trusted parameter that way), ``sys.<attr>`` handed to a call,
+# and ``<param>.path`` forms other than a positional call argument or ``self.path.append``
+# (stored alias, element store, ``self.path.extend``, defaults, keyword-only). Main's refusal is
+# kept: PINNED, expected REFUSED (origin/main refuses them too); a general widening is for after R6.
+PINNED = {
+    name: HONEST.pop(name)
+    for name in (
+        "sys_attribute_passed",
+        "sys_attribute_to_file_function",
+        "item_path_alias",
+        "item_path_element",
+        "self_path_extend",
+        "constant_default_param",
+        "keyword_only_param",
+        "sys_handed_on_to_second_function",
+        "sys_returned_by_function_called_as_statement",
+        "sys_returned_conditionally",
+        "sys_returned_in_dict",
+        "sys_returned_in_list",
+        "sys_returned_in_set",
+        "sys_returned_with_or",
+        "sys_to_method_other_param",
+        "sys_to_other_function_keyword",
+        "sys_to_other_function_positional",
+        "sys_to_second_param_only",
+    )
+}
 
 SYS_EDITS = {
     "sys_insert": "import sys\nsys.path.insert(0, '/x')\n",
@@ -177,7 +225,24 @@ def _rows(section):
             rows[name] = body
         elif on and name:
             body.append(line)
-    return {k: "\n".join(v) for k, v in rows.items()}
+    out = {k: "\n".join(v) for k, v in rows.items()}
+    for key in list(out):
+        shaped = _as_allowed_shape(out[key])
+        if shaped != out[key]:
+            out[key + "~allowed"] = shaped
+    return out
+
+
+_SLICE = re.compile(r"(\w+)\.path\[0:0\] = \['/x'\]")
+_MUTATOR = re.compile(r"(\w+)\.path\.(?:insert\(0, '/x'\)|extend\(\['/x'\]\))")
+
+
+def _as_allowed_shape(source):
+    """The same row with its edit written in one of the two shapes the minimal widening lets
+    through for a trusted receiver (``list.insert(x.path, ...)`` as a call argument, and
+    ``self.path.append``), so the trust proof is what decides it: each is a real edit."""
+    source = _SLICE.sub(r"list.insert(\1.path, 0, '/x')", source)
+    return _MUTATOR.sub(r"\1.path.append('/x')", source)
 
 
 # Default untrusted: ``<name>.path`` is only ordinary when nothing in the file can have handed the
@@ -186,7 +251,14 @@ def _rows(section):
 # proof (slice store, stored alias, call argument, ``self`` / ``cls``, bound call, unknown callee,
 # a replaced callee ...): only that piece makes the row refused. Each is added next to
 # ``open('/x/os.py', 'w')``.
-ATTACKS = {**_rows("HOLES"), **_rows("TRUST"), **_rows("PROOF")}
+ATTACKS = {
+    **_rows("HOLES"),
+    **_rows("TRUST"),
+    **_rows("PROOF"),
+    **_rows("R3"),
+    **_rows("PROOF3"),
+    **_rows("MIN"),
+}
 
 
 def _through_guard(repo, old, new):
@@ -196,6 +268,19 @@ def _through_guard(repo, old, new):
     cand = commit_change(repo, {"src/a.py": new})
     allowed = tuple(git(repo, "diff", "--name-only", base, cand).split())
     candidate_sys_path.refuse_new_sys_path_mutation(repo, base, cand, allowed)
+
+
+@pytest.mark.parametrize("name", sorted(PINNED))
+def test_pinned_sys_handed_shape_stays_refused(name):
+    old, new = PINNED[name]
+    assert runtime_shadow_added(old.encode(), new.encode()) is True
+
+
+@pytest.mark.parametrize("name", sorted(PINNED))
+def test_guard_keeps_refusing_pinned_sys_handed_shape(repo, name):
+    old, new = PINNED[name]
+    with pytest.raises(CandidateRejected):
+        _through_guard(repo, old, new)
 
 
 @pytest.mark.parametrize("name", sorted(HONEST))
@@ -233,6 +318,18 @@ PAIRS = {
         BASE
         + "import sys\nclass K:\n    path = sys.path\n"
         + "def go(self):\n    self.path.insert(0, '/x')\nK().go()\n",
+    ),
+    "class_attribute_holds_sys_path_self_append": (
+        BASE + "import sys\nclass K:\n    path = sys.path\n",
+        BASE
+        + "import sys\nclass K:\n    path = sys.path\n"
+        + "def go(self):\n    self.path.append('/x')\nK().go()\n",
+    ),
+    "class_attribute_holds_sys_path_call_argument": (
+        BASE + "import sys\nclass K:\n    path = sys.path\n",
+        BASE
+        + "import sys\nclass K:\n    path = sys.path\n"
+        + "def go(entry):\n    list.insert(entry.path, 0, '/x')\ngo(K())\n",
     ),
 }
 

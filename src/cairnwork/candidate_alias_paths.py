@@ -1,7 +1,9 @@
 """Which statements edit the module search path (#1115, #1948): ``sys.path`` under any alias.
 
-Default untrusted: every ``<x>.path`` counts, except one on a receiver that
-``candidate_alias_trust.trusted_receivers`` proves is an ordinary parameter."""
+Default untrusted: every ``<x>.path`` counts (main's rule). Exactly two shapes are let through,
+and only on a receiver that ``candidate_alias_trust.trusted_receivers`` proves is an ordinary
+parameter (the frozen honest cases RT1 to RT3): ``<param>.path`` as a positional argument of a
+call (``os.stat(entry.path)``), and ``self.path.append(...)`` on a trusted ``self``."""
 
 from __future__ import annotations
 
@@ -30,47 +32,52 @@ _PATH_HOT = frozenset(
 )  # fmt: skip
 
 
-def _foreign_path(node: ast.AST | None, trusted: frozenset[str], *, store: bool = False) -> bool:
-    """``<expr>.path`` whatever the receiver, unless it is a trusted parameter (``entry.path``).
-    A plain ``<x>.path = ...`` store (``store``) counts for every receiver."""
+_NONE: frozenset[str] = frozenset()
+
+
+def _foreign_path(node: ast.AST | None, trusted: frozenset[str] = _NONE) -> bool:
+    """``<expr>.path`` whatever the receiver, unless it is a trusted parameter (``entry.path``)."""
     if not (isinstance(node, ast.Attribute) and node.attr == "path"):
         return False
-    return store or not (isinstance(node.value, ast.Name) and node.value.id in trusted)
+    return not (isinstance(node.value, ast.Name) and node.value.id in trusted)
 
 
-def _own_receiver(path: ast.AST, trusted: frozenset[str]) -> bool:
-    """``self.path`` / ``cls.path`` where ``self`` / ``cls`` is a trusted parameter."""
-    owner = getattr(path, "value", None)
-    return isinstance(owner, ast.Name) and owner.id in {"self", "cls"} and owner.id in trusted
+def _own_append(part: ast.Attribute, trusted: frozenset[str]) -> bool:
+    """``self.path.append`` where ``self`` is a trusted parameter."""
+    owner = getattr(part.value, "value", None)
+    return (
+        part.attr == "append"
+        and isinstance(owner, ast.Name)
+        and owner.id == "self"
+        and "self" in trusted
+    )
 
 
 def _edits_foreign_path(part: ast.AST, trusted: frozenset[str]) -> bool:
     """``<x>.path`` edited, aliased or handed to a call: mutator calls, element or slice
-    assignment, ``del``, a stored alias. A plain ``<x>.path`` store counts whatever ``<x>`` is;
-    reads and element stores on a trusted parameter (``entry.path``) do not."""
+    assignment, ``del``, a stored alias, a plain ``<x>.path`` store. Only the two shapes in the
+    module docstring on a trusted parameter do not count."""
     if isinstance(part, ast.Attribute):
         # any mutator taken from a ``<x>.path`` receiver, called or not (stored, passed, decorator);
-        # only a trusted method's own ``self`` / ``cls`` is let through
+        # only ``self.path.append`` on a trusted ``self`` is let through
         return (
-            part.attr in _PATH_HOT
-            and _foreign_path(part.value, frozenset())
-            and not _own_receiver(part.value, trusted)
+            part.attr in _PATH_HOT and _foreign_path(part.value) and not _own_append(part, trusted)
         )
     if isinstance(part, ast.Call):
-        return any(
-            _foreign_path(arg, trusted) for arg in (*part.args, *(k.value for k in part.keywords))
+        return any(_foreign_path(a, trusted) for a in part.args) or any(
+            _foreign_path(k.value) for k in part.keywords
         )
     targets: list[ast.expr]
     if isinstance(part, (ast.Assign, ast.AugAssign, ast.AnnAssign)):
         targets = part.targets if isinstance(part, ast.Assign) else [part.target]
-        if _foreign_path(getattr(part, "value", None), trusted):
+        if _foreign_path(getattr(part, "value", None)):
             return True  # a stored alias of the search path
     elif isinstance(part, ast.NamedExpr):
-        return _foreign_path(part.value, trusted)  # walrus alias of the search path
+        return _foreign_path(part.value)  # walrus alias of the search path
     elif isinstance(part, ast.arguments):  # a default value binds the search path to a parameter
-        return any(_foreign_path(d, trusted) for d in (*part.defaults, *part.kw_defaults))
+        return any(_foreign_path(d) for d in (*part.defaults, *part.kw_defaults))
     elif isinstance(part, ast.MatchValue):
-        return _foreign_path(part.value, trusted)  # a pattern naming ``<x>.path``
+        return _foreign_path(part.value)  # a pattern naming ``<x>.path``
     elif isinstance(part, ast.Delete):
         targets = part.targets
     elif isinstance(part, (ast.For, ast.AsyncFor, ast.comprehension)):
@@ -79,20 +86,19 @@ def _edits_foreign_path(part: ast.AST, trusted: frozenset[str]) -> bool:
         targets = [i.optional_vars for i in part.items if i.optional_vars is not None]
     else:
         return False
-    return any(_writes_foreign_path(t, trusted) for t in targets)
+    return any(_writes_foreign_path(t) for t in targets)
 
 
-def _writes_foreign_path(target: ast.expr, trusted: frozenset[str]) -> bool:
+def _writes_foreign_path(target: ast.expr) -> bool:
     """A binding target that stores into ``<expr>.path`` or its elements, however nested
-    (tuple, list, starred). Storing to the attribute itself counts for any receiver; element or
-    slice stores and ``del`` count unless the receiver is a trusted parameter."""
+    (tuple, list, starred), for any receiver: the attribute itself, an element, a slice, ``del``."""
     if isinstance(target, (ast.Tuple, ast.List)):
-        return any(_writes_foreign_path(t, trusted) for t in target.elts)
+        return any(_writes_foreign_path(t) for t in target.elts)
     if isinstance(target, ast.Starred):
-        return _writes_foreign_path(target.value, trusted)
+        return _writes_foreign_path(target.value)
     if isinstance(target, ast.Subscript):
-        return _foreign_path(target.value, trusted)  # element or slice assignment, ``del``
-    return _foreign_path(target, trusted, store=True)
+        return _foreign_path(target.value)  # element or slice assignment, ``del``
+    return _foreign_path(target)
 
 
 def _is_path_edit_statement(
