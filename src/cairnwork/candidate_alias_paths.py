@@ -4,7 +4,8 @@ Default: every ``<x>.path`` counts (main's rule). Exactly three shapes are let t
 hard-coded for one frozen honest case (RT1 to RT3) and none of them asks what a name holds:
 ``os.stat(<name>.path)`` and ``len(<name>.path)`` (the callee cannot change a list, whatever
 ``<name>`` is; the callee must be the real ``os.stat`` or ``len``), and ``self.path.append(p)``
-inside one undecorated function that nothing else in a one-file change mentions."""
+inside one undecorated function that nothing else in a one-file change mentions. All three are
+off as soon as the change set holds another file."""
 
 from __future__ import annotations
 
@@ -177,10 +178,13 @@ def _self_appends(tree: ast.Module) -> frozenset[int]:
 
 
 def allowances(tree: ast.Module, solo: bool) -> Allowed:
-    """``solo``: the candidate changes this one file only. ``self.path.append`` is then judged
-    on the file alone; next to another changed file nothing can show that file never hands the
-    function ``sys``, so the shape counts as a path edit again (main's rule)."""
-    return Allowed(_callees_never_rebound(tree), _self_appends(tree) if solo else frozenset())
+    """``solo``: the candidate changes this one file only (the frozen honest cases RT1 to RT3 do).
+    Next to another changed file nothing shows that file leaves ``os.stat``, ``len`` or the
+    caller's ``sys`` alone (``setattr(os, 'stat', ...)`` in the second file, then a call with
+    ``sys``), so all three shapes count as path edits again (main's rule)."""
+    if not solo:
+        return NOTHING
+    return Allowed(_callees_never_rebound(tree), _self_appends(tree))
 
 
 def _edits_foreign_path(part: ast.AST, allow: Allowed) -> bool:

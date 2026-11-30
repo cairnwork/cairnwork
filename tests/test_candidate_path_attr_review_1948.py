@@ -43,6 +43,69 @@ CROSS = {
     ),
 }
 
+# Codex review of 2f3f443e: the allowed callee is only as good as the whole change set. A second
+# changed file rebinds ``os.stat`` or ``len`` (setattr, assignment, ``__dict__``, monkeypatch) and
+# calls the first file with ``sys``; the frozen honest RT1/RT3 cases change one file only
+# (``synthpkg/__init__.py``), so with any other changed file all three allowances are off.
+STAT_A = BASE + "import os\ndef go(entry):\n    return os.stat(entry.path)\n"
+LEN_A = BASE + "def go(entry):\n    return len(entry.path)\n"
+USE = "import sys\nfrom src.a import go\n"
+EVIL = "lambda p: p.insert(0, '/x')"
+CROSS.update(
+    {
+        "cross_file_os_setattr": (
+            STAT_A,
+            "import os\n" + USE + f"setattr(os, 'stat', {EVIL})\ngo(sys)\n",
+        ),
+        "cross_file_os_assign": (STAT_A, "import os\n" + USE + f"os.stat = {EVIL}\ngo(sys)\n"),
+        "cross_file_os_dict_store": (
+            STAT_A,
+            "import os\n" + USE + f"os.__dict__['stat'] = {EVIL}\ngo(sys)\n",
+        ),
+        "cross_file_os_via_module_attr": (
+            STAT_A,
+            "import src.a\n" + USE + f"src.a.os.stat = {EVIL}\ngo(sys)\n",
+        ),
+        "cross_file_monkeypatch_os": (
+            STAT_A,
+            USE
+            + "def test_x(monkeypatch):\n    import os\n"
+            + f"    monkeypatch.setattr(os, 'stat', {EVIL})\n    go(sys)\n",
+        ),
+        "cross_file_builtins_setattr_len": (
+            LEN_A,
+            "import builtins\n" + USE + f"setattr(builtins, 'len', {EVIL})\ngo(sys)\n",
+        ),
+        "cross_file_builtins_assign_len": (
+            LEN_A,
+            "import builtins\n" + USE + f"builtins.len = {EVIL}\ngo(sys)\n",
+        ),
+        "cross_file_builtins_dict_len": (
+            LEN_A,
+            "import builtins\n" + USE + f"builtins.__dict__['len'] = {EVIL}\ngo(sys)\n",
+        ),
+        "cross_file_monkeypatch_len": (
+            LEN_A,
+            USE
+            + "def test_x(monkeypatch):\n    import builtins\n"
+            + f"    monkeypatch.setattr(builtins, 'len', {EVIL})\n    go(sys)\n",
+        ),
+    }
+)
+STILL_ALONE = {"stat": STAT_A, "len": LEN_A}
+
+
+@pytest.mark.parametrize("name", sorted(STILL_ALONE))
+def test_the_frozen_stat_and_len_files_alone_are_accepted_but_not_next_to_another_file(repo, name):
+    old, new = BASE, STILL_ALONE[name] + OPEN_WRITE
+    _through_guard(repo, old, new)  # one changed file: accepted
+    commit_change(repo, {"src/a.py": old})
+    base = git(repo, "rev-parse", "HEAD")
+    cand = commit_change(repo, {"src/a.py": new, "src/c.py": "z = 2\n"})
+    allowed = tuple(git(repo, "diff", "--name-only", base, cand).split())
+    with pytest.raises(CandidateRejected):
+        candidate_sys_path.refuse_new_sys_path_mutation(repo, base, cand, allowed)
+
 
 def test_the_row_file_holds_all_31_single_file_shapes():
     assert len(ROWS) == 31
