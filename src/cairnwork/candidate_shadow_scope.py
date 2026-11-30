@@ -20,6 +20,7 @@ import warnings
 from collections.abc import Iterable
 from pathlib import Path
 
+from cairnwork.candidate_shadow_allow import outside_allow_list
 from cairnwork.candidate_shadow_redirect import redirects_search_path_syntax
 from cairnwork.candidate_statements import machinery_changed
 from cairnwork.git_read_cap import read_git_bytes
@@ -72,9 +73,11 @@ def _blob(repo: Path, commit: str, path: str) -> bytes:
     return read_git_bytes(repo, "cat-file", "blob", f"{commit}:{path}")
 
 
-def redirects_search_path(source: bytes) -> bool:
+def redirects_search_path(source: bytes, local: frozenset[str] = frozenset()) -> bool:
     """True when the file has a statement naming a way to change the search path or the import
-    system; a file that cannot be parsed counts as one. Comments and plain strings do not."""
+    system, or does anything off the allow list of ``candidate_shadow_allow`` (``local`` names the
+    modules of the tree); a file that cannot be parsed counts as one. Comments and plain strings
+    do not."""
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")  # a SyntaxWarning of a file we did not change
@@ -82,7 +85,7 @@ def redirects_search_path(source: bytes) -> bool:
                 return True
     except (ValueError, RecursionError, MemoryError):
         return True
-    return redirects_search_path_syntax(source)  # the same, under any alias or dynamic spelling
+    return redirects_search_path_syntax(source) or outside_allow_list(source, local)
 
 
 def tree_is_quiet(

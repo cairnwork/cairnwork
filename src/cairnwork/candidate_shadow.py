@@ -14,6 +14,7 @@ from pathlib import Path
 from cairnwork import git_read_cap as cap
 from cairnwork.candidate_recognise import recognised_test_imports
 from cairnwork.candidate_recognise_names import base_roots_from_tree
+from cairnwork.candidate_shadow_allow import local_names
 from cairnwork.candidate_shadow_scope import redirects_search_path, tree_is_quiet
 from cairnwork.git_read_cap import read_git_bytes
 from cairnwork.gitcmd import GitCommandError
@@ -59,15 +60,14 @@ def find_shadow_file(
         for mode, typ, oid, path in trees[commit]
         if _is_source(path)
     ]
-    first_path: dict[str, str] = {}
-    for _, path, oid in sources:
-        first_path.setdefault(oid, path)
+    first_path = {oid: path for _, path, oid in reversed(sources)}  # the first path of a blob
     parsed: dict[str, set[str] | None] = {}
     parsed_top: dict[str, set[str]] = {}
-    redirected = False  # some tree file has a statement that can change the search path
+    local = local_names([e[3] for tree in trees.values() for e in tree])
+    redirected = False  # some tree file can change the search path or is off the allow list
     for batch in _source_batches(repo, list(first_path)):  # each batch is read and parsed alone
         for oid, raw_blob in _read_source_blobs(repo, batch).items():
-            redirected = redirected or redirects_search_path(raw_blob)
+            redirected = redirected or redirects_search_path(raw_blob, local)
             try:
                 with warnings.catch_warnings():
                     warnings.simplefilter("ignore")
