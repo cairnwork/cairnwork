@@ -9,7 +9,8 @@ module. This check does not need a signal: it judges the added name and the dire
 A newly added (or type-changed) name that equals a standard-library module or a pytest-family name
 is refused unless the directory is provably not a search root: it holds an ``__init__.py`` in the
 candidate tree, it is not named by a ``pythonpath`` setting, and no ``.pth`` / ``sitecustomize`` /
-``usercustomize`` file or Python source with a path signal exists in the tree. The repository root
+``usercustomize`` file or Python source with a path signal exists in the tree (a word in a comment
+is no signal, #1948). The repository root
 (depth 0) and any directory without ``__init__.py`` always count as possible roots, because a test
 file, a ``conftest.py``, a script run in it or ``python -m`` from it each make it one. A
 configuration file that cannot be read, is over the read cap, is not UTF-8 or does not parse counts
@@ -31,11 +32,11 @@ import tomllib
 import unicodedata
 from collections.abc import Iterable
 
+from cairnwork.candidate_path_write import writes_import_path
 from cairnwork.candidate_shadow import _ALWAYS_SHADOW, _read_source_blobs, _source_batches
 from cairnwork.git_read_cap import read_git_bytes
 from cairnwork.gitcmd import GitCommandError
 from cairnwork.pytest_config_files import _CANDIDATES
-from cairnwork.sys_path_scan import scan_sys_path_blob
 from cairnwork.workspace import CandidateRejected
 
 # Fixed union of standard-library top-level names (CPython 3.14 plus modules removed in 3.12 and
@@ -279,7 +280,8 @@ def _refuse_shell_quoting(value: str) -> None:
 
 def _startup_or_path_signal(repo, tree: dict[str, str]) -> bool:
     """Whether the tree holds a ``.pth`` / startup file, or Python source that edits the path, so
-    no directory with ``__init__.py`` can be proved to be no root. Unreadable source counts."""
+    no directory with ``__init__.py`` can be proved to be no root. Unreadable source counts. The
+    scan is ``sys_path_scan``'s; only the text of a comment is ignored (#1948, ST1 and ST3)."""
     if any(p.endswith(".pth") or p.rsplit("/", 1)[-1] in _STARTUP for p in tree):
         return True
     sources = {p: o for p, o in tree.items() if p.casefold().endswith(".py")}
@@ -288,6 +290,6 @@ def _startup_or_path_signal(repo, tree: dict[str, str]) -> bool:
         first.setdefault(oid, path)
     for batch in _source_batches(repo, list(first)):
         for blob in _read_source_blobs(repo, batch).values():
-            if scan_sys_path_blob(blob) is not False:
+            if writes_import_path(blob):
                 return True
     return False
