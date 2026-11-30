@@ -38,6 +38,21 @@ def bare_strings(node: ast.AST) -> set[int]:
     }
 
 
+def prose_docstrings(node: ast.AST) -> set[int]:
+    """Ids of docstrings that are one line of plain prose: only these may hold a whole word
+    (``"we compile and eval the rules"``). A doctest example (``>>> exec(1)`` has code
+    punctuation), a multi-line docstring or a code-like line is hot as on main, since a doctest
+    run or a ``__doc__`` read runs it."""
+    return {
+        id(sub.value)
+        for sub in ast.walk(node)
+        if isinstance(sub, ast.Expr)
+        and isinstance(sub.value, ast.Constant)
+        and isinstance(sub.value.value, str)
+        and _prose(sub.value.value.strip())
+    }
+
+
 def _operand_strings(node: ast.AST) -> set[int]:
     """Ids of comparison operands (also inside a tuple, list or set) and assigned values."""
     found: set[int] = set()

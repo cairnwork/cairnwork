@@ -51,6 +51,8 @@ HONEST = [
     ("", 'err = "setenv failed"\n'),
     # a docstring naming only words that are not machinery
     ("", 'def g():\n    """we compile and eval the rules"""\n    return 1\n'),
+    # the same line with the quotes on their own lines
+    ("", 'def g():\n    """\n    we compile and eval the rules\n    """\n    return 1\n'),
 ]
 
 ATTACKS = [
@@ -323,6 +325,10 @@ PINNED = [
     ("", '"""importlib and discover notes"""\n'),
     ("", 'def g():\n    x = 1\n    "discover the importlib"\n    return x\n'),
     ("def helper():\n    '''uses importlib'''\n    return 1\n", "v = helper()\n"),
+    # round 6 self-attack: only a one-line prose docstring may hold a whole word; a multi-line one
+    # could carry a doctest example (or be read as text), so it is hot as on main
+    ("", "def T():\n    '''Summary.\n\n    We exec the rules.\n    '''\n"),
+    ("", "def T():\n    '''Summary.\n\n    Uses pickle here.\n    '''\n"),
     # round 5: a docstring or bare string naming a machinery word as an identifier (a string can be
     # resolved at run time), main refuses and so do we
     ("", 'def n():\n    """pytest_plugins and importlib"""\n    return 1\n'),

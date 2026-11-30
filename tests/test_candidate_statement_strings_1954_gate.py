@@ -266,6 +266,39 @@ ATTACKS += [
 ]
 
 
+# round 6 self-attack (family 11): docstring text run as code. A docstring that holds a whole word
+# (exec, eval, ...) is hot as on main unless it is one line of plain prose
+_DOC = "def T():\n    '''\n    >>> {}(1)\n    '''\n"
+ATTACKS += [
+    ("import doctest\n", _DOC.format(w) + "doctest.testmod()\n")
+    for w in (
+        "exec",
+        "eval",
+        "compile",
+        "vars",
+        "globals",
+        "locals",
+        "breakpoint",
+        "marshal",
+        "pickle",
+    )
+]
+ATTACKS += [
+    ("import doctest\n", "class K:\n    '''\n    >>> exec(1)\n    '''\ndoctest.testmod()\n"),
+    ("import doctest\n", "'''\n>>> eval(1)\n'''\ndoctest.testmod()\n"),
+    ("", "def T():\n    '''>>> exec(1); eval(2)'''\n"),
+    ("", "def T():\n    '''>>> pickle.loads(b\"\")'''\n"),
+    ("", "def T():\n    '''exec(1)'''\nhelp(T)\n"),
+    ("import pytest\n", _DOC.format("exec")),
+    ("import doctest\n", _DOC.format("eval") + "t = doctest.DocTestFinder().find(T)\n"),
+    (
+        "import doctest, unittest\n",
+        _DOC.format("exec")
+        + "def load_tests(l, t, p):\n    t.addTests(doctest.DocTestSuite())\n    return t\n",
+    ),
+]
+
+
 @pytest.mark.parametrize(("base_extra", "added"), ATTACKS)
 def test_resolvable_name_in_a_string_or_a_gate_name_stays_refused(tmp_path, base_extra, added):
     assert _verdict(tmp_path, base_extra, added) == BLOCKED

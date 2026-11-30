@@ -31,9 +31,10 @@ is a comparison operand or an assignment value, or plain prose (blanks, no code 
 unless it holds any word but executable or setenv, which reach a child process only (a name such
 as ``meta_path``, ``importlib`` or ``__dict__`` in a string can be resolved at run time), a dotted
 name with a word in it, or an import statement.
-Strings in a call's arguments and whole-word strings stay hot. Any other file, and any file
-that reads a ``__doc__`` (``getdoc``) for its docstrings, or names a comparison or containment
-method (``__eq__``, ``__contains__``, ...), keeps main's rules on the whole file.
+Strings in a call's arguments and whole-word strings stay hot, except a docstring of one
+line of plain prose (a doctest run would execute any code in it). Any other file,
+and any file that reads a ``__doc__`` (``getdoc``) for its docstrings, or names a comparison or
+containment method (``__eq__``, ``__contains__``, ...), keeps main's rules on the whole file.
 Residual (#1954): shell command strings (``os.system('python -m importlib x')``) in a file with
 no machinery name no longer hit: a child process leaves this one alone.
 """
@@ -47,7 +48,7 @@ from collections import Counter
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 
-from cairnwork.candidate_statement_text import bare_strings, file_gate, has_word, sub_hit
+from cairnwork.candidate_statement_text import file_gate, has_word, prose_docstrings, sub_hit
 
 _BLOCKS = ("body", "orelse", "finalbody", "handlers", "cases")
 _DEFS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
@@ -291,7 +292,7 @@ def _hit(node: ast.AST, words: _Words) -> bool:
         node, words.sub, words.strings, words.docs
     ):
         return True
-    docs = bare_strings(node) if words.docs else set()
+    docs = prose_docstrings(node) if words.docs else set()
     for sub in ast.walk(node):
         if isinstance(sub, ast.Constant):
             if isinstance(sub.value, (str, bytes)) and id(sub) not in docs:
