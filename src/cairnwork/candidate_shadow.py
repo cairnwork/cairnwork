@@ -14,7 +14,7 @@ from pathlib import Path
 from cairnwork import git_read_cap as cap
 from cairnwork.candidate_recognise import recognised_test_imports
 from cairnwork.candidate_recognise_names import base_roots_from_tree
-from cairnwork.candidate_shadow_allow import local_names
+from cairnwork.candidate_shadow_allow import broken_init_dirs, local_names
 from cairnwork.candidate_shadow_scope import redirects_search_path, tree_is_quiet
 from cairnwork.git_read_cap import read_git_bytes
 from cairnwork.gitcmd import GitCommandError
@@ -100,6 +100,7 @@ def find_shadow_file(
         for p in paths
         if p.rsplit("/", 1)[-1] == "__init__.py" and changed.get(p) != "ADD"
     }
+    init_dirs -= broken_init_dirs([[e[3] for e in tree] for tree in trees.values()])
     quiet = tree_is_quiet(repo, base_commit, candidate, changed, chain(*trees.values()), redirected)
     for path in sorted(changed):
         if _is_shadow(

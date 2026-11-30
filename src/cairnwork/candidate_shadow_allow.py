@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import ast
 import re
+import sys
 import warnings
 
 from cairnwork.sys_path_names import SAFE_SYS
@@ -51,6 +52,26 @@ _DYNAMIC = frozenset(
 )  # fmt: skip
 _PATH_WORDS = ("pythonpath", "syspath", "meta_path", "path_hooks", "addsitedir", "inicfg")
 _PYTHON = re.compile(r"python[0-9.]*")
+_EVAL_MARKS = frozenset(
+    {"skipif", "xfail"}
+)  # ``pytest.mark.skipif("<source>")`` evaluates a string
+_FRAMES = frozenset(
+    {"f_globals", "f_locals", "f_builtins", "f_back", "f_code", "tb_frame", "tb_next", "gi_frame",
+     "cr_frame", "ag_frame", "gi_code", "cr_code", "ag_code", "func_globals"}
+)  # fmt: skip
+_GIT = frozenset(
+    {"status", "log", "diff", "show", "rev-parse", "ls-files", "branch", "describe", "rev-list",
+     "--version", "version"}
+)  # fmt: skip
+_TYPES = frozenset({"SimpleNamespace", "MappingProxyType", "NoneType"})
+_DATACLASSES = frozenset(
+    {"dataclass", "field", "fields", "asdict", "astuple", "replace", "is_dataclass", "KW_ONLY",
+     "InitVar"}
+)  # fmt: skip
+_TYPING_LOWER = frozenset({"cast", "overload", "final", "runtime_checkable"})
+_CLOSED = frozenset({"types", "typing", "dataclasses"})
+_INERT = frozenset({"abc", "logging", "queue", "string", "token"})  # tests import these by name
+_STDLIB = frozenset(sys.stdlib_module_names) | frozenset(sys.builtin_module_names)
 
 
 def local_names(paths: list[str]) -> frozenset[str]:
@@ -58,10 +79,21 @@ def local_names(paths: list[str]) -> frozenset[str]:
     names: set[str] = set()
     for path in paths:
         *dirs, leaf = path.split("/")
-        names.update(dirs)
-        if leaf.endswith(".py"):
+        if leaf == "__init__.py" and dirs:
+            names.add(dirs[-1])
+        elif leaf.endswith(".py"):
             names.add(leaf[:-3])
     return frozenset(names)
+
+
+def broken_init_dirs(trees: list[list[str]]) -> set[str]:
+    """Directories that hold a module in some tree that has no ``__init__.py`` there: a hidden
+    test commit that deletes the package marker turns the member into a top-level module."""
+    broken: set[str] = set()
+    for paths in trees:
+        marked = {p.rpartition("/")[0] for p in paths if p.rsplit("/", 1)[-1] == "__init__.py"}
+        broken |= {p.rpartition("/")[0] for p in paths if "/" in p} - marked
+    return broken
 
 
 def outside_allow_list(source: bytes, local: frozenset[str]) -> bool:
@@ -77,8 +109,10 @@ def outside_allow_list(source: bytes, local: frozenset[str]) -> bool:
 
 class _Check:
     def __init__(self, tree: ast.Module, local: frozenset[str]) -> None:
-        self.ok_modules = ALLOWED | local
+        self.inert = local & _INERT  # a tree file named like a harmless stdlib module
+        self.ok_modules = ALLOWED | (local - _STDLIB) | self.inert
         self.modules: set[str] = set()
+        self.inert_used: set[str] = set()
         self.launchers: set[str] = set()
         nodes = list(ast.walk(tree))
         self.bad_import = any(self._import(n) for n in nodes)
@@ -98,7 +132,10 @@ class _Check:
                 top = alias.name.split(".")[0]
                 if top not in self.ok_modules or alias.asname not in {None, alias.name}:
                     return True
-                self.modules.add(top)
+                if top in self.inert and top not in ALLOWED:
+                    self.inert_used.add(top)
+                else:
+                    self.modules.add(top)
         elif isinstance(node, ast.ImportFrom) and node.level == 0:
             top = (node.module or "").split(".")[0]
             names = {alias.name for alias in node.names}
@@ -106,8 +143,12 @@ class _Check:
                 a.asname not in {None, a.name} for a in node.names
             ):
                 return True
+            if top in self.inert and top not in ALLOWED:
+                return True  # ``from string import x`` may mean the stdlib module
             allowed = {"sys": SAFE_SYS, "subprocess": _SUBPROCESS, "pytest": _PYTEST}.get(top)
             if "*" in names or (allowed is not None and not names <= allowed):
+                return True
+            if top in _CLOSED and not all(_closed_ok(top, name) for name in names):
                 return True
             if top == "subprocess":
                 self.launchers |= names & _LAUNCH
@@ -125,20 +166,27 @@ class _Check:
     def _name(self, node: ast.Name) -> bool:
         if node.id in _DYNAMIC or _odd_dunder(node.id) or _path_word(node.id):
             return True
-        if node.id in self.modules:
+        if node.id in self.modules or node.id in self.inert_used:
             return id(node) not in self.bases  # only ever the base of ``name.attribute``
         return node.id in self.launchers and id(node) not in self.callee
 
     def _attribute(self, node: ast.Attribute) -> bool:
-        if _odd_dunder(node.attr) or _path_word(node.attr):
+        if _odd_dunder(node.attr) or _path_word(node.attr) or node.attr in _FRAMES:
             return True
         owner = node.value
+        if node.attr in _EVAL_MARKS and not (isinstance(owner, ast.Name) and owner.id == "pytest"):
+            return True
+        if isinstance(owner, ast.Name) and owner.id in self.inert_used:
+            # one plain attribute, none that is a module (``logging.os``) or private
+            return node.attr[:1] == "_" or node.attr in _STDLIB or id(node) in self.chained
         if not (isinstance(owner, ast.Name) and owner.id in self.modules):
             return False
         if owner.id == "sys":
             return node.attr not in SAFE_SYS or (
                 id(node) in self.chained and node.attr not in _SYS_CHAIN
             )
+        if owner.id in _CLOSED:
+            return not _closed_ok(owner.id, node.attr) or id(node) in self.chained
         if owner.id == "pytest":
             return node.attr not in _PYTEST
         if owner.id == "subprocess":
@@ -158,6 +206,18 @@ class _Check:
             and "subprocess" in self.modules
             and func.attr in _LAUNCH  # type: ignore[union-attr]
         )
+
+
+def _closed_ok(module: str, name: str) -> bool:
+    """The few names of ``types``, ``typing`` and ``dataclasses`` a tree file may use: no module
+    reachable through them (``dataclasses.inspect.os``) and nothing that evaluates a string."""
+    if module == "types":
+        return name in _TYPES
+    if module == "dataclasses":
+        return name in _DATACLASSES
+    if module == "typing":
+        return name in _TYPING_LOWER or (name[:1].isupper() and name != "ForwardRef")
+    return False
 
 
 def _odd_dunder(name: str) -> bool:
@@ -183,10 +243,17 @@ def _listed_command(call: ast.Call) -> bool:
         return False
     program, args = words[0], words[1:]
     if program == "git":
-        return True
+        return bool(args) and args[0] in _GIT and not any(_git_runs(word) for word in args)
     if not _PYTHON.fullmatch(program):
         return False
     return args == ["--version"] or (args[:2] == ["-m", "pytest"] and set(args[2:]) <= _OPTIONS)
+
+
+def _git_runs(word: str) -> bool:
+    """An argument through which git starts another program (``-c alias.x=!python3 dir``)."""
+    return (
+        word == "-c" or "!" in word or word.startswith(("--ext", "--exec", "--config", "--upload"))
+    )
 
 
 def _is_value(node: ast.AST) -> bool:
