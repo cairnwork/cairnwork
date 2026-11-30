@@ -115,34 +115,14 @@ HONEST.update(
     }
 )
 
-# Honest shapes outside the frozen cases RT1 to RT3 (#1948 minimal widening): ``sys`` handed to a
-# call, returned or passed on (the trust proof gives up on every bare ``sys``; the review found
-# 15 ways to hand ``sys`` back to a trusted parameter that way), ``sys.<attr>`` handed to a call,
-# and ``<param>.path`` forms other than a positional call argument or ``self.path.append``
-# (stored alias, element store, ``self.path.extend``, defaults, keyword-only). Main's refusal is
-# kept: PINNED, expected REFUSED (origin/main refuses them too); a general widening is for after R6.
+# PINNED (#1948 minimal widening): honest ``<param>.path`` forms outside the three hard-coded shapes
+# (``os.stat(x.path)``, ``len(x.path)``, ``self.path.append`` in a lone function): a stored alias,
+# an element store, ``self.path.extend``. Main refuses them, so does this PR; a general widening
+# is for after R6. (The ``sys`` handed to a call / returned rows of the first version are plain
+# honest ``os.stat(entry.path)`` files now: the callee is hard-coded, nothing asks what ``entry``
+# holds, so they stay in HONEST and are accepted, as on the frozen RT1.)
 PINNED = {
-    name: HONEST.pop(name)
-    for name in (
-        "sys_attribute_passed",
-        "sys_attribute_to_file_function",
-        "item_path_alias",
-        "item_path_element",
-        "self_path_extend",
-        "constant_default_param",
-        "keyword_only_param",
-        "sys_handed_on_to_second_function",
-        "sys_returned_by_function_called_as_statement",
-        "sys_returned_conditionally",
-        "sys_returned_in_dict",
-        "sys_returned_in_list",
-        "sys_returned_in_set",
-        "sys_returned_with_or",
-        "sys_to_method_other_param",
-        "sys_to_other_function_keyword",
-        "sys_to_other_function_positional",
-        "sys_to_second_param_only",
-    )
+    name: HONEST.pop(name) for name in ("item_path_alias", "item_path_element", "self_path_extend")
 }
 
 SYS_EDITS = {

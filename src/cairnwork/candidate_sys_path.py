@@ -180,7 +180,7 @@ def refuse_new_sys_path_mutation(
         )
         for path in changed:
             signal = path.endswith(".py") and _blob_signal(
-                repo, base, candidate, path, changed, shadowed
+                repo, base, candidate, path, changed, shadowed, len(changes.entries) == 1
             )
             if signal:  # a base signal is no exemption: it may be a comment next to a redirect
                 if signal == _MACHINERY:  # an in-process swap needs no file (#303 SWAP, finders)
@@ -253,6 +253,7 @@ def _blob_signal(
     path: str,
     changed: dict[str, str],
     shadowed: frozenset[str] = frozenset(),
+    solo: bool = False,
 ) -> str:
     """Read and scan one committed blob: "" (none), _REDIRECT (a path or program launch, which
     needs a shadow file) or _MACHINERY (an added or removed statement reaches machinery).
@@ -277,6 +278,6 @@ def _blob_signal(
         old, data, _MACHINERY_WORDS, _REACH_WORDS, DYNAMIC_ACCESS_DENYLIST, shadowed
     ):
         return _MACHINERY
-    if runtime_shadow_added(old, data):
+    if runtime_shadow_added(old, data, solo):
         return _RUNTIME
     return _REDIRECT
