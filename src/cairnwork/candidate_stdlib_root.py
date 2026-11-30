@@ -9,8 +9,8 @@ module. This check does not need a signal: it judges the added name and the dire
 A newly added (or type-changed) name that equals a standard-library module or a pytest-family name
 is refused unless the directory is provably not a search root: it holds an ``__init__.py`` in the
 candidate tree, it is not named by a ``pythonpath`` setting, and no ``.pth`` / ``sitecustomize`` /
-``usercustomize`` file or Python source that writes the import path exists in the tree (#1948: a
-word in a comment or a docstring is no write). The repository root
+``usercustomize`` file or Python source with a path signal exists in the tree (a word in a comment
+is no signal, #1948). The repository root
 (depth 0) and any directory without ``__init__.py`` always count as possible roots, because a test
 file, a ``conftest.py``, a script run in it or ``python -m`` from it each make it one. A
 configuration file that cannot be read, is over the read cap, is not UTF-8 or does not parse counts
@@ -279,10 +279,9 @@ def _refuse_shell_quoting(value: str) -> None:
 
 
 def _startup_or_path_signal(repo, tree: dict[str, str]) -> bool:
-    """Whether the tree holds a ``.pth`` / startup file, or Python source whose syntax writes the
-    import path (``candidate_path_write``: a comment or a docstring is not one; a program launch,
-    a test runner entry point and a held name are), so no directory with ``__init__.py`` can be
-    proved to be no root. Unreadable source counts."""
+    """Whether the tree holds a ``.pth`` / startup file, or Python source that edits the path, so
+    no directory with ``__init__.py`` can be proved to be no root. Unreadable source counts. The
+    scan is ``sys_path_scan``'s; only the text of a comment is ignored (#1948, ST1 and ST3)."""
     if any(p.endswith(".pth") or p.rsplit("/", 1)[-1] in _STARTUP for p in tree):
         return True
     sources = {p: o for p, o in tree.items() if p.casefold().endswith(".py")}

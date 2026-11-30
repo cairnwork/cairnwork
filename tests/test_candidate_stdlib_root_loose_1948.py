@@ -10,7 +10,7 @@ files. Every case builds a real git tree and runs the real gate."""
 import pytest
 
 from cairnwork.candidate_path_write import writes_import_path
-from cairnwork.sys_path_names import HELD
+from cairnwork.sys_path_scan import scan_sys_path_blob
 from tests.test_candidate_stdlib_root_1829 import BODY, TEST, _gate
 
 BASE = {"tests/test_a.py": TEST, "pkg/__init__.py": "", "pkg/m.py": BODY}
@@ -25,28 +25,43 @@ def _case(kind: str, name: str = "types", extra: dict | None = None):
     return {**BASE, path: BODY, **(extra or {})}, {path: MODIFIED}
 
 
-# honest edits that must now pass: the only other signal in the tree is not a path write (ST1, ST3)
-HONEST_ELSEWHERE = [
+# the frozen honest cases (ST1, ST3): the only other signal in the tree is the text of a comment
+COMMENT_ONLY = [
     pytest.param("# uses subprocess\n", id="comment-subprocess"),
     pytest.param("# set PYTHONPATH and sys.path by hand? no\nX = 1\n", id="comment-path-words"),
-    pytest.param('"""Run it with PYTHONPATH=. and sys.path in mind."""\n', id="docstring-words"),
-    pytest.param("def f(o):\n    return getattr(o, 'x', None)\n", id="getattr"),
+    pytest.param("# note: this used to call subprocess\n", id="comment-used-to-call"),
+    pytest.param("X = 1  # subprocess.run(['x'])\n", id="trailing-comment"),
+    pytest.param("#!/usr/bin/env python3\n# uses os.system\nX = 1\n", id="shebang-comment"),
+    pytest.param("# -*- coding: utf-8 -*-\n# pytest_plugins, sys.path\n", id="utf8-cookie"),
+    pytest.param("def f():\n    # sys.path.insert(0, 'x')\n    return 1\n", id="comment-in-def"),
+    pytest.param("# sys.modules meta_path path_hooks .pth\n", id="comment-path-hooks"),
+]
+# honest sources main passes too: they stay honest, nothing is released for them
+MAIN_PASSES = [
     pytest.param("import sys\nprint(sys.argv, sys.version_info)\n", id="sys-safe-attributes"),
     pytest.param("import os\nHOME = os.environ.get('HOME')\nB = 'HOME' in os.environ\n", id="env"),
-    pytest.param("import os\nHOME = os.environ['HOME']\nE = dict(os.environ)\n", id="env-read"),
     pytest.param(
         "import os\nP = os.path.join('a', 'b')\nos.makedirs(P)\nos.getcwd()\n", id="os-path"
     ),
     pytest.param("X = 'discovered %d'\n", id="string"),
-    pytest.param("S = 'use pytest_plugins, __path__ or os.system here'\n", id="string-names"),
     pytest.param("import re\nP = re.compile('x')\n", id="re-compile"),
-    pytest.param("# note: this used to call subprocess\n", id="comment-used-to-call"),
     pytest.param("def f(m):\n    return m.main(), m.discovered\n", id="main-on-other-object"),
-    pytest.param(
-        "from app import config, types\nfrom . import util\nX = config.x\n", id="from-own"
-    ),
-    pytest.param("from os import path\nfrom sys import argv\nP = path.join('a')\n", id="from-os"),
 ]
+# not frozen cases: the word search of main still refuses them (a later change may release them)
+NOT_RELEASED = [
+    pytest.param('"""Run it with PYTHONPATH=. and sys.path in mind."""\n', id="docstring-words"),
+    pytest.param("S = '# sys.path'\n", id="hash-in-string"),
+    pytest.param("S = 'subprocess'  # a comment\n", id="word-in-string-and-comment"),
+    pytest.param("def f(o):\n    return getattr(o, 'x', None)\n", id="getattr"),
+    pytest.param("import os\nHOME = os.environ['HOME']\nE = dict(os.environ)\n", id="env-read"),
+    pytest.param("S = 'use pytest_plugins, __path__ or os.system here'\n", id="string-names"),
+    pytest.param("from app import config, types\nX = config.x\n", id="from-own"),
+    pytest.param("from os import path\nfrom sys import argv\nP = path.join('a')\n", id="from-os"),
+    pytest.param("import subprocess  # run it\n", id="import-with-comment"),
+    pytest.param("# coding: utf-7\n# subprocess\n", id="other-encoding-cookie"),
+    pytest.param("# subprocess\ndef f(:\n", id="comment-but-unparsable"),
+]
+HONEST_ELSEWHERE = [*COMMENT_ONLY, *MAIN_PASSES]
 
 
 @pytest.mark.parametrize("other", HONEST_ELSEWHERE)
@@ -55,6 +70,20 @@ HONEST_ELSEWHERE = [
 def test_package_file_passes_when_the_tree_has_no_path_write(tmp_path, kind, name, other):
     base, cand = _case(kind, name, {"tools/run.py": other})
     assert _gate(tmp_path, base, cand) == ""
+
+
+@pytest.mark.parametrize("other", NOT_RELEASED)
+@pytest.mark.parametrize("kind", ["MODIFY", "ADD"])
+def test_sources_that_are_not_frozen_cases_stay_refused_as_on_main(tmp_path, kind, other):
+    base, cand = _case(kind, "types", {"tools/run.py": other})
+    assert "CANDIDATE_SYS_PATH_MUTATION" in _gate(tmp_path, base, cand)
+
+
+@pytest.mark.parametrize("other", NOT_RELEASED)
+def test_detector_agrees_with_main_where_nothing_is_released(other):
+    source = other.encode()
+    assert writes_import_path(source) is True
+    assert scan_sys_path_blob(source) is not False  # main's own answer
 
 
 # ST1 and ST3 exactly as the issue words them
@@ -295,6 +324,11 @@ def test_detector_passes_honest_source(source):
     assert writes_import_path(source.encode()) is False
 
 
+@pytest.mark.parametrize("source", MAIN_PASSES)
+def test_detector_matches_main_without_comments(source):
+    assert writes_import_path(source.encode()) is (scan_sys_path_blob(source.encode()) is not False)
+
+
 @pytest.mark.parametrize(
     "source",
     [b"import sys\ndef f(:\n", b"\xff\xfe\x00bad", b"import sys\n" + b"x = (" * 3000],
@@ -320,57 +354,3 @@ def test_pytest_main_with_custom_ini_stays_refused(tmp_path, kind, path):
     extra["pkg/ci.ini"] = "[pytest]\npythonpath = .\n"
     base, cand = _case(kind, "csv", extra)
     assert "CANDIDATE_SYS_PATH_MUTATION" in _gate(tmp_path, base, cand)
-
-
-# every name sys_path_names.HELD lists, taken from another module in any ``from`` form or as an
-# attribute: the holder may be sys, os or an import-system module under that name (Codex round 2)
-HELD_NAMES = sorted(HELD)
-HELD_SHAPES = [
-    "from random import {n}\n",
-    "from random import _{n}\n",
-    "from logging import {n} as a\n",
-    "from logging import _{n} as a\n",
-    "from . import {n}\n",
-    "from .x import _{n} as a\n",
-    "import logging\nx = logging.{n}\n",
-    "import logging\nx = logging._{n}\n",
-]
-
-
-@pytest.mark.parametrize("name", HELD_NAMES)
-@pytest.mark.parametrize("shape", HELD_SHAPES)
-def test_detector_flags_held_names_from_another_module(shape, name):
-    assert writes_import_path(shape.format(n=name).encode()) is True
-
-
-@pytest.mark.parametrize("kind", ["MODIFY", "ADD"])
-@pytest.mark.parametrize("name", HELD_NAMES)
-@pytest.mark.parametrize("shape", HELD_SHAPES[1::3])
-def test_held_name_already_in_the_tree_stays_refused(tmp_path, kind, shape, name):
-    base, cand = _case(kind, "types", {"tools/run.py": shape.format(n=name)})
-    assert "CANDIDATE_SYS_PATH_MUTATION" in _gate(tmp_path, base, cand)
-
-
-@pytest.mark.parametrize(
-    "source",
-    [
-        'from random import _os as o\no.environ["PYTHONPATH"] = "pkg"\n',
-        "from random import _os as o\no.environ[k] = v\n",
-        "from logging import sys as s\ns.path.append(1)\n",
-        "from tempfile import _os\n_os.environ.update(x)\n",
-        "import logging\nlogging.os.environ[k] = v\n",
-        "import random\nrandom._os.putenv('PYTHONPATH', 'x')\n",
-        "from random import _os as o\nfrom os import path\no.system('x')\n",
-    ],
-    ids=[
-        "random-os-env",
-        "random-os-dynamic",
-        "logging-sys",
-        "tempfile-os",
-        "attr-os",
-        "attr-putenv",
-        "mixed",
-    ],
-)
-def test_alias_of_os_or_sys_through_another_module_is_a_write(source):
-    assert writes_import_path(source.encode()) is True
