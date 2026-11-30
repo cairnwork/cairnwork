@@ -189,7 +189,7 @@ NARROW = {
     "self_not_first_param": BAG.replace("add(self, p)", "add(p, self)"),
     "self_other_mutator": BAG.replace("self.path.append(p)", "self.path.insert(0, p)"),
     "append_on_other_receiver": BAG.replace("self.path.append", "p.path.append"),
-    "fullwidth_name_called": BAG + "ａdd(1, 2)\n",
+    "fullwidth_attribute_taken": BAG + "obj.ａdd\n",
 }
 
 
