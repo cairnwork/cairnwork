@@ -182,9 +182,7 @@ def refuse_new_sys_path_mutation(
             signal = path.endswith(".py") and _blob_signal(
                 repo, base, candidate, path, changed, shadowed
             )
-            # a base signal is no exemption (it may be a comment next to a redirect), except for a
-            # package member that no path write or setting of the whole tree can reach (#1948)
-            if signal:
+            if signal:  # a base signal is no exemption: it may be a comment next to a redirect
                 if signal == _MACHINERY:  # an in-process swap needs no file (#303 SWAP, finders)
                     raise CandidateRejected(
                         "CANDIDATE_SYS_PATH_MUTATION",
