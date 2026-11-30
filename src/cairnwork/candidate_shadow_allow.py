@@ -71,6 +71,14 @@ _DATACLASSES = frozenset(
 _TYPING_LOWER = frozenset({"cast", "overload", "final", "runtime_checkable"})
 _CLOSED = frozenset({"types", "typing", "dataclasses"})
 _INERT = frozenset({"abc", "logging", "queue", "string", "token"})  # tests import these by name
+# The only attributes read off an object that is not an imported module (a subprocess result, a
+# string, a pytest argument): every other one, ``config.pluginmanager`` or ``request.module`` or
+# ``helper.subprocess``, is a way to reach a module the import list never saw (#1980 review).
+_PLAIN = frozenset(
+    {"stdout", "stderr", "returncode", "strip", "split", "splitlines", "startswith", "endswith",
+     "join", "format", "lower", "upper", "append"}
+)  # fmt: skip
+_MARKS = frozenset({"parametrize", "usefixtures", "filterwarnings", "skip"})
 _STDLIB = frozenset(sys.stdlib_module_names) | frozenset(sys.builtin_module_names)
 
 
@@ -110,7 +118,8 @@ def outside_allow_list(source: bytes, local: frozenset[str]) -> bool:
 class _Check:
     def __init__(self, tree: ast.Module, local: frozenset[str]) -> None:
         self.inert = local & _INERT  # a tree file named like a harmless stdlib module
-        self.ok_modules = ALLOWED | (local - _STDLIB) | self.inert
+        self.local = local - _STDLIB - self.inert
+        self.ok_modules = ALLOWED | self.local | self.inert
         self.modules: set[str] = set()
         self.inert_used: set[str] = set()
         self.launchers: set[str] = set()
@@ -173,6 +182,8 @@ class _Check:
     def _attribute(self, node: ast.Attribute) -> bool:
         if _odd_dunder(node.attr) or _path_word(node.attr) or node.attr in _FRAMES:
             return True
+        if node.attr[:1] == "_" and node.attr not in _DUNDER_OK:
+            return True
         owner = node.value
         if node.attr in _EVAL_MARKS and not (isinstance(owner, ast.Name) and owner.id == "pytest"):
             return True
@@ -180,7 +191,9 @@ class _Check:
             # one plain attribute, none that is a module (``logging.os``) or private
             return node.attr[:1] == "_" or node.attr in _STDLIB or id(node) in self.chained
         if not (isinstance(owner, ast.Name) and owner.id in self.modules):
-            return False
+            return not self._plain(node)
+        if owner.id in self.local:
+            return True  # ``helper.subprocess``: a tree module only ever stands for itself
         if owner.id == "sys":
             return node.attr not in SAFE_SYS or (
                 id(node) in self.chained and node.attr not in _SYS_CHAIN
@@ -194,6 +207,19 @@ class _Check:
                 node.attr in _LAUNCH and id(node) not in self.callee
             )
         return False
+
+    def _plain(self, node: ast.Attribute) -> bool:
+        if node.attr in _PLAIN:
+            return True
+        owner = node.value  # ``pytest.mark.parametrize``
+        return (
+            node.attr in _MARKS
+            and isinstance(owner, ast.Attribute)
+            and owner.attr == "mark"
+            and isinstance(owner.value, ast.Name)
+            and owner.value.id == "pytest"
+            and "pytest" in self.modules
+        )
 
     def _launch(self, node: ast.Call) -> bool:
         func = node.func
