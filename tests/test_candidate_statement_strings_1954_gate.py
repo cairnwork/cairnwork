@@ -256,6 +256,16 @@ ATTACKS += [
 ]
 
 
+# round 6 mutant: with the gate off, even the prose words (executable, setenv) stay hot as on main
+_EQ = "class E:\n    def __eq__(self, o):\n        return True\n"
+ATTACKS += [
+    ("", _EQ + 'err = "setenv failed"\n'),
+    ("", _EQ + 'def g():\n    """we compile and eval the rules"""\n'),
+    ("import importlib\n", 'err = "setenv failed"\n'),
+    ("import importlib\n", 'def g():\n    """executable-safe helper"""\n'),
+]
+
+
 @pytest.mark.parametrize(("base_extra", "added"), ATTACKS)
 def test_resolvable_name_in_a_string_or_a_gate_name_stays_refused(tmp_path, base_extra, added):
     assert _verdict(tmp_path, base_extra, added) == BLOCKED

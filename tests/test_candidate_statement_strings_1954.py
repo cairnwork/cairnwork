@@ -307,7 +307,11 @@ ATTACKS = [
 PINNED = [
     # round 6 (layer1 ruling): importlib, builtins and discover are no longer exempt words, since
     # a string holding one can be resolved to the live object; these honest edits stay refused,
-    # as on main (they were HONEST rows before)
+    # as on main (they were HONEST rows before). layer1 08:35: the R6 frozen shapes a-M1-1
+    # ("discovered %d") and a-M1-5 (NAME = "builtins") are pinned here, expect REFUSED, not
+    # loosened and not hard-coded: C.1 keeps only executable and setenv as honest words
+    ("", 'def fmt(x):\n    return "discovered %d" % x\n'),
+    ("", 'NAME = "builtins"\n'),
     ("", 'def g(x):\n    return "discovered %d" % x\n'),
     ("", 'msg = "discovered %d"\n'),
     ("", 'kind = "builtins"\n'),
