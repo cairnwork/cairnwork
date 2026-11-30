@@ -5,7 +5,8 @@ a directory with ``__init__.py`` may still be an import root. The answer is the 
 ``sys_path_scan.scan_sys_path_blob`` gives (a byte search for path and launcher words plus its
 syntax rules), with one deliberate exception: the text of a comment does not count. A comment
 cannot run, so ``# uses subprocess`` in an untouched ``tools/run.py`` no longer refuses an honest
-edit of ``pkg/types.py`` (ST1: MODIFY, ST3: ADD, a package directory with ``__init__.py``).
+edit of ``pkg/types.py`` (ST1: MODIFY, ST3: ADD, a package directory with ``__init__.py``). The
+``#!`` that opens line 1 is no comment: ``env -S PYTHONPATH=pkg python3`` runs, so it is scanned.
 
 Nothing else is relaxed. A word in a string, a docstring or code, every syntax rule and every
 unreadable input keep the answer ``scan_sys_path_blob`` gives, so whatever main refused is still
@@ -131,6 +132,12 @@ def _tree_dump(data: bytes) -> str:
         return ast.dump(ast.parse(data))
 
 
+def _is_shebang(tok: tokenize.TokenInfo) -> bool:
+    """The ``#!`` that opens line 1 is read by the kernel and ``env`` (``env -S NAME=value``), so
+    it is code for this check, not comment text."""
+    return tok.start == (1, 0) and tok.string.startswith("#!")
+
+
 def _without_comments(data: bytes) -> bytes:
     """``data`` with every comment removed, or ``data`` itself when that cannot be shown safe."""
     try:
@@ -141,7 +148,7 @@ def _without_comments(data: bytes) -> bytes:
         comments = [
             tok.start + (tok.end[1],)
             for tok in tokenize.tokenize(io.BytesIO(data).readline)
-            if tok.type == tokenize.COMMENT
+            if tok.type == tokenize.COMMENT and not _is_shebang(tok)
         ]
         for row, start, end in reversed(comments):
             lines[row - 1] = lines[row - 1][:start] + lines[row - 1][end:]
