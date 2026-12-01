@@ -8,11 +8,14 @@ import sys
 import warnings
 from collections import Counter
 from importlib.machinery import all_suffixes
+from itertools import chain
 from pathlib import Path
 
 from cairnwork import git_read_cap as cap
 from cairnwork.candidate_recognise import recognised_test_imports
 from cairnwork.candidate_recognise_names import base_roots_from_tree
+from cairnwork.candidate_shadow_allow import broken_init_dirs, local_names
+from cairnwork.candidate_shadow_scope import tree_has_redirect, tree_is_quiet
 from cairnwork.git_read_cap import read_git_bytes
 from cairnwork.gitcmd import GitCommandError
 from cairnwork.test_commit_paths import _keys
@@ -22,6 +25,7 @@ _IMPORT_CALLS = frozenset({"import_module", "__import__", "importorskip"})
 _ALWAYS_SHADOW = frozenset(
     {"pytest", "_pytest", "pluggy", "conftest", "py", "iniconfig", "packaging"}
 )
+_ALWAYS_KEYS = frozenset(key for name in _ALWAYS_SHADOW for key in _keys(name))
 
 
 def find_shadow_file(
@@ -31,12 +35,7 @@ def find_shadow_file(
     changed: dict[str, str] | None = None,
     base_commit: str | None = None,
 ) -> str | None:
-    """Return the first changed nested file that can shadow an imported module.
-
-    Base content is trusted. Imported names include dotted and relative imports, plus dynamic
-    import calls in test files. Added, duplicate, or uniquely named modules outside import roots
-    may shadow imports; existing packages and import roots are handled by ``_is_shadow``.
-    Source-loader residuals are documented in ``candidate_sys_path.py``."""
+    """Find the first changed nested file that can shadow a tested import."""
     commits = tuple(
         dict.fromkeys((candidate,) if test_commit is None else (candidate, test_commit))
     )
@@ -56,13 +55,15 @@ def find_shadow_file(
         for mode, typ, oid, path in trees[commit]
         if _is_source(path)
     ]
-    first_path: dict[str, str] = {}
-    for _, path, oid in sources:
-        first_path.setdefault(oid, path)
+    first_path = {oid: path for _, path, oid in reversed(sources)}  # the first path of a blob
     parsed: dict[str, set[str] | None] = {}
     parsed_top: dict[str, set[str]] = {}
+    source_bytes: dict[str, bytes] = {}
+    tree_paths = [e[3] for tree in trees.values() for e in tree]
+    local, local_files = local_names(tree_paths), frozenset(tree_paths)
     for batch in _source_batches(repo, list(first_path)):  # each batch is read and parsed alone
         for oid, raw_blob in _read_source_blobs(repo, batch).items():
+            source_bytes[oid] = raw_blob
             try:
                 with warnings.catch_warnings():
                     warnings.simplefilter("ignore")
@@ -71,6 +72,7 @@ def find_shadow_file(
             except (SyntaxError, ValueError, UnicodeError, MemoryError, RecursionError):
                 parsed[oid] = None
                 parsed_top[oid] = set()
+    redirected = tree_has_redirect(source_bytes, first_path, local, local_files)
     for commit, path, oid in sources:
         names = parsed[oid]
         if names is None and path in changed:
@@ -95,9 +97,11 @@ def find_shadow_file(
         for p in paths
         if p.rsplit("/", 1)[-1] == "__init__.py" and changed.get(p) != "ADD"
     }
+    init_dirs -= broken_init_dirs([[e[3] for e in tree] for tree in trees.values()])
+    quiet = tree_is_quiet(repo, base_commit, candidate, changed, chain(*trees.values()), redirected)
     for path in sorted(changed):
         if _is_shadow(
-            path, changed, always, imported, counts, init_dirs, importer_dirs, top_importers
+            path, changed, always, imported, counts, init_dirs, importer_dirs, top_importers, quiet
         ):
             return path
     return None
@@ -121,14 +125,21 @@ def _is_shadow(
     init_dirs: set[str],
     importer_dirs: dict[str, set[str]],
     top_importers: dict[str, set[str]],
+    quiet: bool = False,
 ) -> bool:
-    """Whether one changed path can shadow an imported module (#1065, #1148)."""
+    """Whether one changed path can shadow an imported module (#1065, #1148).
+
+    ``quiet``: the change set and the whole tree hold no path write or import-root setting (#1948),
+    so a modified member of a regular package that only repeats a standard-library name or its
+    own package's name is not a shadow."""
     depth = path.count("/") - (
         path.casefold().endswith("/__init__.py") or path.casefold() == "__init__.py"
     )
     if depth < 1 or not (module := _module_name(path)):  # root modules import as themselves
         return False
     added = changed[path] == "ADD"
+    if quiet and _package_member_edit(path, module, changed, init_dirs, always, imported):
+        return False
     return bool(
         bool(set(_keys(module)) & always)
         or (
@@ -140,6 +151,33 @@ def _is_shadow(
             )
         )
     )
+
+
+def _package_member_edit(
+    path: str,
+    module: str,
+    changed: dict[str, str],
+    init_dirs: set[str],
+    always: set[str],
+    imported: set[str],
+) -> bool:
+    """A MODIFY of ``name.py`` (or ``name/__init__.py``) inside a regular package of the base whose
+    name is a standard-library name (never a pytest-family one), or is the package's own name
+    while no import is dynamic: imported as ``pkg.name``, it replaces nothing (#1948 SH1, SH2)."""
+    if changed[path] != "MODIFY":
+        return False
+    dir_path, _, leaf = path.rpartition("/")
+    is_init = leaf == "__init__.py"
+    if not (leaf == "__init__.py" or leaf.endswith(".py")) or leaf != leaf.casefold():
+        return False
+    parent = dir_path.rpartition("/")[0] if is_init else dir_path
+    if parent not in init_dirs:
+        return False
+    keys = set(_keys(module))
+    if keys & always:
+        return not keys & _ALWAYS_KEYS
+    own = not is_init and dir_path.rsplit("/", 1)[-1].casefold() == module
+    return own and "*" not in imported
 
 
 def _already_importable(
