@@ -66,7 +66,7 @@ TEST_MODULES = frozenset(
     test_conftest_names_alias_source_1020 test_conftest_names_fixture_forms
     test_conftest_names_imports test_conftest_packages_failure_1106 test_conftest_plugins_e2e
     test_conftest_policy_false_927 test_conftest_reach test_conftest_rebind_e2e test_core_config
-    test_core_request_strength test_counterfactual_ps test_data_exec_hook test_data_exec_hook_runs
+    test_core_request_strength test_data_exec_hook test_data_exec_hook_runs
     test_data_paths_receiver test_deep_json_readers test_deep_nesting_catches
     test_deferred_attached_pins_1235 test_deferred_base_test_import_951 test_deferred_collection
     test_deferred_conftest test_deferred_conftest_module test_deferred_deletes
