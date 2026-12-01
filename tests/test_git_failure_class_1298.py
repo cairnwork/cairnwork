@@ -8,6 +8,7 @@ from cairnwork import deferred_store, deferred_tests, gitprobe
 from cairnwork.deferred_store import DeferredStore
 from cairnwork.deferred_tests import TestCommitRejected as Rejected
 from cairnwork.gitcmd import GitCommandError, commit_present
+from cairnwork.gitversion import require_no_lazy_fetch
 
 
 def _git_error(cause):
@@ -45,6 +46,9 @@ def test_commit_present_propagates_git_infrastructure_failure(tmp_path, monkeypa
 
 
 def test_commit_present_only_exit_one_means_missing(tmp_path, monkeypatch):
+    # The cached no-lazy-fetch probe also goes through subprocess.run; warm it with the
+    # real git first so it is not counted as the call that "exits 1" (#1788).
+    require_no_lazy_fetch()
     calls = 0
     monkeypatch.setattr("cairnwork.gitcmd.config_hooks_off", lambda *a: ())
 
