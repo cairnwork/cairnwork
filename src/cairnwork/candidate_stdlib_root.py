@@ -112,6 +112,11 @@ def refuse_stdlib_named_adds(repo, candidate: str, entries: Iterable, own: set[s
     try:
         tree = _tree_paths(repo, candidate)
         roots = _pythonpath_dirs(repo, candidate, tree)  # None: may name any directory
+        previous_roots = _previous_pythonpath_dirs(repo, entries)
+        if roots is None or previous_roots is None:
+            roots = None
+        else:
+            roots |= previous_roots
         loose = roots is None or _startup_or_path_signal(repo, tree)
     except (GitCommandError, OSError, ValueError, UnicodeError, MemoryError, RecursionError):
         roots, loose = None, True
@@ -132,6 +137,7 @@ def refuse_stdlib_named_adds(repo, candidate: str, entries: Iterable, own: set[s
     for path, directory in named:
         if (
             directory == ""
+            or _fold(directory) == "src"
             or loose
             or _fold(directory) in (roots or ())
             or (posixpath.join(directory, "__init__.py") not in tree)
@@ -220,6 +226,34 @@ def _pythonpath_dirs(repo, commit: str, tree: dict[str, str]) -> frozenset[str] 
         base = path.rpartition("/")[0]
         found.update(posixpath.normpath(posixpath.join(base, v)) if v else base for v in values)
         found.update(v.rstrip("/") for v in values)  # also as written, from any rootdir
+    return frozenset(_fold(d) for d in found if d != ".") | ({""} if "." in found else set())
+
+
+def _previous_pythonpath_dirs(repo, entries: Iterable) -> frozenset[str] | None:
+    """Keep roots from base pytest configs that the candidate changed or deleted."""
+    found: set[str] = set()
+    for entry in entries:
+        leaf = entry.path.rsplit("/", 1)[-1].casefold()
+        if leaf not in _CONFIGS or entry.before_oid is None:
+            continue
+        try:
+            text = read_git_bytes(repo, "cat-file", "blob", entry.before_oid).decode("utf-8")
+            values = _toml_values(text) if leaf.endswith(".toml") else _ini_values(text)
+        except (
+            GitCommandError,
+            UnicodeError,
+            ValueError,
+            configparser.Error,
+            tomllib.TOMLDecodeError,
+            TypeError,
+            AttributeError,
+        ):
+            return None
+        base = entry.path.rpartition("/")[0]
+        found.update(
+            posixpath.normpath(posixpath.join(base, value)) if value else base for value in values
+        )
+        found.update(value.rstrip("/") for value in values)
     return frozenset(_fold(d) for d in found if d != ".") | ({""} if "." in found else set())
 
 
