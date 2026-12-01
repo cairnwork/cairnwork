@@ -209,7 +209,6 @@
   "tests/test_conftest_rebind_e2e.py": 176.3,
   "tests/test_core_config.py": 0.6,
   "tests/test_core_request_strength.py": 0.0,
-  "tests/test_counterfactual_ps.py": 0.0,
   "tests/test_data_exec_hook.py": 1.9,
   "tests/test_data_exec_hook_runs.py": 23.8,
   "tests/test_data_paths_receiver.py": 16.2,
