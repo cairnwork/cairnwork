@@ -15,6 +15,9 @@ from cairnwork import git_read_cap as cap
 from cairnwork.candidate_recognise import recognised_test_imports
 from cairnwork.candidate_recognise_names import base_roots_from_tree
 from cairnwork.candidate_shadow_allow import broken_init_dirs, local_names
+from cairnwork.candidate_shadow_member import member_edit as _member_edit
+from cairnwork.candidate_shadow_member import package_member_edit as _package_member_edit
+from cairnwork.candidate_shadow_member import tree_layout
 from cairnwork.candidate_shadow_scope import tree_has_redirect, tree_is_quiet
 from cairnwork.git_read_cap import read_git_bytes
 from cairnwork.gitcmd import GitCommandError
@@ -25,7 +28,6 @@ _IMPORT_CALLS = frozenset({"import_module", "__import__", "importorskip"})
 _ALWAYS_SHADOW = frozenset(
     {"pytest", "_pytest", "pluggy", "conftest", "py", "iniconfig", "packaging"}
 )
-_ALWAYS_KEYS = frozenset(key for name in _ALWAYS_SHADOW for key in _keys(name))
 
 
 def find_shadow_file(
@@ -42,20 +44,56 @@ def find_shadow_file(
     always = {key for name in (*sys.stdlib_module_names, *_ALWAYS_SHADOW) for key in _keys(name)}
     changed = changed or {}
     base_roots = _base_roots(repo, base_commit)
-    imported: set[str] = set()
-    importer_dirs: dict[str, set[str]] = {}
-    top_importers: dict[str, set[str]] = {}
     trees: dict[str, tuple[tuple[int, str, str, str], ...]] = {}
     for commit in commits:
         _validate_oid(commit)
         trees[commit] = _tree_entries(repo, commit)
+    sources, first_path, source_bytes, imported, importer_dirs, top_importers, redirected = (
+        _tree_imports(repo, commits, trees, base_roots, changed)
+    )
+    paths = tuple(path for _, _, _, path in trees[candidate])
+    counts: Counter[str] = Counter(
+        key
+        for path in paths
+        if (name := _module_name(path)) is not None
+        for key in set(_keys(name))
+    )
+    init_dirs = {
+        p.rpartition("/")[0]
+        for p in paths
+        if p.rsplit("/", 1)[-1] == "__init__.py" and changed.get(p) != "ADD"
+    }
+    init_dirs -= broken_init_dirs([[e[3] for e in tree] for tree in trees.values()])
+    directories, entries = tree_layout(trees)
+    quiet = tree_is_quiet(repo, base_commit, candidate, changed, chain(*trees.values()), redirected)
+    for path in sorted(changed):
+        if _is_shadow(
+            path,
+            changed,
+            always,
+            imported,
+            counts,
+            init_dirs,
+            importer_dirs,
+            top_importers,
+            quiet,
+            directories,
+            entries,
+            repo,
+        ):
+            return path
+    return None
+
+
+def _tree_imports(repo, commits, trees, base_roots, changed):
+    """Parse sources once and collect imported names and import locations."""
     sources = [
         (commit, path, oid)
         for commit in commits
         for mode, typ, oid, path in trees[commit]
         if _is_source(path)
     ]
-    first_path = {oid: path for _, path, oid in reversed(sources)}  # the first path of a blob
+    first_path = {oid: path for _, path, oid in reversed(sources)}
     parsed: dict[str, set[str] | None] = {}
     parsed_top: dict[str, set[str]] = {}
     source_bytes: dict[str, bytes] = {}
@@ -73,6 +111,9 @@ def find_shadow_file(
                 parsed[oid] = None
                 parsed_top[oid] = set()
     redirected = tree_has_redirect(source_bytes, first_path, local, local_files)
+    imported: set[str] = set()
+    importer_dirs: dict[str, set[str]] = {}
+    top_importers: dict[str, set[str]] = {}
     for commit, path, oid in sources:
         names = parsed[oid]
         if names is None and path in changed:
@@ -85,26 +126,7 @@ def find_shadow_file(
                 top_importers.setdefault(top_name, set()).add(dir_name)  # blocks the exemption
             if path not in changed:  # grants it: stays casefold-only, a wider key would exempt more
                 importer_dirs.setdefault(raw_top.casefold(), set()).add(dir_name)
-    paths = tuple(path for _, _, _, path in trees[candidate])
-    counts: Counter[str] = Counter(
-        key
-        for path in paths
-        if (name := _module_name(path)) is not None
-        for key in set(_keys(name))
-    )
-    init_dirs = {
-        p.rpartition("/")[0]
-        for p in paths
-        if p.rsplit("/", 1)[-1] == "__init__.py" and changed.get(p) != "ADD"
-    }
-    init_dirs -= broken_init_dirs([[e[3] for e in tree] for tree in trees.values()])
-    quiet = tree_is_quiet(repo, base_commit, candidate, changed, chain(*trees.values()), redirected)
-    for path in sorted(changed):
-        if _is_shadow(
-            path, changed, always, imported, counts, init_dirs, importer_dirs, top_importers, quiet
-        ):
-            return path
-    return None
+    return sources, first_path, source_bytes, imported, importer_dirs, top_importers, redirected
 
 
 def _base_roots(repo: Path, base_commit: str | None) -> frozenset[str]:
@@ -126,6 +148,9 @@ def _is_shadow(
     importer_dirs: dict[str, set[str]],
     top_importers: dict[str, set[str]],
     quiet: bool = False,
+    directories: set[str] | None = None,
+    entries: tuple[tuple[int, str, str, str], ...] = (),
+    repo: Path | None = None,
 ) -> bool:
     """Whether one changed path can shadow an imported module (#1065, #1148).
 
@@ -147,50 +172,18 @@ def _is_shadow(
             and (
                 added
                 or (
-                    not (quiet and _member_edit(path, changed, init_dirs))
+                    not (
+                        quiet
+                        and _member_edit(
+                            path, changed, init_dirs, imported, directories or set(), repo, entries
+                        )
+                    )
                     and any(counts[key] > 1 for key in _keys(module))
                 )
                 or not _already_importable(path, module, init_dirs, importer_dirs, top_importers)
             )
         )
     )
-
-
-def _member_edit(path: str, changed: dict[str, str], init_dirs: set[str]) -> bool:
-    """A quiet-tree package member is safe only when no same-named package copy exists (#1941)."""
-    dir_path, _, leaf = path.rpartition("/")
-    parent = dir_path.rpartition("/")[0] if leaf == "__init__.py" else dir_path
-    if changed[path] != "MODIFY" or parent not in init_dirs:
-        return False
-    package = dir_path.rsplit("/", 1)[-1]
-    return sum(directory.rsplit("/", 1)[-1] == package for directory in init_dirs) == 1
-
-
-def _package_member_edit(
-    path: str,
-    module: str,
-    changed: dict[str, str],
-    init_dirs: set[str],
-    always: set[str],
-    imported: set[str],
-) -> bool:
-    """A MODIFY of ``name.py`` (or ``name/__init__.py``) inside a regular package of the base whose
-    name is a standard-library name (never a pytest-family one), or is the package's own name
-    while no import is dynamic: imported as ``pkg.name``, it replaces nothing (#1948 SH1, SH2)."""
-    if changed[path] != "MODIFY":
-        return False
-    dir_path, _, leaf = path.rpartition("/")
-    is_init = leaf == "__init__.py"
-    if not (leaf == "__init__.py" or leaf.endswith(".py")) or leaf != leaf.casefold():
-        return False
-    parent = dir_path.rpartition("/")[0] if is_init else dir_path
-    if parent not in init_dirs:
-        return False
-    keys = set(_keys(module))
-    if keys & always:
-        return not keys & _ALWAYS_KEYS
-    own = not is_init and dir_path.rsplit("/", 1)[-1].casefold() == module
-    return own and "*" not in imported
 
 
 def _already_importable(

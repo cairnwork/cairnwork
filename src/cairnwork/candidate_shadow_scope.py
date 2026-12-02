@@ -16,6 +16,7 @@ from __future__ import annotations
 import ast
 import configparser
 import re
+import shlex
 import tomllib
 import warnings
 from collections.abc import Iterable
@@ -44,6 +45,35 @@ _STARTUP = frozenset({"sitecustomize.py", "usercustomize.py"})
 _SYMLINK = 0o120000
 _KEYS = ("pythonpath", "python_paths")
 _OVERRIDE = re.compile(r"(^|\s)(-o|--override-ini)", re.IGNORECASE)
+_TOX_ENV_SETTING = re.compile(r"\b(?:set|pass)\s*_?\s*env\b", re.IGNORECASE)
+_TRIPWIRE = re.compile(
+    r"PYTEST_ADDOPTS|PYTEST_PLUGINS|import-mode|import_mode|override-ini|rootdir|"
+    r"confcutdir|noconftest|pyargs",
+    re.IGNORECASE,
+)
+_SAFE_ADDOPTS = frozenset(
+    {
+        "-q",
+        "-qq",
+        "-v",
+        "-vv",
+        "-s",
+        "-x",
+        "-l",
+        "--strict-markers",
+        "--strict-config",
+        "--no-cov-on-fail",
+    }
+)
+_SAFE_VALUE_OPTIONS = (
+    re.compile(r"-r[fEsxXpPaAwN]+\Z"),
+    re.compile(r"--tb=(?:auto|long|short|line|native|no)\Z"),
+    re.compile(r"--durations=\d+\Z"),
+    re.compile(r"--maxfail=\d+\Z"),
+    re.compile(r"--color=(?:yes|no|auto)\Z"),
+    re.compile(r"--cov=[A-Za-z0-9_.-]+\Z"),
+    re.compile(r"--cov-report=(?:term|term-missing|xml|html|lcov)\Z"),
+)
 
 
 def tree_has_redirect(
@@ -155,6 +185,24 @@ def has_import_setup(repo: Path, entries: Iterable[tuple[str, str]]) -> bool:
     pytest ``pythonpath`` setting, or a configuration that cannot be read or parsed."""
     for path, oid in entries:
         leaf = path.rsplit("/", 1)[-1].casefold()
+        if ".github" in path.casefold().split("/"):
+            return True
+        if _unsupported_config(path):
+            return True
+        if not leaf.endswith(".py"):
+            try:
+                raw = read_git_bytes(repo, "cat-file", "blob", oid)
+                if len(raw) > 1_000_000:
+                    return True
+                text = raw.decode("utf-8")
+            except (GitCommandError, UnicodeError, ValueError):
+                return True
+            if b"${{" in raw:
+                return True
+            if _TRIPWIRE.search(text) or _OVERRIDE.search(text):
+                return True
+            if leaf == "tox.ini" and _TOX_ENV_SETTING.search(text):
+                return True
         if leaf.endswith(".pth") or leaf in _STARTUP:
             return True
         if leaf not in _CONFIGS:
@@ -177,20 +225,67 @@ def has_import_setup(repo: Path, entries: Iterable[tuple[str, str]]) -> bool:
 
 def _values(text: str, is_toml: bool) -> list[str]:
     lowered = text.casefold()
-    if _OVERRIDE.search(text):
-        raise ValueError("addopts may override pythonpath")
     out: list[str] = []
     if is_toml:
-        _walk(tomllib.loads(text), out)
+        data = tomllib.loads(text)
+        _walk(data, out)
+        tool = data.get("tool", {})
+        pytest_table = tool.get("pytest", {}) if isinstance(tool, dict) else {}
+        if isinstance(tool, dict) and "pytest" in tool and not isinstance(pytest_table, dict):
+            raise ValueError("unsupported [tool.pytest] table")
+        if isinstance(pytest_table, dict) and pytest_table and set(pytest_table) != {"ini_options"}:
+            raise ValueError("unsupported [tool.pytest] table")
+        section = pytest_table.get("ini_options", {}) if isinstance(pytest_table, dict) else {}
+        _check_addopts(section.get("addopts"))
     else:
         parser = configparser.RawConfigParser()
         parser.read_string(text)
+        _check_addopts(parser.defaults().get("addopts"))
         for section in parser.sections():
             for key in _KEYS:
                 out.extend(_words(parser.get(section, key, fallback="")))
+        for section in parser.sections():
+            _check_addopts(parser.get(section, "addopts", fallback=None))
     if not out and ("pythonpath" in lowered or "python_paths" in lowered):
         raise ValueError("pythonpath is named but not as plain words")  # tox setenv, env files
     return out
+
+
+def _check_addopts(value: object) -> None:
+    if value is None:
+        return
+    if isinstance(value, str):
+        try:
+            words = shlex.split(value)
+        except ValueError as exc:
+            raise ValueError("addopts cannot be parsed") from exc
+    elif isinstance(value, list) and all(isinstance(item, str) for item in value):
+        words = []
+        for item in value:
+            try:
+                words.extend(shlex.split(item))
+            except ValueError as exc:
+                raise ValueError("addopts cannot be parsed") from exc
+    else:
+        raise ValueError("addopts has the wrong shape")
+    if any(not _safe_addopt(word) for word in words):
+        raise ValueError("addopts contains an option outside the quiet allow-list")
+
+
+def _safe_addopt(word: str) -> bool:
+    return (
+        word in _SAFE_ADDOPTS
+        or word == "--cov"
+        or any(pattern.fullmatch(word) for pattern in _SAFE_VALUE_OPTIONS)
+    )
+
+
+def _unsupported_config(path: str) -> bool:
+    parts = path.casefold().split("/")
+    leaf = parts[-1]
+    if leaf in {"pytest.toml", ".pytest.ini", "tox.toml"}:
+        return True
+    return False
 
 
 def _walk(node: object, out: list[str]) -> None:
