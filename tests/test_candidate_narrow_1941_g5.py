@@ -182,6 +182,26 @@ def test_g5_block_allowed_import_plus_machinery_statement() -> None:
     assert verdict(_cand("from importlib.metadata import version", tail)).startswith("REFUSED")
 
 
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "\nimport sys\nsys.path.insert(0, 'x')\n",
+        "\nimport sys\nsys.path.append(version('pkg'))\n",
+        "\nfrom sys import path\npath.insert(0, 'x')\n",
+        "\nimport sys\n",
+    ],
+)
+def test_g5_block_other_sys_path_statements(tail: str) -> None:
+    cand = _cand("from importlib.metadata import version", tail + USE)
+    assert verdict(cand).startswith("REFUSED")
+
+
+@pytest.mark.parametrize("asname", ["sys_path", "path", "modules", "os", "open", "find_spec"])
+def test_g5_block_hot_asnames(asname: str) -> None:
+    stmt = f"from importlib.metadata import version as {asname}"
+    assert verdict(_cand(stmt, f"\nVALUE = {asname}\n")).startswith("REFUSED")
+
+
 # --- alias_machinery_changed agrees with the statement rule on the allowed shapes ---------------
 
 

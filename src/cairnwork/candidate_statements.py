@@ -33,7 +33,13 @@ from collections import Counter
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 
-from cairnwork.candidate_import_version import version_import
+from cairnwork.candidate_import_version import (
+    has_version_import,
+    inert_text,
+    version_import,
+    version_path_conflict,
+    without_docstring,
+)
 
 _BLOCKS = ("body", "orelse", "finalbody", "handlers", "cases")
 _DEFS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
@@ -114,6 +120,7 @@ def _hot_statements(
         tree = ast.parse(data)
         safe = _safe_roots(tree, shadowed)
         hot_names = _hot_defs(tree, _Words.make(reach, safe), docs_read)
+        version_present = has_version_import(tree, lambda n: _hit(n, _Words.make(words, safe)))
         found: Counter[Key] = Counter()
         hot: set[Key] = set()
         _visit(
@@ -125,6 +132,7 @@ def _hot_statements(
             found,
             hot,
             docs_read,
+            version_present,
         )
     except _PARSE_ERRORS:
         return None
@@ -138,7 +146,7 @@ def _hot_defs(tree: ast.Module, words: _Words, docs_read: bool = True) -> set[st
     for node in ast.walk(tree):
         if isinstance(node, _DEFS):
             refs.setdefault(node.name, set()).update(_names(node))
-            if _hit(node if docs_read else _without_docstring(node), words):
+            if _hit(node if docs_read else without_docstring(node), words):
                 hot.add(node.name)
     grew = True
     while grew:  # reach machinery through same-file calls
@@ -157,6 +165,7 @@ def _visit(
     found: Counter[Key],
     hot: set[Key],
     docs_read: bool = True,
+    version_present: bool = False,
 ) -> None:
     for node in nodes:
         own, blocks = copy.copy(node), []
@@ -167,39 +176,25 @@ def _visit(
         text = ast.unparse(own)
         key = (scope, text)
         found[key] += 1
-        scan_hit = (docs_read or not _inert_text(own)) and _hit(own, words)  # prose (#1941)
+        scan_hit = (docs_read or not inert_text(own)) and _hit(own, words)  # prose (#1941)
         scan_hit = scan_hit and not version_import(own, lambda n: _hit(n, words))  # G5 (R8)
         exempt = scan_hit and _exempt_dynamic_word_scan(text, own, words, denylist)
-        if (scan_hit and not exempt) or _names(own) & hot_names:
+        version_conflict = version_present and version_path_conflict(own)
+        if (scan_hit and not exempt) or _names(own) & hot_names or version_conflict:
             hot.add(key)
         inner = f"{scope}/{node.name if isinstance(node, _DEFS) else text}"
         for field, block in blocks:  # the field keeps an if/else or try/else move visible
-            _visit(block, f"{inner}:{field}", words, hot_names, denylist, found, hot, docs_read)
-
-
-def _inert_text(node: ast.AST) -> bool:
-    """A bare string statement that doctest cannot run and that is no Python program beyond bare
-    constants, so a string executor given all of it runs nothing (#1941)."""
-    value = node.value if isinstance(node, ast.Expr) else None
-    if not (
-        isinstance(value, ast.Constant)
-        and isinstance(value.value, str)
-        and ">>>" not in value.value
-    ):
-        return False
-    try:
-        body = ast.parse(value.value).body
-    except (SyntaxError, ValueError):
-        return True
-    return all(isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant) for s in body)
-
-
-def _without_docstring(node: ast.AST) -> ast.AST:
-    if not isinstance(node, _DEFS) or not node.body or not _inert_text(node.body[0]):
-        return node
-    own = copy.copy(node)
-    own.body = node.body[1:]
-    return own
+            _visit(
+                block,
+                f"{inner}:{field}",
+                words,
+                hot_names,
+                denylist,
+                found,
+                hot,
+                docs_read,
+                version_present,
+            )
 
 
 def _unsafe_dynamic_access(node: ast.AST, denylist: frozenset[str]) -> bool:
