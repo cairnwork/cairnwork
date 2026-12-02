@@ -22,19 +22,32 @@ _DEFS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 
 def os_references_allowed(tree: ast.AST) -> bool:
     """Limit ``os`` in a serializer file to safe dump joins or allowlisted env calls."""
-    blocked_modules = {"posix", "nt", "posixpath", "ntpath"}
+    blocked_names = {"posix", "nt", "_os", "subprocess", "_posixsubprocess"}
     for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "os" and alias.asname is None:
+                    continue
+                if (
+                    alias.name == "os"
+                    or alias.name.startswith("os.")
+                    or alias.name in blocked_names
+                    or alias.name.startswith("subprocess.")
+                    or alias.asname
+                    in {"os", "_os", "posix", "nt", "subprocess", "_posixsubprocess"}
+                ):
+                    return False
         if isinstance(node, ast.ImportFrom) and node.level == 0:
             module = node.module or ""
-            if module == "os" or module.startswith("os.") or module in blocked_modules:
+            if module in {"subprocess", "os", "posix", "nt", "os.path"} or any(
+                alias.name in {"os", "_os", "posix", "nt"} for alias in node.names
+            ):
                 return False
-        if isinstance(node, ast.Import) and any(
-            alias.name in {"posix", "nt"} for alias in node.names
-        ):
-            return False
         if isinstance(node, ast.Attribute) and node.attr in {"os", "_os"}:
             return False
     parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
+    if _has_non_import_os_binding(tree):
+        return False
     refs = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == "os"]
     if not refs:
         return True
@@ -63,6 +76,11 @@ def os_references_allowed(tree: ast.AST) -> bool:
 
 
 def _joined_dump_path(join: ast.Call, parents: dict, tree: ast.AST) -> bool:
+    if not all(
+        isinstance(arg, ast.Name) or (isinstance(arg, ast.Constant) and isinstance(arg.value, str))
+        for arg in join.args
+    ):
+        return False
     opened = parents.get(join)
     if not isinstance(opened, ast.Call) or not _plain_data_open(opened):
         return False
@@ -93,6 +111,30 @@ def _joined_dump_path(join: ast.Call, parents: dict, tree: ast.AST) -> bool:
         and node.args[1].id == name
         for node in ast.walk(tree)
     )
+
+
+def _has_non_import_os_binding(tree: ast.AST) -> bool:
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id == "os" and isinstance(node.ctx, ast.Store):
+            return True
+        if (
+            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+            and node.name == "os"
+        ):
+            return True
+        if isinstance(node, ast.arg) and node.arg == "os":
+            return True
+        if isinstance(node, ast.ExceptHandler) and node.name == "os":
+            return True
+        if isinstance(node, (ast.Global, ast.Nonlocal)) and "os" in node.names:
+            return True
+        if isinstance(node, ast.MatchAs) and node.name == "os":
+            return True
+        if isinstance(node, ast.MatchStar) and node.name == "os":
+            return True
+        if isinstance(node, ast.MatchMapping) and node.rest == "os":
+            return True
+    return False
 
 
 def _plain_data_open(node: ast.Call) -> bool:
