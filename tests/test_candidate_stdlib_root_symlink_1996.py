@@ -173,6 +173,51 @@ def test_dotdot_through_a_plain_dir_still_resolves(tmp_path):
     assert "CANDIDATE_SYS_PATH_MUTATION" in out
 
 
+_DIRS = {"deep/dir/k.txt": "", "deep/pkg/__init__.py": "", "deep/pkg2/__init__.py": ""}
+
+
+@pytest.mark.parametrize(
+    ("base_files", "links", "cand"),
+    [
+        pytest.param(_pp("lib"), {"lib": "../repo/pkg"}, "pkg/json.py", id="leave-and-return"),
+        pytest.param(
+            {**_pp("lib"), "deep/k.txt": "", "other/__init__.py": "", "other/inner/k.txt": ""},
+            {"x": "deep", "deep/y": "../other/inner", "lib": "x/y/.."},
+            "other/json.py",
+            id="dotdot-after-link-reached-through-link",
+        ),
+        pytest.param(
+            {**_pp("x/../pkg"), **_DIRS}, {"x": "deep/dir"}, "deep/pkg/json.py", id="pp-dotdot"
+        ),
+        pytest.param(
+            {**_pp("lib/../pkg2"), **_DIRS},
+            {"lib": "deep/dir"},
+            "deep/pkg2/json.py",
+            id="pp-link-then-dotdot-sibling",
+        ),
+    ],
+)
+def test_per_segment_resolution_is_refused(tmp_path, base_files, links, cand):
+    assert "CANDIDATE_SYS_PATH_MUTATION" in _timed(tmp_path, base_files, links, {cand: BODY})
+
+
+@pytest.mark.parametrize(
+    ("links", "cand", "delete"),
+    [
+        pytest.param({"docs_link": "@pkg"}, {"pkg/json.py": BODY}, (), id="abs-unrelated-add"),
+        pytest.param({"docs_link": "/usr/share"}, {}, ("pkg/__init__.py",), id="abs-unrelated-del"),
+        pytest.param(
+            {"x": "deep/dir", "docs": "x/../pkg"}, {"pkg/json.py": BODY}, (), id="dotdot-unrelated"
+        ),
+        pytest.param({"docs": b"\xff".decode("latin-1")}, {"pkg/json.py": BODY}, (), id="bad-text"),
+    ],
+)
+def test_unrelated_link_never_refuses(tmp_path, links, cand, delete):
+    base = {**PKG, "pkg/helper.py": "", "deep/dir/k.txt": "", "deep/pkg/k.txt": ""}
+    out = _run(tmp_path, base, links, cand, delete=delete)
+    assert out == ""
+
+
 @pytest.mark.parametrize(
     ("base_files", "links", "cand"),
     [

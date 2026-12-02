@@ -34,6 +34,7 @@ from collections.abc import Iterable
 
 from cairnwork.candidate_path_write import writes_import_path
 from cairnwork.candidate_shadow import _ALWAYS_SHADOW, _read_source_blobs, _source_batches
+from cairnwork.candidate_symlink_roots import with_symlink_aliases
 from cairnwork.git_read_cap import read_git_bytes
 from cairnwork.gitcmd import GitCommandError
 from cairnwork.pytest_config_files import _CANDIDATES
@@ -117,7 +118,7 @@ def refuse_stdlib_named_adds(repo, candidate: str, entries: Iterable, own: set[s
             roots = None
         else:
             roots |= previous_roots
-            roots = _with_symlink_aliases(repo, candidate, roots, entries)  # #1996
+            roots = with_symlink_aliases(repo, candidate, roots, entries)  # #1996
         loose = roots is None or _startup_or_path_signal(repo, tree)
     except (GitCommandError, OSError, ValueError, UnicodeError, MemoryError, RecursionError):
         roots, loose = None, True
@@ -227,6 +228,7 @@ def _pythonpath_dirs(repo, commit: str, tree: dict[str, str]) -> frozenset[str] 
         base = path.rpartition("/")[0]
         found.update(posixpath.normpath(posixpath.join(base, v)) if v else base for v in values)
         found.update(v.rstrip("/") for v in values)  # also as written, from any rootdir
+        found.update(posixpath.join(base, v).rstrip("/") for v in values if v and base)  # unfolded
     return frozenset(_fold(d) for d in found if d != ".") | ({""} if "." in found else set())
 
 
@@ -328,72 +330,3 @@ def _startup_or_path_signal(repo, tree: dict[str, str]) -> bool:
             if writes_import_path(blob):
                 return True
     return False
-
-
-def _with_symlink_aliases(
-    repo, commit: str, roots: frozenset[str], entries: Iterable = ()
-) -> frozenset[str]:
-    """Add the directories a tracked symlink makes another name for a root (``src`` counts as a
-    root): the real directory is then a root too (#1996). A target that leaves the repository adds
-    nothing. These raise, which the caller treats as "may name any directory" (an accepted false
-    refusal): an unreadable link, an absolute target (anywhere in the tree), a ``..`` that follows
-    a link component, and aliases that grow past the tree (a link into its own subtree).
-    """
-    raw = read_git_bytes(repo, "ls-tree", "-r", "-z", commit)
-    found_links: list[tuple[str, str]] = []
-    for item in raw.split(b"\0"):
-        if item:
-            header, path = item.split(b"\t", 1)
-            if header.startswith(b"120000"):
-                found_links.append(
-                    (path.decode("utf-8", "surrogateescape"), header.split(b" ")[2].decode("ascii"))
-                )
-    found_links += [  # a link the candidate removes still aliased the root in the base
-        (e.path, e.before_oid) for e in entries if e.before_mode == "120000" and e.before_oid
-    ]
-    link_names = {_fold(name) for name, _ in found_links}
-    links: list[tuple[str, str]] = []
-    for name, oid in found_links:
-        target = read_git_bytes(repo, "cat-file", "blob", oid)
-        if target.startswith(b"/"):
-            raise ValueError("absolute symlink target")
-        joined = _fold_dotdot(posixpath.dirname(name), target.decode("utf-8"), link_names)
-        if not joined.startswith(("/", "..")):
-            links.append((_fold(name), "" if joined == "." else joined))
-    found = set(roots) | {"src"}
-    depths = [len(p.split(b"/")) for p in (i.split(b"\t", 1)[-1] for i in raw.split(b"\0")) if p]
-    depths += [len(name.split("/")) for name, _ in found_links]
-    depths += [len(r.split("/")) for r in found]
-    max_depth = max(depths, default=1)
-    max_found = len(depths) + len(links) + 1
-    grew = True
-    while grew:
-        grew = False
-        for root in list(found):
-            for link, target in links:
-                if root == link or root.startswith(link + "/"):
-                    alias = _fold(posixpath.join(target, root[len(link) + 1 :]).rstrip("/"))
-                    if alias not in found:
-                        found.add(alias)
-                        grew = True
-                        if len(found) > max_found or len(alias.split("/")) > max_depth:
-                            raise ValueError("symlink aliases do not settle")
-    return frozenset(found)
-
-
-def _fold_dotdot(base: str, target: str, link_names: set[str]) -> str:
-    """``base/target`` with ``.`` and ``..`` folded one component at a time. A ``..`` that follows
-    a symlink component steps out of the link's real directory, not its name, so it raises."""
-    parts = [p for p in base.split("/") if p]
-    for comp in target.split("/"):
-        if comp in ("", "."):
-            continue
-        if comp != "..":
-            parts.append(comp)
-        elif not parts:
-            return ".."
-        elif _fold("/".join(parts)) in link_names:
-            raise ValueError("'..' after a symlink component")
-        else:
-            parts.pop()
-    return "/".join(parts) or "."
