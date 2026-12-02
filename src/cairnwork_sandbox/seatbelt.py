@@ -40,6 +40,10 @@ SYSTEM_READ_SUBPATHS = ("/usr/lib", "/usr/share", "/System/Library", "/dev", TIM
 # fails with "Can't open perl script". Exactly these two literal paths (council action 3, C1);
 # the rest of /usr/bin stays unreadable (tests/test_seatbelt_shasum.py).
 SHASUM_SCRIPTS = ("/usr/bin/shasum", "/usr/bin/shasum5.34")
+# stdlib mimetypes.init() opens this public system file if it exists and does not catch
+# PermissionError, so a package that calls mimetypes.init() at import fails collection (#1997).
+# Exactly these two literal paths (the path and its realpath); no wildcard, no wider /etc read.
+MIME_TYPES_FILES = ("/etc/apache2/mime.types", "/private/etc/apache2/mime.types")
 SYSTEM_READ_LITERALS = (
     "/",
     "/private/etc/localtime",
@@ -47,6 +51,7 @@ SYSTEM_READ_LITERALS = (
     "/private/etc/hosts",  # localhost resolves; other names still fail: no network (#802)
     "/usr/bin/env",
     *SHASUM_SCRIPTS,
+    *MIME_TYPES_FILES,
 )
 # Where xcodebuild records that the Xcode license was accepted; a full Xcode's tools
 # refuse to run without reading it. It holds no user data.
