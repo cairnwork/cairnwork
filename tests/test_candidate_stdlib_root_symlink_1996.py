@@ -2,6 +2,8 @@
 the root. Every case builds a real git tree (symlinks are real) and runs the real gate."""
 
 import os
+import signal
+import time
 
 import pytest
 
@@ -112,3 +114,76 @@ def test_deleted_base_alias_still_counts_as_a_root(tmp_path):
 
 def test_absolute_target_docs_link_without_stdlib_name_stays_allowed(tmp_path):
     assert _run(tmp_path, PKG, {"docs_link": "@pkg"}, {"pkg/helper.py": BODY}) == ""
+
+
+def _timed(tmp_path, *args):
+    """Run the gate with a hard alarm so a hang fails the test instead of stalling the suite."""
+
+    def _hang(*_):
+        raise TimeoutError("gate did not return")
+
+    old = signal.signal(signal.SIGALRM, _hang)
+    signal.alarm(10)
+    start = time.monotonic()
+    try:
+        out = _run(tmp_path, *args)
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, old)
+    assert time.monotonic() - start < 2, "gate took 2 s or more"
+    return out
+
+
+def _pp(value):
+    return {**PKG, "pytest.ini": f"[pytest]\npythonpath = {value}\n"}
+
+
+@pytest.mark.parametrize(
+    ("base_files", "links"),
+    [
+        pytest.param(PKG, {"src": "src/x"}, id="src-into-own-subtree"),
+        pytest.param(_pp("a"), {"a": "b/c", "b": "a"}, id="cycle-through-parent"),
+        pytest.param(_pp("lib"), {"lib": "lib/x"}, id="root-into-own-subtree"),
+    ],
+)
+def test_self_subtree_link_terminates_and_is_refused(tmp_path, base_files, links):
+    out = _timed(tmp_path, base_files, links, {"pkg/json.py": BODY})
+    assert "CANDIDATE_SYS_PATH_MUTATION" in out
+
+
+def test_alias_under_a_symlinked_parent_is_refused(tmp_path):
+    base = {**_pp("lib/sub"), "pkg/sub/__init__.py": ""}
+    out = _timed(tmp_path, base, {"lib": "pkg"}, {"pkg/sub/json.py": BODY})
+    assert "CANDIDATE_SYS_PATH_MUTATION" in out
+
+
+def test_dotdot_through_a_link_is_refused(tmp_path):
+    base = {**_pp("lib"), "deep/dir/__init__.py": "", "deep/pkg/__init__.py": ""}
+    links = {"x": "deep/dir", "lib": "x/../pkg"}
+    out = _timed(tmp_path, base, links, {"deep/pkg/json.py": BODY})
+    assert "CANDIDATE_SYS_PATH_MUTATION" in out
+
+
+def test_dotdot_through_a_plain_dir_still_resolves(tmp_path):
+    base = {**_pp("lib"), "deep/dir/__init__.py": ""}
+    out = _timed(tmp_path, base, {"lib": "deep/dir/../../pkg"}, {"pkg/json.py": BODY})
+    assert "CANDIDATE_SYS_PATH_MUTATION" in out
+
+
+@pytest.mark.parametrize(
+    ("base_files", "links", "cand"),
+    [
+        pytest.param(PKG, {"docs": "pkg"}, "pkg/json.py", id="non-root-link"),
+        pytest.param(_pp("a"), {"a": "b", "b": "a"}, "pkg/json.py", id="plain-2-cycle"),
+        pytest.param(_pp("lib"), {"lib": "pkg"}, "pkg/helper.py", id="root-link-no-stdlib-name"),
+        pytest.param(
+            _pp("lib"),
+            {**{f"l{i}": f"l{i + 1}" for i in range(60)}, "l60": "other", "lib": "l0"},
+            "pkg/json.py",
+            id="60-link-chain",
+        ),
+    ],
+)
+def test_benign_link_shapes_stay_allowed_and_fast(tmp_path, base_files, links, cand):
+    base = {**base_files, "other/__init__.py": ""}
+    assert _timed(tmp_path, base, links, {cand: BODY}) == ""
