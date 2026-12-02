@@ -123,7 +123,7 @@ def _hot_defs(tree: ast.Module, words: _Words) -> set[str]:
     for node in ast.walk(tree):
         if isinstance(node, _DEFS):
             refs.setdefault(node.name, set()).update(_names(node))
-            if _hit(node, words):
+            if _hit(_without_docstring(node), words):
                 hot.add(node.name)
     grew = True
     while grew:  # reach machinery through same-file calls
@@ -151,13 +151,31 @@ def _visit(
         text = ast.unparse(own)
         key = (scope, text)
         found[key] += 1
-        scan_hit = _hit(own, words)
+        scan_hit = not _inert_text(own) and _hit(own, words)  # a docstring is prose (#1941)
         exempt = scan_hit and _exempt_dynamic_word_scan(text, own, words, denylist)
         if (scan_hit and not exempt) or _names(own) & hot_names:
             hot.add(key)
         inner = f"{scope}/{node.name if isinstance(node, _DEFS) else text}"
         for field, block in blocks:  # the field keeps an if/else or try/else move visible
             _visit(block, f"{inner}:{field}", words, hot_names, denylist, found, hot)
+
+
+def _inert_text(node: ast.AST) -> bool:
+    """A bare string statement that doctest cannot run: it binds and calls nothing (#1941)."""
+    value = node.value if isinstance(node, ast.Expr) else None
+    return (
+        isinstance(value, ast.Constant)
+        and isinstance(value.value, str)
+        and ">>>" not in value.value
+    )
+
+
+def _without_docstring(node: ast.AST) -> ast.AST:
+    if not isinstance(node, _DEFS) or not node.body or not _inert_text(node.body[0]):
+        return node
+    own = copy.copy(node)
+    own.body = node.body[1:]
+    return own
 
 
 def _unsafe_dynamic_access(node: ast.AST, denylist: frozenset[str]) -> bool:

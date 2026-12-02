@@ -146,11 +146,22 @@ def _is_shadow(
             (bool(set(_keys(module)) & imported) or "*" in imported)
             and (
                 added
-                or any(counts[key] > 1 for key in _keys(module))
+                or (
+                    not (quiet and _member_edit(path, changed, init_dirs))
+                    and any(counts[key] > 1 for key in _keys(module))
+                )
                 or not _already_importable(path, module, init_dirs, importer_dirs, top_importers)
             )
         )
     )
+
+
+def _member_edit(path: str, changed: dict[str, str], init_dirs: set[str]) -> bool:
+    """A MODIFY of a file inside a regular package of the base: nothing moves, so on a quiet tree
+    a repeated name elsewhere does not decide which module an import finds (#1941)."""
+    dir_path, _, leaf = path.rpartition("/")
+    parent = dir_path.rpartition("/")[0] if leaf == "__init__.py" else dir_path
+    return changed[path] == "MODIFY" and parent in init_dirs
 
 
 def _package_member_edit(
