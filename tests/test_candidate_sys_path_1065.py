@@ -56,6 +56,7 @@ def test_candidate_sys_path_shadow_is_refused_before_deferred_tests_run(project,
         test_commit=test_commit,
         blackbox=None,
         allowed_files=tuple(changed),
+        import_paths=(),
     )
     result = SimpleNamespace(candidate_commit=cand, task_id="task", attempt_id="attempt", logs=[])
 
@@ -193,6 +194,7 @@ def test_package_path_redirect_hiding_in_a_shadow_module_is_refused_by_judge(pro
         test_commit=test_commit,
         blackbox=None,
         allowed_files=tuple(changed),
+        import_paths=(),
     )
     result = SimpleNamespace(candidate_commit=cand, task_id="task", attempt_id="attempt", logs=[])
 

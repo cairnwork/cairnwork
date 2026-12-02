@@ -34,6 +34,7 @@ from collections.abc import Iterable
 
 from cairnwork.candidate_path_write import writes_import_path
 from cairnwork.candidate_shadow import _ALWAYS_SHADOW, _read_source_blobs, _source_batches
+from cairnwork.candidate_symlink_roots import with_symlink_aliases
 from cairnwork.git_read_cap import read_git_bytes
 from cairnwork.gitcmd import GitCommandError
 from cairnwork.pytest_config_files import _CANDIDATES
@@ -90,7 +91,9 @@ _PATH_KEYS = frozenset({"pythonpath", "python_paths"})
 _STARTUP = frozenset({"sitecustomize.py", "usercustomize.py"})
 
 
-def refuse_stdlib_named_adds(repo, candidate: str, entries: Iterable, own: set[str]) -> None:
+def refuse_stdlib_named_adds(
+    repo, candidate: str, entries: Iterable, own: set[str], import_paths: Iterable[str] = ()
+) -> None:
     """Raise CANDIDATE_SYS_PATH_MUTATION for a new own file named like a standard-library module
     whose directory may be an import root. ``entries`` are the change-set entries; only paths in
     ``own`` (the allowed files) are judged."""
@@ -112,11 +115,14 @@ def refuse_stdlib_named_adds(repo, candidate: str, entries: Iterable, own: set[s
     try:
         tree = _tree_paths(repo, candidate)
         roots = _pythonpath_dirs(repo, candidate, tree)  # None: may name any directory
+        if roots is not None:
+            roots |= frozenset(_fold(posixpath.normpath(path)) for path in import_paths if path)
         previous_roots = _previous_pythonpath_dirs(repo, entries)
         if roots is None or previous_roots is None:
             roots = None
         else:
             roots |= previous_roots
+            roots = with_symlink_aliases(repo, candidate, roots, entries)  # #1996
         loose = roots is None or _startup_or_path_signal(repo, tree)
     except (GitCommandError, OSError, ValueError, UnicodeError, MemoryError, RecursionError):
         roots, loose = None, True
@@ -226,6 +232,7 @@ def _pythonpath_dirs(repo, commit: str, tree: dict[str, str]) -> frozenset[str] 
         base = path.rpartition("/")[0]
         found.update(posixpath.normpath(posixpath.join(base, v)) if v else base for v in values)
         found.update(v.rstrip("/") for v in values)  # also as written, from any rootdir
+        found.update(posixpath.join(base, v).rstrip("/") for v in values if v and base)  # unfolded
     return frozenset(_fold(d) for d in found if d != ".") | ({""} if "." in found else set())
 
 
@@ -254,6 +261,7 @@ def _previous_pythonpath_dirs(repo, entries: Iterable) -> frozenset[str] | None:
             posixpath.normpath(posixpath.join(base, value)) if value else base for value in values
         )
         found.update(value.rstrip("/") for value in values)
+        found.update(posixpath.join(base, value).rstrip("/") for value in values if value and base)
     return frozenset(_fold(d) for d in found if d != ".") | ({""} if "." in found else set())
 
 

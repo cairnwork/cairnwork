@@ -126,6 +126,7 @@ def _judge_deleting(repo, three, monkeypatch, deleted_by_candidate):
         allow_deletions=False,
         test_commit=None,
         allowed_files=(),
+        import_paths=(),
     )
     result = SimpleNamespace(candidate_commit=judged, task_id="t", attempt_id="a", logs=[])
     files = TestFiles(("tests/test_new.py",), ("tests/test_a.py",))
