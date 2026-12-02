@@ -58,7 +58,7 @@ import warnings
 from pathlib import Path
 
 from cairnwork.gitcmd import GitCommandError, run_git, run_git_bytes
-from cairnwork.sys_path_benign import benign_imports, benign_imports_with_shadowed, is_import_module
+from cairnwork.sys_path_benign import benign_imports, is_import_module
 from cairnwork.sys_path_names import (
     DYNAMIC_ATTRS,
     DYNAMIC_NAMES,
@@ -200,17 +200,11 @@ def may_edit_sys_path_blob(data: bytes) -> bool:
 
 def _mentions(data: bytes) -> bool:
     """Whether one source blob may change imports; preserve the existing scanner interface."""
-    return scan_sys_path_blob_with_shadowed(data) is not False
+    return scan_sys_path_blob(data) is not False
 
 
 def scan_sys_path_blob(data: bytes) -> bool | None:
     """Return a signal, or None when encoding/parsing prevents a trustworthy scan."""
-    return scan_sys_path_blob_with_shadowed(data)
-
-
-def scan_sys_path_blob_with_shadowed(
-    data: bytes, shadowed: frozenset[str] = frozenset()
-) -> bool | None:
     """Scan one source blob; None distinguishes unreadable input from a detected signal."""
     if any(word in data for word in _WORDS):
         return True
@@ -224,7 +218,7 @@ def scan_sys_path_blob_with_shadowed(
             tree = ast.parse(data)
     except (SyntaxError, ValueError, RecursionError, MemoryError):
         return None  # callers fail closed when changed input cannot be parsed
-    return _uses_import_system(tree, shadowed)
+    return _uses_import_system(tree)
 
 
 def _plain_encoding(data: bytes) -> bool:
@@ -237,14 +231,11 @@ def _plain_encoding(data: bytes) -> bool:
         return False
 
 
-def _uses_import_system(tree: ast.AST, shadowed: frozenset[str] = frozenset()) -> bool:
+def _uses_import_system(tree: ast.AST) -> bool:
     nodes = list(ast.walk(tree))
     sys_names, os_names, modules, roots = {"sys"}, set(_OS_MODULES), set(), set()
     from_modules = set()  # names a ``from`` import binds that are spelled like a module
-    runners, plain = (
-        Runners(),
-        benign_imports(tree) if not shadowed else benign_imports_with_shadowed(tree, shadowed),
-    )  # noqa: E501
+    runners, plain = Runners(), benign_imports(tree)
     for node in nodes:
         if id(node) not in plain and _dynamic(node):
             return True

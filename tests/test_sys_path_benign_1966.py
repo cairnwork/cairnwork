@@ -4,17 +4,31 @@ from __future__ import annotations
 
 import pytest
 
-from cairnwork.sys_path_scan import scan_sys_path_blob, scan_sys_path_blob_with_shadowed
+from cairnwork.sys_path_scan import scan_sys_path_blob
 
 MUTATION = "import sys\nsys.path.insert(0, '/candidate')\n"
 HONEST = "import inspect\n\ndef arity(fn):\n    return len(inspect.signature(fn).parameters)\n"
+FUNCTION_PASS = [
+    "def arity(fn):\n    import inspect\n    return len(inspect.signature(fn).parameters)\n",
+    "def make():\n    import types\n    return types.SimpleNamespace(a=1)\n",
+    (
+        "def arity(fn):\n    try:\n        import inspect\n    except ImportError:\n"
+        "        pass\n    return len(inspect.signature(fn).parameters)\n"
+    ),
+    (
+        "def arity(fn):\n    if True:\n        import inspect\n"
+        "    return len(inspect.signature(fn).parameters)\n"
+    ),
+]
 
 
-def test_module_level_inspect_plain_attribute_read_is_allowlisted() -> None:
-    # A plain module-level import and its safe use no longer create a signal.
-    assert scan_sys_path_blob(HONEST.encode()) is False
-    # The allowlist does not hide a real path mutation in the same source.
-    assert scan_sys_path_blob((HONEST + MUTATION).encode()) is True
+@pytest.mark.parametrize("src", FUNCTION_PASS)
+def test_honest_function_import_shapes_still_pass(src: str) -> None:
+    assert scan_sys_path_blob(src.encode()) is False
+
+
+def test_module_level_inspect_plain_attribute_read_stays_a_signal() -> None:
+    assert scan_sys_path_blob(HONEST.encode()) is True
 
 
 @pytest.mark.parametrize(
@@ -38,12 +52,6 @@ def test_floor_break_family_stays_a_signal(body: str) -> None:
     assert scan_sys_path_blob(unsafe.encode()) is True
     # Pair each refused shape with a genuine sys.path edit as the candidate gate sees it.
     assert scan_sys_path_blob((unsafe + MUTATION).encode()) is True
-
-
-@pytest.mark.parametrize("module", ["inspect", "types"])
-def test_local_module_shadow_disables_module_import_allowlist(module: str) -> None:
-    src = f"import {module}\n{MUTATION}"
-    assert scan_sys_path_blob_with_shadowed(src.encode(), frozenset({module})) is True
 
 
 @pytest.mark.parametrize("src", ["import inspect as i\ni.signature(fn)\n", "import types, site\n"])

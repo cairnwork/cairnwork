@@ -168,7 +168,7 @@ def test_module_level_import_stays_a_signal(src: str) -> None:
     assert scan_sys_path_blob(src.encode()) is True
 
 
-# #1966 item 1: a plain module-level import inspect / import types, read safely, no longer signals
+# Module-scope imports remain a signal because another candidate file could re-export them.
 PLAIN_MODULE_LEVEL = {
     "issue_min": "import inspect\n\ndef arity(f):\n    return len(inspect.signature(f).parameters)\n",
     "bare": "import inspect\n",
@@ -177,8 +177,8 @@ PLAIN_MODULE_LEVEL = {
 
 
 @pytest.mark.parametrize("src", PLAIN_MODULE_LEVEL.values(), ids=PLAIN_MODULE_LEVEL.keys())
-def test_module_level_plain_imports_are_exempt(src: str) -> None:
-    assert scan_sys_path_blob(src.encode()) is False
+def test_module_level_plain_imports_stay_a_signal(src: str) -> None:
+    assert scan_sys_path_blob(src.encode()) is True
 
 
 @pytest.mark.parametrize("src", BLOCKS.values(), ids=BLOCKS.keys())
