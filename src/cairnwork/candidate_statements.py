@@ -110,15 +110,7 @@ def _hot_statements(
         hot_names = _hot_defs(tree, _Words.make(reach, safe))
         found: Counter[Key] = Counter()
         hot: set[Key] = set()
-        _visit(
-            list(tree.body),
-            "",
-            _Words.make(words, safe),
-            hot_names,
-            denylist,
-            found,
-            hot,
-        )
+        _visit(list(tree.body), "", _Words.make(words, safe), hot_names, denylist, found, hot)
     except _PARSE_ERRORS:
         return None
     return found, hot
@@ -159,7 +151,7 @@ def _visit(
         text = ast.unparse(own)
         key = (scope, text)
         found[key] += 1
-        scan_hit = _hit(own, words)  # prose (#1941)
+        scan_hit = _hit(own, words)
         exempt = scan_hit and _exempt_dynamic_word_scan(text, own, words, denylist)
         if (scan_hit and not exempt) or _names(own) & hot_names:
             hot.add(key)

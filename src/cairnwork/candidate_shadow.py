@@ -157,11 +157,13 @@ def _is_shadow(
 
 
 def _member_edit(path: str, changed: dict[str, str], init_dirs: set[str]) -> bool:
-    """A MODIFY of a file inside a regular package of the base: nothing moves, so on a quiet tree
-    a repeated name elsewhere does not decide which module an import finds (#1941)."""
+    """A quiet-tree package member is safe only when no same-named package copy exists (#1941)."""
     dir_path, _, leaf = path.rpartition("/")
     parent = dir_path.rpartition("/")[0] if leaf == "__init__.py" else dir_path
-    return changed[path] == "MODIFY" and parent in init_dirs
+    if changed[path] != "MODIFY" or parent not in init_dirs:
+        return False
+    package = dir_path.rsplit("/", 1)[-1]
+    return sum(directory.rsplit("/", 1)[-1] == package for directory in init_dirs) == 1
 
 
 def _package_member_edit(
