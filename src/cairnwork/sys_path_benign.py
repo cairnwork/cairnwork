@@ -3,8 +3,8 @@
 Both modules are in ``IMPORT_MODULES``, so any import of them is judged to change sys.path. That
 is too coarse for code that only takes ``inspect.signature`` or ``types.SimpleNamespace``.
 ``benign_imports`` returns the ids of the ``Import`` nodes that may be left out of that rule. It
-stays narrow and fails closed: the statement sits in a function body (never at module or class
-level, where the name becomes a global or class attribute others can reach) and is a single
+stays narrow and fails closed: a module-level or function-body statement is allowed, but never a
+class-level import (where the name becomes a class attribute others can reach); it is a single
 ``import inspect`` or ``import types``
 (no ``as``, no dotted name, no second name), the name is bound nowhere else in the file (no
 second import, parameter, assignment, ``del``, ``def``, ``global`` ...), and every use of the
@@ -90,34 +90,44 @@ def _evaluates(node: ast.AST) -> bool:
     return isinstance(node, ast.keyword) and node.arg == "eval_str"
 
 
-def _function_imports(root: ast.AST) -> set[int]:
-    """ids of ``Import`` nodes whose nearest enclosing scope is a function body. Such a name is a
-    local: it never becomes a module global that ``from module import *`` could carry out, nor
-    a class attribute (``C.inspect``). A module-level or class-level import is never exempt."""
+def _allowed_imports(root: ast.AST) -> set[int]:
+    """ids of ``Import`` nodes at module scope or inside a function, but not in a class body."""
     found: set[int] = set()
-    stack: list[tuple[ast.AST, bool]] = [(root, False)]
+    stack: list[tuple[ast.AST, str]] = [(root, "module")]
     while stack:
-        node, in_func = stack.pop()
-        if isinstance(node, ast.Import) and in_func:
+        node, scope = stack.pop()
+        if isinstance(node, ast.Import) and scope in {"module", "function"}:
             found.add(id(node))
         if isinstance(node, ast.ClassDef):
-            in_func = False
+            scope = "class"
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            in_func = True
-        stack.extend((child, in_func) for child in ast.iter_child_nodes(node))
+            scope = "function"
+        stack.extend((child, scope) for child in ast.iter_child_nodes(node))
     return found
 
 
 def benign_imports(tree: ast.AST) -> set[int]:
+    return benign_imports_with_shadowed(tree, frozenset())
+
+
+def benign_imports_with_shadowed(tree: ast.AST, shadowed: frozenset[str]) -> set[int]:
     """ids of the bare ``import inspect`` / ``import types`` nodes that only read SAFE_ATTRS."""
     nodes = list(ast.walk(tree))  # iterative: a deeply nested source cannot recurse
-    in_function = _function_imports(tree)
+    if any(
+        isinstance(node, ast.ImportFrom) and any(alias.name == "*" for alias in node.names)
+        for node in nodes
+    ):
+        return set()
+    allowed_scope = _allowed_imports(tree)
     candidates = {
         a.name: id(n)
         for n in nodes
         if isinstance(n, ast.Import) and len(n.names) == 1
         for a in n.names
-        if a.asname is None and a.name in SAFE_ATTRS and id(n) in in_function
+        if a.asname is None
+        and a.name in SAFE_ATTRS
+        and a.name not in shadowed
+        and id(n) in allowed_scope
     }
     bad: set[str] = set()
     ok_loads: set[int] = set()  # Name loads that are the receiver of a safe attribute read

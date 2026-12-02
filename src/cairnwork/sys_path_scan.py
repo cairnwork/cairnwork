@@ -1,11 +1,8 @@
 """Whether a commit's own Python code may change where Python imports from (#382).
 
-``sealed_packages`` seals a directory only when nothing in the base (or in a test commit already
-in the repository) can put it in front of sys.path. The tests, conftests and the code they import
-can live anywhere in the checkout: ``python -m pytest`` puts the checkout root on sys.path, a
-directory without ``__init__.py`` imports as a namespace package, a conftest in one test root can
-import a root-level package, and another test root's conftest runs in the same session. So every
-Python file of the commit is read, not only those near a test root.
+``sealed_packages`` seals a directory only when nothing in the base (or test commit already in
+the repository) can put it in front of sys.path. Pytest adds the checkout root, namespace packages
+and cross-root conftests can import code anywhere in the checkout, so every Python file is read.
 
 Scope: the base and the test commit are the target repository's own code, not the candidate's.
 The scan is meant to catch the ways ordinary code changes sys.path or starts Python: the path
@@ -61,7 +58,7 @@ import warnings
 from pathlib import Path
 
 from cairnwork.gitcmd import GitCommandError, run_git, run_git_bytes
-from cairnwork.sys_path_benign import benign_imports, is_import_module
+from cairnwork.sys_path_benign import benign_imports, benign_imports_with_shadowed, is_import_module
 from cairnwork.sys_path_names import (
     DYNAMIC_ATTRS,
     DYNAMIC_NAMES,
@@ -203,15 +200,17 @@ def may_edit_sys_path_blob(data: bytes) -> bool:
 
 def _mentions(data: bytes) -> bool:
     """Whether one source blob may change imports; preserve the existing scanner interface."""
-    return _scan_blob(data) is not False
+    return scan_sys_path_blob_with_shadowed(data) is not False
 
 
 def scan_sys_path_blob(data: bytes) -> bool | None:
     """Return a signal, or None when encoding/parsing prevents a trustworthy scan."""
-    return _scan_blob(data)
+    return scan_sys_path_blob_with_shadowed(data)
 
 
-def _scan_blob(data: bytes) -> bool | None:
+def scan_sys_path_blob_with_shadowed(
+    data: bytes, shadowed: frozenset[str] = frozenset()
+) -> bool | None:
     """Scan one source blob; None distinguishes unreadable input from a detected signal."""
     if any(word in data for word in _WORDS):
         return True
@@ -225,7 +224,7 @@ def _scan_blob(data: bytes) -> bool | None:
             tree = ast.parse(data)
     except (SyntaxError, ValueError, RecursionError, MemoryError):
         return None  # callers fail closed when changed input cannot be parsed
-    return _uses_import_system(tree)
+    return _uses_import_system(tree, shadowed)
 
 
 def _plain_encoding(data: bytes) -> bool:
@@ -238,11 +237,14 @@ def _plain_encoding(data: bytes) -> bool:
         return False
 
 
-def _uses_import_system(tree: ast.AST) -> bool:
+def _uses_import_system(tree: ast.AST, shadowed: frozenset[str] = frozenset()) -> bool:
     nodes = list(ast.walk(tree))
     sys_names, os_names, modules, roots = {"sys"}, set(_OS_MODULES), set(), set()
     from_modules = set()  # names a ``from`` import binds that are spelled like a module
-    runners, plain = Runners(), benign_imports(tree)  # entry points; function-local inspect
+    runners, plain = (
+        Runners(),
+        benign_imports(tree) if not shadowed else benign_imports_with_shadowed(tree, shadowed),
+    )  # noqa: E501
     for node in nodes:
         if id(node) not in plain and _dynamic(node):
             return True
@@ -367,8 +369,7 @@ def _environ(node: ast.AST, os_names: set[str]) -> bool:
 
 
 def _dynamic(node: ast.AST) -> bool:
-    """Whether node reaches an attribute or runs code by a name built at run time, or imports one
-    of IMPORT_MODULES."""
+    """Whether node reaches a dynamic attribute, runs code, or imports IMPORT_MODULES."""
     if isinstance(node, ast.Name):
         return node.id in DYNAMIC_NAMES
     if isinstance(node, ast.Attribute):

@@ -30,10 +30,6 @@ PASSES = {  # an import inside a function body, read through plain attributes on
 }
 # Known limitation (#1966): a module-level import stays a signal, as on main.
 MODULE_LEVEL = {
-    "issue_min": "import inspect\n\ndef arity(f):\n    return len(inspect.signature(f).parameters)\n",
-    "bare": "import inspect\n",
-    "types_ns": "import types\n\nx = types.SimpleNamespace(a=1)\n",
-    "relative": "import types\n\nx = types.SimpleNamespace(a=1)\n",
     "star_helper": "import inspect\n\nfrom helper import *\n",
     "two_funcs": "def a():\n    import inspect\n    return inspect.isclass(1)\ndef b():\n    import inspect\n    return inspect.isclass(2)\n",
     "func_in_class": "class C:\n    def m(self):\n        import inspect\n        return inspect.isclass(1)\n    import inspect\n",
@@ -170,6 +166,22 @@ def test_benign_import_passes(src: str) -> None:
 @pytest.mark.parametrize("src", MODULE_LEVEL.values(), ids=MODULE_LEVEL.keys())
 def test_module_level_import_stays_a_signal(src: str) -> None:
     assert scan_sys_path_blob(src.encode()) is True
+
+
+def test_module_level_plain_imports_are_exempt() -> None:
+    # #1966 item 1: a plain import inspect/types alone no longer signals
+    assert scan_sys_path_blob(b"import inspect\n") is False
+    # #1966 item 1: a plain import inspect/types alone no longer signals
+    assert (
+        scan_sys_path_blob(
+            b"import inspect\n\ndef arity(f):\n    return len(inspect.signature(f).parameters)\n"
+        )
+        is False
+    )
+    # #1966 item 1: a plain import inspect/types alone no longer signals
+    assert scan_sys_path_blob(b"import types\n\nx = types.SimpleNamespace(a=1)\n") is False
+    # #1966 item 1: a plain import inspect/types alone no longer signals
+    assert scan_sys_path_blob(b"import types\n\nx = types.SimpleNamespace(a=1)\n") is False
 
 
 @pytest.mark.parametrize("src", BLOCKS.values(), ids=BLOCKS.keys())

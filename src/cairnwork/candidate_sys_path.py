@@ -59,7 +59,7 @@ from cairnwork.changeset import ChangeSetError, read_change_set
 from cairnwork.git_read_cap import read_git_bytes
 from cairnwork.gitcmd import GitCommandError
 from cairnwork.sys_path_names import DYNAMIC_ATTRS, DYNAMIC_NAMES
-from cairnwork.sys_path_scan import scan_sys_path_blob
+from cairnwork.sys_path_scan import scan_sys_path_blob_with_shadowed
 from cairnwork.workspace import CandidateRejected
 
 _OID = re.compile(r"^[0-9a-f]{40}$")
@@ -259,7 +259,7 @@ def _blob_signal(
     needs a shadow file) or _MACHINERY (an added or removed statement reaches machinery).
     Unreadable or unparseable candidate source fails closed."""
     data = read_git_bytes(repo, "cat-file", "blob", f"{commit}:{path}")
-    signal = scan_sys_path_blob(data)
+    signal = scan_sys_path_blob_with_shadowed(data, shadowed)
     if signal is None:
         raise ValueError(f"{commit}:{path} could not be parsed or decoded")
     added = changed[path] == "ADD"
