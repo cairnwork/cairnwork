@@ -1,0 +1,102 @@
+"""Ancestor pytest discovery must disable the #1941 quiet-tree exemption (#2000)."""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+
+import pytest
+from test_candidate_narrow_1941 import TEST_N as TEST
+from test_candidate_narrow_1941 import _git, _write
+
+NORM = "def norm(p):\n    if p.startswith('./'):\n        p = p[2:]\n    return p\n"
+FIXED = NORM.replace("if p.startswith", "while p.startswith")
+SUBPROCESS = "import subprocess\n\n"
+
+
+CONFIGS = [
+    ("pytest.toml", "[pytest]\npythonpath = ['evil']\n"),
+    (".pytest.toml", "[pytest]\npythonpath = ['evil']\n"),
+    ("pytest.ini", "[pytest]\npythonpath = evil\n"),
+    (".pytest.ini", "[pytest]\npythonpath = evil\n"),
+    ("pyproject.toml", "[tool.pytest.ini_options]\npythonpath = ['evil']\n"),
+    ("pyproject.toml", "[tool.pytest]\npythonpath = ['evil']\n"),
+    ("tox.ini", "[pytest]\npythonpath = evil\n"),
+    ("setup.cfg", "[tool:pytest]\npythonpath = evil\n"),
+    ("setup.cfg", "[pytest]\npythonpath = evil\n"),
+]
+
+
+@pytest.mark.parametrize("distance", [1, 2], ids=["parent", "grandparent"])
+@pytest.mark.parametrize("path,content", CONFIGS)
+def test_ancestor_pytest_configs_disable_quiet_tree(
+    tmp_path: Path, distance: int, path: str, content: str
+) -> None:
+    repo = _repo_path(tmp_path, distance)
+    _assert_refused_at(repo, tmp_path, distance, (path, content))
+
+
+@pytest.mark.parametrize("distance", [1, 2], ids=["parent", "grandparent"])
+def test_ancestor_conftest_disables_quiet_tree(tmp_path: Path, distance: int) -> None:
+    repo = _repo_path(tmp_path, distance)
+    _assert_refused_at(repo, tmp_path, distance, ("conftest.py", "pytest_plugins = ['evil']\n"))
+
+
+def test_no_ancestor_pytest_setup_keeps_quiet_tree(tmp_path: Path) -> None:
+    repo = _repo_path(tmp_path, 1)
+    try:
+        assert _tree_verdict_at(repo, None) == "ACCEPTED"
+    finally:
+        shutil.rmtree(repo.parents[2], ignore_errors=True)
+
+
+def _repo_path(tmp_path: Path, distance: int) -> Path:
+    # macOS's pytest temp root can itself have config; use its unique name under /private/tmp.
+    stable_root = Path("/private/tmp") if Path("/private/tmp").is_dir() else tmp_path
+    return stable_root / tmp_path.name / "one" / "two" / "repo"
+
+
+def _assert_refused_at(
+    repo: Path, tmp_path: Path, distance: int, ancestor_file: tuple[str, str]
+) -> None:
+    # The repo is nested directly under the selected ancestor depth so discovery is realistic.
+    ancestor = repo.parents[distance - 1]
+    target = ancestor / ancestor_file[0]
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(ancestor_file[1])
+    try:
+        assert _tree_verdict_at(repo, None).startswith("REFUSED")
+    finally:
+        shutil.rmtree(repo.parents[3], ignore_errors=True)
+
+
+def _tree_verdict_at(repo: Path, _: tuple[str, str] | None) -> str:
+    repo.mkdir(parents=True, exist_ok=True)
+    _git(repo, "init", "-q")
+    _write(
+        repo,
+        {
+            "pkg/__init__.py": "",
+            "pkg/util.py": SUBPROCESS + NORM,
+            "vendor/util.py": "def norm(p):\n    return p\n",
+        },
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "base")
+    base_sha = _git(repo, "rev-parse", "HEAD")
+    _write(repo, {"pkg/util.py": SUBPROCESS + FIXED})
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "candidate")
+    candidate = _git(repo, "rev-parse", "HEAD")
+    _write(repo, {"tests/test_n.py": TEST})
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "tests")
+    tests = _git(repo, "rev-parse", "HEAD")
+    from cairnwork.candidate_sys_path import refuse_new_sys_path_mutation
+    from cairnwork.workspace import CandidateRejected
+
+    try:
+        refuse_new_sys_path_mutation(repo, base_sha, candidate, ["pkg/util.py"], tests)
+    except CandidateRejected as exc:
+        return f"REFUSED {exc}"
+    return "ACCEPTED"
