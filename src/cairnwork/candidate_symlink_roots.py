@@ -14,6 +14,8 @@ from cairnwork.git_read_cap import read_git_bytes
 
 _MAX_HOPS = 40  # the kernel stops at 32 (macOS) or 40 (Linux) links on one path
 _MAX_TARGET = 4096  # a longer link target cannot be checked out
+_MAX_PATH = 4096  # the whole path being resolved, in bytes, after any hop
+_MAX_PARTS = 256  # and in segments: links cannot grow the path across hops without end
 
 
 def _fold(name: str) -> str:
@@ -95,6 +97,11 @@ def _real(root: str, table: dict[str, list[bytes]]) -> str | None:
             raise ValueError("symlink target cannot be resolved")
         out.pop()
         pending.extend(reversed(targets[0].decode("utf-8").split("/")))
+        if (
+            len(out) + len(pending) > _MAX_PARTS
+            or sum(map(len, out)) + sum(map(len, pending)) > _MAX_PATH
+        ):
+            raise ValueError("the path grows too long")
     return _fold("/".join(out))
 
 
