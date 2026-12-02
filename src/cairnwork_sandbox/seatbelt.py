@@ -42,8 +42,9 @@ SYSTEM_READ_SUBPATHS = ("/usr/lib", "/usr/share", "/System/Library", "/dev", TIM
 SHASUM_SCRIPTS = ("/usr/bin/shasum", "/usr/bin/shasum5.34")
 # stdlib mimetypes.init() opens this public system file if it exists and does not catch
 # PermissionError, so a package that calls mimetypes.init() at import fails collection (#1997).
-# Exactly these two literal paths (the path and its realpath); no wildcard, no wider /etc read.
-MIME_TYPES_FILES = ("/etc/apache2/mime.types", "/private/etc/apache2/mime.types")
+# Exactly this one literal realpath (Seatbelt matches the resolved path, so /etc/... reads are
+# covered too); no wildcard, no subpath, no wider /etc read.
+MIME_TYPES_FILES = ("/private/etc/apache2/mime.types",)
 SYSTEM_READ_LITERALS = (
     "/",
     "/private/etc/localtime",

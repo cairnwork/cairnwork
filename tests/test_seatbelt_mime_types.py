@@ -30,10 +30,10 @@ def _verify(repo, tmp_path, code):
 
 def test_only_the_mime_types_literals_are_added():
     profile = seatbelt.build_profile((), (), home=Path("/nonexistent-home"))
-    for path in seatbelt.MIME_TYPES_FILES:
-        assert f'(literal "{path}")' in profile.text
-    assert '(subpath "/private/etc")' not in profile.text
-    assert '(subpath "/etc")' not in profile.text
+    assert seatbelt.MIME_TYPES_FILES == ("/private/etc/apache2/mime.types",)
+    assert '(literal "/private/etc/apache2/mime.types")' in profile.text
+    assert '"/etc/' not in profile.text
+    assert '(subpath "/private/etc' not in profile.text
 
 
 @mac_only
@@ -53,12 +53,45 @@ def test_mimetypes_init_works_in_the_sandbox(repo, tmp_path):
 
 @mac_only
 @pytest.mark.sandbox
-def test_other_etc_files_stay_unreadable(repo, tmp_path):
+@pytest.mark.parametrize("spelling", ["/etc/apache2/mime.types", "/private/etc/apache2/mime.types"])
+def test_mime_types_is_readable_in_both_spellings(repo, tmp_path, spelling):
+    code = f"def test_read():\n    assert open({spelling!r}, 'rb').read(1)\n"
+    result = _verify(repo, tmp_path, code)
+    assert result.observation.passed, result.log_path.read_text()
+
+
+_LINK = (
+    "import os\n"
+    "def _link(tmp_path, target):\n"
+    "    d = tmp_path / 'm'; d.mkdir()\n"
+    "    os.symlink(target, d / 'mime.types')\n"
+    "    return str(d / 'mime.types')\n"
+)
+_DENIED = {
+    "httpd.conf": "'/private/etc/apache2/httpd.conf'",
+    "magic": "'/private/etc/apache2/magic'",
+    "private-services": "'/private/etc/services'",
+    "etc-services": "'/etc/services'",
+    "listdir-apache2": "None",
+    "link-to-services": "_link(tmp_path, '/private/etc/services')",
+    "link-to-httpd-conf": "_link(tmp_path, '/private/etc/apache2/httpd.conf')",
+}
+
+
+@mac_only
+@pytest.mark.sandbox
+@pytest.mark.parametrize("case", sorted(_DENIED))
+def test_apache2_siblings_and_planted_symlinks_stay_unreadable(repo, tmp_path, case):
+    body = (
+        "os.listdir('/private/etc/apache2')"
+        if case == "listdir-apache2"
+        else f"open({_DENIED[case]}, 'rb').read()"
+    )
     code = (
-        "import pytest\n"
-        "def test_denied():\n"
+        _LINK + "import pytest\n"
+        "def test_denied(tmp_path):\n"
         "    with pytest.raises(PermissionError):\n"
-        f"        open({BLOCKED_ETC!r}, 'rb').read()\n"
+        f"        {body}\n"
     )
     result = _verify(repo, tmp_path, code)
     assert result.observation.passed, result.log_path.read_text()
