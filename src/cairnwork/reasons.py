@@ -216,6 +216,20 @@ def with_candidate_unusable_label(
     return f"{label}; {why}" if label and why else label or why
 
 
+def labelled_why(reason, values, detailer):
+    """Add failure detail and an unusable-candidate label to a verifier's reason."""
+    ctx, verdict = values["ctx"], values["verdict"]
+    detailed = detailer(reason, ctx, values["spec"], verdict, values["log_path"])
+    return with_candidate_unusable_label(
+        detailed,
+        values["candidate_commit"],
+        ctx.base_commit,
+        values["returncode"],
+        values["timed_out"],
+        verdict.collect_errors,
+    )
+
+
 def _missing_modules(run, hidden=False) -> str:
     """#796 S3: the new submodules a failed run's test files could not import (the guard's
     re-validated record), so a candidate that does not add the module is told so; text only."""
