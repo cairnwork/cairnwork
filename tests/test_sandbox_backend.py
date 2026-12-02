@@ -3,7 +3,8 @@
 The profile hashes below are pinned as of the POSIX-semaphore change (#116),
 with the same fixed inputs: building a profile does not need sandbox-exec. Council action 3
 (C1) added exactly the two /usr/bin/shasum read literals; the test removes those two lines
-and checks the rest is still byte-for-byte the #116 profile.
+and checks the rest is still byte-for-byte the #116 profile. Later additions (#368, #802,
+#1997) are stripped the same way before the historical pins are compared.
 """
 
 import hashlib
@@ -79,6 +80,17 @@ PINNED_802 = {  # and time zone data and /etc/hosts readable
         2183,
     ),
 }
+PINNED_1997 = {  # and the one apache2 mime.types read literal (#1997)
+    (): ("c9e020aeb0f16a8fd0244db93d5d01b03dc209faa8a3587aab2dcc5b43cee8af", 2131),
+    ("/Library/Developer/CommandLineTools",): (
+        "9646e70bb54dc984489a069b5d6634baa8efa4bcbebf0ecd4536bea0f74bc894",
+        2181,
+    ),
+    ("/Applications/Xcode.app",): (
+        "39203f53c318181d7da5c41c74565671f3b2d073c9954f8bff6f00ed8bf8070f",
+        2229,
+    ),
+}
 
 
 @pytest.mark.parametrize("dirs", list(PINNED))
@@ -94,7 +106,10 @@ def test_seatbelt_profile_is_pinned_as_of_the_posix_semaphore_change_116(monkeyp
             '  (subpath "/private/var/db/timezone")\n',
             '  (literal "/private/etc/hosts")\n',
         )
-        text = profile.text
+        full = profile.text
+        added_1997 = '  (literal "/private/etc/apache2/mime.types")\n'  # #1997: one read literal
+        assert full.count(added_1997) == 1
+        text = text_802 = full.replace(added_1997, "")
         for line in added_802:
             assert text.count(line) == 1
             text = text.replace(line, "")
@@ -114,7 +129,8 @@ def test_seatbelt_profile_is_pinned_as_of_the_posix_semaphore_change_116(monkeyp
         assert (hashlib.sha256(before_368.encode()).hexdigest(), len(before_368)) == PINNED_C1[dirs]
         assert (hashlib.sha256(no_unlink.encode()).hexdigest(), len(no_unlink)) == PINNED_368[dirs]
         assert (hashlib.sha256(text.encode()).hexdigest(), len(text)) == PINNED_368_SWAP[dirs]
-        assert (profile.sha256, len(profile.text)) == PINNED_802[dirs]
+        assert (hashlib.sha256(text_802.encode()).hexdigest(), len(text_802)) == PINNED_802[dirs]
+        assert (profile.sha256, len(profile.text)) == PINNED_1997[dirs]
 
 
 def test_seatbelt_argv_prefixes_are_unchanged(tmp_path):
