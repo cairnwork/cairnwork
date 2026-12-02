@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import ast
 import re
-import sys
 import warnings
 from collections import Counter
 from importlib.machinery import all_suffixes
@@ -18,6 +17,7 @@ from cairnwork.candidate_shadow_allow import broken_init_dirs, local_names
 from cairnwork.candidate_shadow_scope import tree_has_redirect, tree_is_quiet
 from cairnwork.git_read_cap import read_git_bytes
 from cairnwork.gitcmd import GitCommandError
+from cairnwork.stdlib_names import STDLIB_NAMES
 from cairnwork.test_commit_paths import _keys
 
 _OID = re.compile(r"^[0-9a-f]{40}$")
@@ -39,7 +39,7 @@ def find_shadow_file(
     commits = tuple(
         dict.fromkeys((candidate,) if test_commit is None else (candidate, test_commit))
     )
-    always = {key for name in (*sys.stdlib_module_names, *_ALWAYS_SHADOW) for key in _keys(name)}
+    always = {key for name in (*STDLIB_NAMES, *_ALWAYS_SHADOW) for key in _keys(name)}
     changed = changed or {}
     base_roots = _base_roots(repo, base_commit)
     imported: set[str] = set()

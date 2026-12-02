@@ -10,14 +10,15 @@ A newly added (or type-changed) name that equals a standard-library module or a 
 is refused unless the directory is provably not a search root: it holds an ``__init__.py`` in the
 candidate tree, it is not named by a ``pythonpath`` setting, and no ``.pth`` / ``sitecustomize`` /
 ``usercustomize`` file or Python source with a path signal exists in the tree (a word in a comment
-is no signal, #1948). The repository root
-(depth 0) and any directory without ``__init__.py`` always count as possible roots, because a test
-file, a ``conftest.py``, a script run in it or ``python -m`` from it each make it one. A
+is no signal, #1948). An added package member is also refused when candidate or test source imports
+its name bare, or when any source launches a program (a script launch puts its directory first).
+The repository root (depth 0) and any directory without ``__init__.py`` always count as possible
+roots, because a test file, a ``conftest.py`` or ``python -m`` from it each make it one. A
 configuration file that cannot be read, is over the read cap, is not UTF-8 or does not parse counts
 as "may name any directory" (only more refusals).
 Residuals (#1829), left to a run-time module-origin check: a directory with ``__init__.py`` that
-the verifier command or the environment outside the repository (``PYTHONPATH``, ``--import-mode``
-flags, a script launched in that directory) makes a root; names outside the fixed list below.
+the verifier command or the environment outside the repository (``PYTHONPATH``, ``--import-mode``)
+makes a root; names outside the fixed list below.
 Accepted false refusals: a bare directory that is never a root (documentation or example
 directories, a namespace-package layout) and a directory a ``.pth`` file adds after the standard
 library, which cannot shadow a standard-library name.
@@ -34,14 +35,17 @@ from collections.abc import Iterable
 
 from cairnwork.candidate_path_write import writes_import_path
 from cairnwork.candidate_shadow import _ALWAYS_SHADOW, _read_source_blobs, _source_batches
+from cairnwork.candidate_stdlib_imports import imports_and_launchers
 from cairnwork.candidate_symlink_roots import with_symlink_aliases
 from cairnwork.git_read_cap import read_git_bytes
 from cairnwork.gitcmd import GitCommandError
 from cairnwork.pytest_config_files import _CANDIDATES
+from cairnwork.stdlib_names import STDLIB_NAMES
+from cairnwork.test_commit_paths import _keys
 from cairnwork.workspace import CandidateRejected
 
-# Fixed union of standard-library top-level names (CPython 3.14 plus modules removed in 3.12 and
-# 3.13), so the verdict does not depend on the interpreter that runs the gate.
+# Fixed standard-library names plus the shared CPython names from 3.10–3.13 and the gate
+# interpreter, so this gate never misses names known to those runtimes.
 _STDLIB = frozenset(
     (
         "__future__ _abc _aix_support _android_support _apple_support _ast _ast_unparse "
@@ -82,6 +86,7 @@ _STDLIB = frozenset(
         "zipapp zipfile zipimport zlib zoneinfo "
     ).split()
 )
+_STDLIB |= STDLIB_NAMES
 # conftest is not a real module: adding one replaces nothing, so it is judged by the old rules
 _NAMES = frozenset(n.casefold() for n in _STDLIB | (_ALWAYS_SHADOW - {"conftest"}))
 _MODULE_SUFFIXES = (".py", ".pyc", ".pyo", ".so", ".pyd")
@@ -92,7 +97,12 @@ _STARTUP = frozenset({"sitecustomize.py", "usercustomize.py"})
 
 
 def refuse_stdlib_named_adds(
-    repo, candidate: str, entries: Iterable, own: set[str], import_paths: Iterable[str] = ()
+    repo,
+    candidate: str,
+    entries: Iterable,
+    own: set[str],
+    import_paths: Iterable[str] = (),
+    test_commit: str | None = None,
 ) -> None:
     """Raise CANDIDATE_SYS_PATH_MUTATION for a new own file named like a standard-library module
     whose directory may be an import root. ``entries`` are the change-set entries; only paths in
@@ -112,6 +122,7 @@ def refuse_stdlib_named_adds(
     if not named and not unmarked:
         return
     tree: dict[str, str] = {}
+    imported, launcher = set(), False
     try:
         tree = _tree_paths(repo, candidate)
         roots = _pythonpath_dirs(repo, candidate, tree)  # None: may name any directory
@@ -124,6 +135,7 @@ def refuse_stdlib_named_adds(
             roots |= previous_roots
             roots = with_symlink_aliases(repo, candidate, roots, entries)  # #1996
         loose = roots is None or _startup_or_path_signal(repo, tree)
+        imported, launcher = imports_and_launchers(repo, (candidate, test_commit))
     except (GitCommandError, OSError, ValueError, UnicodeError, MemoryError, RecursionError):
         roots, loose = None, True
         if unmarked:  # an unreadable tree cannot show the marker's neighbours: refuse
@@ -147,12 +159,21 @@ def refuse_stdlib_named_adds(
             or loose
             or _fold(directory) in (roots or ())
             or (posixpath.join(directory, "__init__.py") not in tree)
+            or (
+                any(e.path == path and e.change_type == "ADD" for e in entries)
+                and (launcher or _name_is_imported(path, imported))
+            )
         ):
             raise CandidateRejected(
                 "CANDIDATE_SYS_PATH_MUTATION",
                 f"{path!r}: adds a file named like a standard-library module where it can be an "
                 "import root, so it could replace the real module at run time",
             )
+
+
+def _name_is_imported(path: str, imported: set[str]) -> bool:
+    name = path.rsplit("/", 1)[-1].split(".", 1)[0]
+    return "*" in imported or bool(set(_keys(name)) & imported)
 
 
 def _is_marker(path: str) -> bool:

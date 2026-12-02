@@ -205,7 +205,7 @@ def refuse_new_sys_path_mutation(
                     )
         # a new standard-library-named file needs no signal to shadow (#1829); checked last so
         # the signal rules above keep their own messages
-        refuse_stdlib_named_adds(repo, candidate, changes.entries, own, import_paths)
+        refuse_stdlib_named_adds(repo, candidate, changes.entries, own, import_paths, test_commit)
     except CandidateRejected:
         raise
     except (

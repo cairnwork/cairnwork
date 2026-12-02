@@ -10,7 +10,7 @@ from cairnwork import git_read_cap
 from cairnwork.candidate_sys_path import refuse_new_sys_path_mutation
 from cairnwork.workspace import CandidateRejected
 
-TEST = "import colorsys\n\n\ndef test_x():\n    assert colorsys\n"
+TEST = "import math\n\n\ndef test_x():\n    assert math\n"
 BODY = "X = 1\n"
 ENV = {
     "GIT_AUTHOR_NAME": "t",
