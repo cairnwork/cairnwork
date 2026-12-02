@@ -6,10 +6,14 @@ through can raise (an absolute or outside target, a target that grows without en
 that is not text); the caller then treats the configuration as "may name any directory". A
 closed cycle is a path that names no directory, so it adds nothing."""
 
+import hashlib
 import unicodedata
 from collections.abc import Iterable
 
 from cairnwork.git_read_cap import read_git_bytes
+
+_MAX_HOPS = 40  # the kernel stops at 32 (macOS) or 40 (Linux) links on one path
+_MAX_TARGET = 4096  # a longer link target cannot be checked out
 
 
 def _fold(name: str) -> str:
@@ -30,6 +34,8 @@ def _read_targets(repo, oids: set[str]) -> dict[str, bytes]:
         if len(header) != 3 or header[1] != b"blob":
             raise ValueError("unreadable symlink blob")
         size = int(header[2])
+        if size > _MAX_TARGET:
+            raise ValueError("symlink target too long")
         out[oid] = raw[end + 1 : end + 1 + size]
         pos = end + 1 + size + 1
     return out
@@ -61,9 +67,8 @@ def _real(root: str, table: dict[str, list[bytes]]) -> str | None:
     """The real directory a root names; None when it leaves the repository before any link."""
     pending = [seg for seg in reversed(root.split("/"))]
     out: list[str] = []
-    seen: set[tuple[tuple[str, ...], tuple[str, ...]]] = set()
+    seen: set[bytes] = set()  # digests, so the memory does not grow with the path
     hops = 0
-    limit = 4 * len(table) + 16
     while pending:
         seg = pending.pop()
         if seg in ("", "."):
@@ -80,11 +85,13 @@ def _real(root: str, table: dict[str, list[bytes]]) -> str | None:
         if targets is None:
             continue
         hops += 1
-        state = (tuple(out), tuple(pending))
+        state = hashlib.blake2b(
+            "/".join(out).encode() + b"\0" + "/".join(pending).encode()
+        ).digest()
         if state in seen:
             return None  # a closed cycle names no directory
         seen.add(state)
-        if hops > limit or len(targets) != 1 or targets[0].startswith(b"/"):
+        if hops > _MAX_HOPS or len(targets) != 1 or targets[0].startswith(b"/"):
             raise ValueError("symlink target cannot be resolved")
         out.pop()
         pending.extend(reversed(targets[0].decode("utf-8").split("/")))

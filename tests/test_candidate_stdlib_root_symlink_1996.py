@@ -3,7 +3,9 @@ the root. Every case builds a real git tree (symlinks are real) and runs the rea
 
 import os
 import signal
+import subprocess
 import time
+import tracemalloc
 
 import pytest
 
@@ -22,7 +24,7 @@ def _link(repo, name, target):
     os.symlink(target, path)
 
 
-def _run(tmp_path, base_files, links, cand_files, delete=()):
+def _run(tmp_path, base_files, links, cand_files, delete=(), index_links=None):
     repo = tmp_path / "repo"
     repo.mkdir()
     _git(repo, "init", "-q")
@@ -32,6 +34,19 @@ def _run(tmp_path, base_files, links, cand_files, delete=()):
     for name, target in links.items():
         _link(repo, name, str(repo / target[1:]) if target.startswith("@") else target)
     _git(repo, "add", "-A")
+    for name, target in (index_links or {}).items():  # names that differ only by case
+        oid = (
+            subprocess.run(
+                ["git", "hash-object", "-w", "--stdin"],
+                cwd=repo,
+                input=target.encode(),
+                capture_output=True,
+                check=True,
+            )
+            .stdout.decode()
+            .strip()
+        )
+        _git(repo, "update-index", "--add", "--cacheinfo", f"120000,{oid},{name}")
     _git(repo, "commit", "-qm", "base", "--allow-empty")
     base = _git(repo, "rev-parse", "HEAD")
     for name, content in cand_files.items():
@@ -43,17 +58,21 @@ def _run(tmp_path, base_files, links, cand_files, delete=()):
     _git(repo, "commit", "-qm", "candidate")
     cand = _git(repo, "rev-parse", "HEAD")
     start = time.monotonic()
+    tracemalloc.start()
     try:
         refuse_new_sys_path_mutation(repo, base, cand, [*cand_files, *delete])
     except CandidateRejected as exc:
-        GATE_SECONDS[0] = time.monotonic() - start
         return str(exc)
-    GATE_SECONDS[0] = time.monotonic() - start
+    finally:
+        GATE_SECONDS[0] = time.monotonic() - start
+        GATE_PEAK[0] = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
     return ""
 
 
 PKG = {"pkg/__init__.py": ""}
 GATE_SECONDS = [0.0]  # wall time of the last gate call, set by _run
+GATE_PEAK = [0]  # tracemalloc peak (bytes) of the last gate call
 
 
 @pytest.mark.parametrize(
@@ -127,13 +146,14 @@ def _timed(tmp_path, *args):
         raise TimeoutError("gate did not return")
 
     old = signal.signal(signal.SIGALRM, _hang)
-    signal.alarm(10)
+    signal.alarm(4)
     try:
         out = _run(tmp_path, *args)
     finally:
         signal.alarm(0)
         signal.signal(signal.SIGALRM, old)
     assert GATE_SECONDS[0] < 2, "gate took 2 s or more"
+    assert GATE_PEAK[0] < 64 * 2**20, "gate used 64 MB or more"
     return out
 
 
@@ -173,6 +193,7 @@ def test_dotdot_through_a_plain_dir_still_resolves(tmp_path):
     assert "CANDIDATE_SYS_PATH_MUTATION" in out
 
 
+_DIRS5 = {"deep/dir/k.txt": "", "deep/pkg5/__init__.py": ""}
 _DIRS = {"deep/dir/k.txt": "", "deep/pkg/__init__.py": "", "deep/pkg2/__init__.py": ""}
 
 
@@ -226,12 +247,75 @@ def test_unrelated_link_never_refuses(tmp_path, links, cand, delete):
         pytest.param(_pp("lib"), {"lib": "pkg"}, "pkg/helper.py", id="root-link-no-stdlib-name"),
         pytest.param(
             _pp("lib"),
-            {**{f"l{i}": f"l{i + 1}" for i in range(60)}, "l60": "other", "lib": "l0"},
+            {**{f"l{i}": f"l{i + 1}" for i in range(30)}, "l30": "other", "lib": "l0"},
             "pkg/json.py",
-            id="60-link-chain",
+            id="30-link-chain",
         ),
     ],
 )
 def test_benign_link_shapes_stay_allowed_and_fast(tmp_path, base_files, links, cand):
     base = {**base_files, "other/__init__.py": ""}
     assert _timed(tmp_path, base, links, {cand: BODY}) == ""
+
+
+def _many(n, target="../pkg"):
+    return {f"dl/d{i}": target for i in range(n)}
+
+
+@pytest.mark.parametrize(
+    ("base_files", "links"),
+    [
+        pytest.param(PKG, {"src": "src/" + "x/" * 400 + "x", **_many(1000)}, id="long-target-1000"),
+        pytest.param(
+            _pp("lib"), {"lib": "lib/" + "x/" * 50 + "x", **_many(1000)}, id="root-long-target-1000"
+        ),
+        pytest.param(PKG, {"src": "src/x", **_many(3000)}, id="short-target-3000"),
+        pytest.param(_pp("a"), {"a": "b/c", "b": "a", **_many(1000)}, id="parent-cycle-1000"),
+    ],
+)
+def test_growing_root_link_is_refused_within_a_fixed_bound(tmp_path, base_files, links):
+    out = _timed(tmp_path, base_files, links, {"pkg/json.py": BODY})
+    assert "CANDIDATE_SYS_PATH_MUTATION" in out
+
+
+@pytest.mark.parametrize(
+    ("base_files", "links", "index_links", "cand"),
+    [
+        pytest.param(
+            {"sub/pytest.ini": "[pytest]\npythonpath = ../x/../pkg5\n", **_DIRS5},
+            {"x": "deep/dir"},
+            None,
+            "deep/pkg5/json.py",
+            id="nested-ini-dotdot",
+        ),
+        pytest.param(
+            {
+                "sub/pyproject.toml": "[tool.pytest.ini_options]\npythonpath=['../x/../pkg5']\n",
+                **_DIRS5,
+            },
+            {"x": "deep/dir"},
+            None,
+            "deep/pkg5/json.py",
+            id="nested-toml-dotdot",
+        ),
+        pytest.param(
+            {**_pp("lib"), "other/__init__.py": ""},
+            {},
+            {"Lib": "other", "lib": "pkg"},
+            "pkg/json.py",
+            id="case-duplicate-links",
+        ),
+        pytest.param(
+            {**_pp("LIB"), "other/__init__.py": ""},
+            {},
+            {"Lib": "other", "lib": "pkg"},
+            "pkg/json.py",
+            id="case-duplicate-links-upper",
+        ),
+    ],
+)
+def test_nested_config_and_case_duplicate_links_are_refused(
+    tmp_path, base_files, links, index_links, cand
+):
+    out = _run(tmp_path, {**PKG, **base_files}, links, {cand: BODY}, index_links=index_links)
+    assert "CANDIDATE_SYS_PATH_MUTATION" in out
