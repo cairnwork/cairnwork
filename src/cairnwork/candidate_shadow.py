@@ -15,9 +15,9 @@ from cairnwork import git_read_cap as cap
 from cairnwork.candidate_recognise import recognised_test_imports
 from cairnwork.candidate_recognise_names import base_roots_from_tree
 from cairnwork.candidate_shadow_allow import broken_init_dirs, local_names
+from cairnwork.candidate_shadow_member import _ALWAYS_SHADOW, tree_layout
 from cairnwork.candidate_shadow_member import member_edit as _member_edit
 from cairnwork.candidate_shadow_member import package_member_edit as _package_member_edit
-from cairnwork.candidate_shadow_member import tree_layout
 from cairnwork.candidate_shadow_scope import tree_has_redirect, tree_is_quiet
 from cairnwork.git_read_cap import read_git_bytes
 from cairnwork.gitcmd import GitCommandError
@@ -25,9 +25,6 @@ from cairnwork.test_commit_paths import _keys
 
 _OID = re.compile(r"^[0-9a-f]{40}$")
 _IMPORT_CALLS = frozenset({"import_module", "__import__", "importorskip"})
-_ALWAYS_SHADOW = frozenset(
-    {"pytest", "_pytest", "pluggy", "conftest", "py", "iniconfig", "packaging"}
-)
 
 
 def find_shadow_file(

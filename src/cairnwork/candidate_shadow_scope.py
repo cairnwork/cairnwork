@@ -41,6 +41,9 @@ _REDIRECT = tuple(
     )
 )  # fmt: skip
 _CONFIGS = frozenset(name for name, _, _ in _CANDIDATES) | {"tox.ini", "setup.cfg"}
+# These formats are data or prose; Python, pytest, tox and shell runners do not load them as config.
+_INERT_SUFFIXES = frozenset({".md", ".rst", ".txt", ".csv", ".json"})
+_INERT_NAMES = frozenset({"readme", "license", ".gitignore"})
 _STARTUP = frozenset({"sitecustomize.py", "usercustomize.py"})
 _SYMLINK = 0o120000
 _KEYS = ("pythonpath", "python_paths")
@@ -201,7 +204,9 @@ def has_import_setup(repo: Path, entries: Iterable[tuple[str, str]]) -> bool:
                 return True
             if _TRIPWIRE.search(text) or _OVERRIDE.search(text):
                 return True
-            if leaf == "tox.ini" and _TOX_ENV_SETTING.search(text):
+            if leaf in {"tox.ini", "setup.cfg"} and _TOX_ENV_SETTING.search(text):
+                return True
+            if leaf not in _CONFIGS and not _inert_non_python(leaf):
                 return True
         if leaf.endswith(".pth") or leaf in _STARTUP:
             return True
@@ -221,6 +226,10 @@ def has_import_setup(repo: Path, entries: Iterable[tuple[str, str]]) -> bool:
         ):
             return True
     return False
+
+
+def _inert_non_python(leaf: str) -> bool:
+    return leaf.casefold() in _INERT_NAMES or Path(leaf).suffix in _INERT_SUFFIXES
 
 
 def _values(text: str, is_toml: bool) -> list[str]:

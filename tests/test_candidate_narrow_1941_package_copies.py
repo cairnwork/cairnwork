@@ -17,7 +17,6 @@ SUBPROCESS = "import subprocess\n\n"
 PLACEHOLDER = "def test_placeholder():\n    pass\n"
 TEST = "from pkg.util import norm\n\ndef test_n():\n    assert norm('././a') == 'a'\n"
 SUB_TEST = "from pkg.sub.util import norm\n\ndef test_n():\n    assert norm('././a') == 'a'\n"
-FIXED = NORM.replace("if p.startswith", "while p.startswith")
 
 
 def _importing(target: str) -> dict[str, str]:

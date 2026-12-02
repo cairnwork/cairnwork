@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import posixpath
+import unicodedata
 from pathlib import Path
 
 from cairnwork.git_read_cap import read_git_bytes
@@ -45,13 +46,13 @@ def member_edit(
     if imported is not None and package not in imported:
         return False
     dirs = directories if directories is not None else init_dirs
-    package_key = package.casefold()
+    package_key = _name_key(package)
     same_named = [
-        directory for directory in dirs if directory.rsplit("/", 1)[-1].casefold() == package_key
+        directory for directory in dirs if _name_key(directory.rsplit("/", 1)[-1]) == package_key
     ]
-    if len(same_named) != 1 or same_named[0].casefold() != dir_path.casefold():
+    if len(same_named) != 1 or _name_key(same_named[0]) != _name_key(dir_path):
         return False
-    if any(name.rsplit("/", 1)[-1].casefold() == package_key for name in _symlink_names(entries)):
+    if any(_name_key(name.rsplit("/", 1)[-1]) == package_key for name in _symlink_names(entries)):
         return False
     return repo is None or safe_member_path(repo, entries, path, dir_path)
 
@@ -106,9 +107,15 @@ def safe_member_path(
         current = current.rpartition("/")[0]
     for link, target in links.items():
         resolved = _resolve_link(link, target, links)
-        if resolved == path or resolved in ancestors:
+        if _name_key(resolved) == _name_key(path) or _name_key(resolved) in {
+            _name_key(ancestor) for ancestor in ancestors
+        }:
             return False
     return True
+
+
+def _name_key(value: str) -> str:
+    return unicodedata.normalize("NFKC", value).casefold()
 
 
 def _resolve_link(link: str, target: str, links: dict[str, str]) -> str:
