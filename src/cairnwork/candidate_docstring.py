@@ -21,6 +21,9 @@ from pathlib import Path
 from cairnwork.git_read_cap import read_git_bytes
 from cairnwork.gitcmd import GitCommandError, run_git_bytes
 
+MAX_FILES = 20_000  # same tree bound as sys_path_scan
+MAX_BYTES = 64 << 20  # same 64 MiB source bound as sys_path_scan
+
 _HOT = re.compile(
     "|".join(
         (
@@ -28,7 +31,7 @@ _HOT = re.compile(
             r"getattr|attrgetter|methodcaller|operator|\bvars\b|\bdir\b|globals|locals",
             r"__(?!(?:init|name|main|future|all|version)__)\w+__",  # any other dunder
             r"\bexec\b|\beval\b|\bcompile\b|importlib|import_module|\bimp\b|runpy|\bcode\b",
-            r"timeit|profile|pdb|\btrace\b|pickle|marshal|shelve|copyreg|ctypes|\bgc\b",
+            r"timeit|profile|pdb|bdb|\btrace\b|pickle|marshal|shelve|copyreg|ctypes|\bgc\b",
             r"_getframe|\bf_\w+|co_consts|inspect|help|shortdescription",
             r"format|\bjoin\b|decode|codecs|\bchr\b|\bbytes\b|bytearray|replace|translate",
             r"reversed|\[\s*:\s*:|['\"]\s*(?:\+|%|\*)|(?:\+|\*)\s*\w*['\"]|['\"]\s+['\"]",
@@ -47,15 +50,32 @@ def tree_reads_docstrings(repo: Path, commits: list[str]) -> bool:
     """True when a file of any of ``commits`` could read a docstring. Fails closed: a tree or blob
     that cannot be read counts as reading."""
     try:
+        files = 0
+        total = 0
+        blobs: set[str] = set()
         for commit in commits:
-            listing = run_git_bytes(repo, "ls-tree", "-r", "-z", "--name-only", commit)
+            listing = run_git_bytes(repo, "ls-tree", "-r", "-z", commit)
             for raw in listing.split(b"\0"):
                 if not raw:
                     continue
-                path = raw.decode("utf-8", "surrogateescape")
+                header, raw_path = raw.split(b"\t", 1)
+                _, kind, oid_raw = header.split(b" ")
+                path = raw_path.decode("utf-8", "surrogateescape")
                 if path.casefold().endswith(".pth"):
                     return True
-                blob = read_git_bytes(repo, "cat-file", "blob", f"{commit}:{path}")
+                if kind != b"blob":
+                    return True  # gitlink: unreadable, fail closed as before
+                files += 1
+                if files > MAX_FILES:
+                    return True
+                oid = oid_raw.decode("ascii")
+                if oid in blobs:
+                    continue
+                blob = read_git_bytes(repo, "cat-file", "blob", oid)
+                total += len(blob)
+                if total > MAX_BYTES:
+                    return True
+                blobs.add(oid)
                 if _could_read(blob):
                     return True
     except (GitCommandError, OSError, ValueError, UnicodeError):
