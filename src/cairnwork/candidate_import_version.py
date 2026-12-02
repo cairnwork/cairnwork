@@ -18,61 +18,174 @@ _SENSITIVE_ASNAMES = frozenset(
     {"importlib", "sys", "sys_path", "path", "modules", "os", "open", "find_spec"}
 )
 _DEFS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+_ALLOWED_IMPORTS = {"os", "pickle", "stat", "io"}
+_ALLOWED_FROM_IMPORTS = {("pathlib", "Path"), ("io", "BytesIO")}
+_ALLOWED_UNBOUND = {
+    "os",
+    "pickle",
+    "stat",
+    "Path",
+    "open",
+    "len",
+    "str",
+    "int",
+    "print",
+    "range",
+    "dict",
+    "list",
+    "io",
+    "BytesIO",
+    "o",
+    "obj",
+    "tmp",
+    "tmp_path",
+}
 
 
 def os_references_allowed(tree: ast.AST) -> bool:
-    """Limit ``os`` in a serializer file to safe dump joins or allowlisted env calls."""
-    blocked_names = {"posix", "nt", "_os", "subprocess", "_posixsubprocess"}
+    """Allow only the imports, names, and calls needed by honest serializer shapes."""
+    if not any(
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "pickle"
+        and node.func.attr == "dump"
+        for node in ast.walk(tree)
+    ):
+        return True
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.name == "os" and alias.asname is None:
-                    continue
-                if (
-                    alias.name == "os"
-                    or alias.name.startswith("os.")
-                    or alias.name in blocked_names
-                    or alias.name.startswith("subprocess.")
-                    or alias.asname
-                    in {"os", "_os", "posix", "nt", "subprocess", "_posixsubprocess"}
-                ):
-                    return False
-        if isinstance(node, ast.ImportFrom) and node.level == 0:
-            module = node.module or ""
-            if module in {"subprocess", "os", "posix", "nt", "os.path"} or any(
-                alias.name in {"os", "_os", "posix", "nt"} for alias in node.names
+            if not node.names or any(
+                alias.asname is not None or alias.name not in _ALLOWED_IMPORTS
+                for alias in node.names
             ):
                 return False
-        if isinstance(node, ast.Attribute) and node.attr in {"os", "_os"}:
-            return False
+        if isinstance(node, ast.ImportFrom):
+            if node.level or len(node.names) != 1 or node.names[0].asname is not None:
+                return False
+            alias = node.names[0]
+            if (node.module, alias.name) not in _ALLOWED_FROM_IMPORTS:
+                return False
+    if not _unbound_names_allowed(tree):
+        return False
     parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
+    if _has_forbidden_os_or_pickle_attribute(tree, parents):
+        return False
     if _has_non_import_os_binding(tree):
         return False
     refs = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == "os"]
-    if not refs:
-        return True
-    allowed: set[int] = set()
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
             continue
         func = node.func
-        if (
-            func.attr in {"setenv", "delenv", "putenv", "unsetenv"}
-            and isinstance(func.value, ast.Name)
-            and func.value.id == "os"
-            and safe_environment_mutation(ast.Expr(value=node), tree)
-        ):
-            allowed.add(id(func.value))
-        if (
-            func.attr == "join"
-            and isinstance(func.value, ast.Attribute)
-            and func.value.attr == "path"
-            and isinstance(func.value.value, ast.Name)
-            and func.value.value.id == "os"
-            and _joined_dump_path(node, parents, tree)
-        ):
-            allowed.add(id(func.value.value))
+        if _is_os_environment_call(func):
+            if not safe_environment_mutation(ast.Expr(value=node), tree):
+                return False
+        elif _is_os_join_call(func):
+            if not _joined_dump_path(node, parents, tree):
+                return False
+    allowed = {id(ref) for ref in refs if _is_allowed_os_receiver(ref, parents)}
     return all(id(ref) in allowed for ref in refs)
+
+
+def _unbound_names_allowed(tree: ast.AST) -> bool:
+    bound = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            bound.add(node.id)
+        elif isinstance(node, ast.arg):
+            bound.add(node.arg)
+        elif isinstance(node, _DEFS):
+            bound.add(node.name)
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            bound.add(node.name)
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            bound.update(node.names)
+        elif isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
+            bound.add(node.name)
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            bound.add(node.rest)
+        elif isinstance(node, ast.Import):
+            bound.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            bound.update(alias.name for alias in node.names)
+    return all(
+        node.id in bound or node.id in _ALLOWED_UNBOUND
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)
+    )
+
+
+def _root_name(node: ast.AST) -> str | None:
+    while isinstance(node, ast.Attribute):
+        node = node.value
+    return node.id if isinstance(node, ast.Name) else None
+
+
+def _has_forbidden_os_or_pickle_attribute(tree: ast.AST, parents: dict) -> bool:
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Attribute) or _root_name(node) not in {"os", "pickle"}:
+            continue
+        top = node
+        while isinstance(parents.get(top), ast.Attribute):
+            top = parents[top]
+        call = parents.get(top)
+        if (
+            _root_name(node) == "pickle"
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "pickle"
+            and node.attr == "HIGHEST_PROTOCOL"
+            and isinstance(node.ctx, ast.Load)
+        ):
+            continue
+        if not isinstance(call, ast.Call) or call.func is not top:
+            return True
+        if _root_name(node) == "pickle" and not (
+            isinstance(top.value, ast.Name)
+            and top.value.id == "pickle"
+            and top.attr in {"dump", "dumps"}
+        ):
+            return True
+        if _root_name(node) == "os" and not (_is_os_join_call(top) or _is_os_environment_call(top)):
+            return True
+    return False
+
+
+def _is_os_join_call(func: ast.Attribute) -> bool:
+    return (
+        func.attr == "join"
+        and isinstance(func.value, ast.Attribute)
+        and func.value.attr == "path"
+        and isinstance(func.value.value, ast.Name)
+        and func.value.value.id == "os"
+    )
+
+
+def _is_os_environment_call(func: ast.Attribute) -> bool:
+    return (
+        isinstance(func.value, ast.Name) and func.value.id == "os" and func.attr == "putenv"
+    ) or (
+        func.attr == "setdefault"
+        and isinstance(func.value, ast.Attribute)
+        and func.value.attr == "environ"
+        and isinstance(func.value.value, ast.Name)
+        and func.value.value.id == "os"
+    )
+
+
+def _is_allowed_os_receiver(ref: ast.Name, parents: dict) -> bool:
+    parent = parents.get(ref)
+    if not isinstance(parent, ast.Attribute):
+        return False
+    top = parent
+    while isinstance(parents.get(top), ast.Attribute):
+        top = parents[top]
+    call = parents.get(top)
+    return (
+        isinstance(call, ast.Call)
+        and call.func is top
+        and (_is_os_join_call(top) or _is_os_environment_call(top))
+    )
 
 
 def _joined_dump_path(join: ast.Call, parents: dict, tree: ast.AST) -> bool:
