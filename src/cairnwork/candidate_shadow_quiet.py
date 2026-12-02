@@ -13,7 +13,7 @@ from cairnwork.gitcmd import GitCommandError
 from cairnwork.pytest_config import BASE_KEYS
 
 _INERT = frozenset(
-    _name_key(name)
+    name
     for name in (
         "README",
         "README.md",
@@ -28,19 +28,40 @@ _INERT = frozenset(
         "CONTRIBUTING.md",
         ".gitignore",
         ".gitattributes",
-        "py.typed",
     )
 )
 _PYTEST_KEYS = frozenset(_name_key(key) for key in BASE_KEYS) | {"addopts"}
 
 
 def inert_filename(name: str) -> bool:
-    return _name_key(name) in _INERT
+    return name in _INERT
 
 
 def strict_tree_signal(repo: Path, entries: Iterable[tuple[int, str, str, str]]) -> bool:
     """Return True for aliases, packaging metadata, tox, or non-allowlisted config."""
-    for _, _, oid, path in entries:
+    entries = tuple(entries)
+    paths = {path for _, _, _, path in entries}
+    modes = {path: mode for mode, _, _, path in entries}
+    for mode, _, oid, path in entries:
+        segments = path.split("/")
+        if any(segment in _INERT for segment in segments[:-1]):
+            return True
+        if segments[-1] in _INERT and (len(segments) != 1 or mode not in {0o100644, 0o100755}):
+            return True
+        if segments[-1] == "py.typed":
+            parent = path.rpartition("/")[0]
+            try:
+                payload = _read(repo, oid)
+            except ValueError:
+                return True
+            if (
+                not parent
+                or mode not in {0o100644, 0o100755}
+                or payload not in {b"", b"partial", b"partial\n"}
+                or f"{parent}/__init__.py" not in paths
+                or modes.get(f"{parent}/__init__.py") not in {0o100644, 0o100755}
+            ):
+                return True
         parts = [_name_key(part) for part in path.split("/")]
         if any(_metadata_segment(part) for part in parts):
             return True
@@ -61,6 +82,15 @@ def strict_tree_signal(repo: Path, entries: Iterable[tuple[int, str, str, str]])
             text = _read(repo, oid).decode("utf-8")
             if _bad_config(leaf, text):
                 return True
+            if leaf in {"pyproject.toml", "pytest.ini", ".pytest.ini", "setup.cfg"}:
+                configured = _configured_testpaths(leaf, text)
+                existing = {
+                    "/".join(path.split("/")[:index])
+                    for path in paths
+                    for index in range(1, len(path.split("/")))
+                }
+                if any(value not in existing for value in configured):
+                    return True
         except (UnicodeError, ValueError, configparser.Error, tomllib.TOMLDecodeError):
             return True
     return False
@@ -100,7 +130,9 @@ def _bad_config(leaf: str, text: str) -> bool:
         actual = next((s for s in parser.sections() if _name_key(s) == section), None)
         if actual:
             keys = {_name_key(key) for key, _ in parser.items(actual)}
-            if keys - _PYTEST_KEYS:
+            if keys - _PYTEST_KEYS or _bad_pytest_options(
+                {key: value for key, value in parser.items(actual)}
+            ):
                 return True
     return False
 
@@ -127,12 +159,50 @@ def _bad_pyproject(data: object) -> bool:
             section = pytest_tables.get("ini_options", {})
             if not isinstance(section, dict) or {_name_key(str(k)) for k in section} - _PYTEST_KEYS:
                 return True
+            if _bad_pytest_options(section):
+                return True
             _check_addopts(section.get("addopts"))
         elif key not in {"black", "isort", "pyright"} and not key.startswith(
             ("ruff", "mypy", "coverage")
         ):
             return True
     return False
+
+
+def _bad_pytest_options(options: dict[object, object]) -> bool:
+    normalized = {_name_key(str(key)): value for key, value in options.items()}
+    if any(key.startswith("doctest") for key in normalized):
+        return True
+    paths = normalized.get("testpaths")
+    if paths is None:
+        return False
+    values = paths.split() if isinstance(paths, str) else paths
+    return (
+        not isinstance(values, list)
+        or not values
+        or any(value not in {"test", "tests"} for value in values)
+    )
+
+
+def _configured_testpaths(leaf: str, text: str) -> list[str]:
+    if leaf == "pyproject.toml":
+        data = tomllib.loads(text)
+        tool = data.get("tool", {})
+        pytest = tool.get("pytest", {}) if isinstance(tool, dict) else {}
+        section = pytest.get("ini_options", {}) if isinstance(pytest, dict) else {}
+        value = section.get("testpaths") if isinstance(section, dict) else None
+    else:
+        parser = configparser.ConfigParser(interpolation=None)
+        parser.read_string(text)
+        section_name = "tool:pytest" if leaf == "setup.cfg" else "pytest"
+        section = next(
+            (name for name in parser.sections() if _name_key(name) == section_name), None
+        )
+        value = parser.get(section, "testpaths", fallback=None) if section else None
+    if value is None:
+        return []
+    values = value.split() if isinstance(value, str) else value
+    return values if isinstance(values, list) and all(isinstance(v, str) for v in values) else [""]
 
 
 def _check_addopts(value: object) -> None:
@@ -157,9 +227,7 @@ def _bad_uv_lock(raw: bytes) -> bool:
         if not isinstance(source, dict) or len(source) != 1:
             return True
         kind, value = next(iter(source.items()))
-        if kind in {"registry", "git", "url"}:
-            continue
-        if kind in {"editable", "virtual"} and value == ".":
+        if kind == "registry":
             continue
         return True
     return False

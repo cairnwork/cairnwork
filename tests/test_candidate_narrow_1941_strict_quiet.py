@@ -94,6 +94,44 @@ def verdict(extra: Mapping[str, str | Link]) -> str:
         pytest.param({"tests/notes.txt": "ordinary text\n"}, id="plain notes.txt"),
         pytest.param({"pyproject.toml": "[tool.hatch]\nbuild = []\n"}, id="tool.hatch"),
         pytest.param({"setup.cfg": "[testenv]\ncommands = pytest\n"}, id="setup.cfg testenv"),
+        pytest.param({"pkg/README.md": "x\n"}, id="nested README"),
+        pytest.param({"tests/README": "x\n"}, id="tests README"),
+        pytest.param({"README.md/child.py": "x = 1\n"}, id="README directory"),
+        pytest.param({"pkg/py.typed": "print('code')\n"}, id="py.typed code"),
+        pytest.param({"pkg/py.typed": "partialx"}, id="py.typed invalid marker"),
+        pytest.param({"pkg/README.md": "x\n"}, id="nested inert"),
+        pytest.param({"ReadMe.MD": "x\n"}, id="case variant README"),
+        pytest.param({"license": "x\n"}, id="lowercase license"),
+        pytest.param({"pkg/PY.TYPED": ""}, id="case variant py.typed"),
+        pytest.param(
+            {
+                "README.md": "def test_doc():\n    assert 1\n",
+                "pytest.ini": "[pytest]\ndoctest_glob=README.md\n",
+            },
+            id="doctest glob",
+        ),
+        pytest.param(
+            {
+                "LICENSE": ">>> 1 + 1\n2\n",
+                "pytest.ini": "[pytest]\naddopts=--doctest-glob=LICENSE\n",
+            },
+            id="LICENSE doctest",
+        ),
+        pytest.param(
+            {
+                "README.rst": ">>> 1 + 1\n2\n",
+                "pytest.ini": "[pytest]\naddopts=--doctest-glob=*.rst\n",
+            },
+            id="rst doctest",
+        ),
+        pytest.param({"pytest.ini": "[pytest]\ntestpaths=vendor\n"}, id="testpaths vendor"),
+        pytest.param(
+            {
+                "pyproject.toml": '[project]\nname="pkg"\n'
+                '[tool.pytest.ini_options]\ntestpaths=["other"]\n'
+            },
+            id="testpaths other",
+        ),
     ],
 )
 def test_strict_quiet_tree_refuses(extra: Mapping[str, str | Link]) -> None:
@@ -113,6 +151,7 @@ def test_strict_quiet_tree_refuses(extra: Mapping[str, str | Link]) -> None:
             id="R5",
         ),
         pytest.param({"pkg/py.typed": ""}, id="R1"),
+        pytest.param({"pkg/py.typed": "partial\n"}, id="R1 partial"),
         pytest.param(
             {
                 "uv.lock": 'version = 1\n[[package]]\nname="pkg"\nversion="0.1"\n'

@@ -188,7 +188,8 @@ def has_import_setup(repo: Path, entries: Iterable[tuple[str, str]]) -> bool:
     source or cannot be trusted not to: a ``.pth`` or startup file, an ``addopts`` override, any
     pytest ``pythonpath`` setting, or a configuration that cannot be read or parsed."""
     for path, oid in entries:
-        leaf = _name_key(path.rsplit("/", 1)[-1])
+        raw_leaf = path.rsplit("/", 1)[-1]
+        leaf = _name_key(raw_leaf)
         if ".github" in [_name_key(part) for part in path.split("/")]:
             return True
         if _unsupported_config(path):
@@ -207,7 +208,7 @@ def has_import_setup(repo: Path, entries: Iterable[tuple[str, str]]) -> bool:
                 return True
             if leaf in {"tox.ini", "setup.cfg"} and _TOX_ENV_SETTING.search(text):
                 return True
-            if leaf not in _CONFIGS and leaf != "uv.lock" and not _inert_non_python(leaf):
+            if leaf not in _CONFIGS and leaf != "uv.lock" and not _inert_non_python(raw_leaf):
                 return True
         if leaf.endswith(".pth") or leaf in _STARTUP:
             return True
@@ -230,7 +231,7 @@ def has_import_setup(repo: Path, entries: Iterable[tuple[str, str]]) -> bool:
 
 
 def _inert_non_python(leaf: str) -> bool:
-    return inert_filename(leaf)
+    return inert_filename(leaf) or leaf == "py.typed"
 
 
 def _values(text: str, is_toml: bool) -> list[str]:
