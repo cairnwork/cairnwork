@@ -4,6 +4,7 @@ import pytest
 from conftest import commit_change
 from verify_helpers import base_of, candidate, verify
 
+from cairnwork import pipeline_judge
 from cairnwork.candidate_sys_path import refuse_new_sys_path_mutation
 from cairnwork.workspace import CandidateRejected
 
@@ -73,3 +74,43 @@ def test_scanner_directly_refuses_stdlib_named_import_path_add(repo, path):
 
     with pytest.raises(CandidateRejected, match="CANDIDATE_SYS_PATH_MUTATION"):
         refuse_new_sys_path_mutation(repo, base, cand, (path,), import_paths=(PK,))
+
+
+def test_judge_passes_task_import_paths_to_scan(repo):
+    from types import SimpleNamespace
+
+    commit_change(repo, {f"{PK}/__init__.py": "", f"{PK}/x/__init__.py": ""})
+    base = base_of(repo)
+    task = SimpleNamespace(
+        repo=repo,
+        base_commit=base,
+        allowed_files=(),
+        test_commit=None,
+        import_paths=(PK,),
+    )
+
+    for path in (f"{PK}/json.py", f"{PK}/json/__init__.py"):
+        cand = candidate(repo, base, {path: ""})
+        task.allowed_files = (path,)
+        with pytest.raises(CandidateRejected, match="CANDIDATE_SYS_PATH_MUTATION"):
+            pipeline_judge._refuse_candidate_sys_path(task, SimpleNamespace(candidate_commit=cand))
+
+    path = f"{PK}/x/enc.py"
+    cand = candidate(repo, base, {path: "def enc(value): return value\n"})
+    task.allowed_files = (path,)
+    pipeline_judge._refuse_candidate_sys_path(task, SimpleNamespace(candidate_commit=cand))
+
+
+def test_scanner_folds_case_of_import_path(repo):
+    commit_change(repo, {"packages/X/__init__.py": "", "packages/X/src/__init__.py": ""})
+    base = base_of(repo)
+    inside = candidate(repo, base, {"packages/X/src/json.py": ""})
+    with pytest.raises(CandidateRejected, match="CANDIDATE_SYS_PATH_MUTATION"):
+        refuse_new_sys_path_mutation(
+            repo, base, inside, ("packages/X/src/json.py",), import_paths=("packages/X/src",)
+        )
+
+    outside = candidate(repo, base, {"packages/X/json.py": ""})
+    refuse_new_sys_path_mutation(
+        repo, base, outside, ("packages/X/json.py",), import_paths=("packages/X/src",)
+    )
