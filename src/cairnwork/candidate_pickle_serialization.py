@@ -38,6 +38,13 @@ def allowed_serialization_statement(node: ast.AST) -> bool:
     ]
     if not serializers:
         return False
+    if any(
+        isinstance(call.func, ast.Attribute)
+        and call.func.attr == "dump"
+        and not _safe_dump_target(call, node)
+        for call in serializers
+    ):
+        return False
     serializer_calls = {id(call) for call in serializers}
     allowed_attrs = {id(call.func) for call in serializers}
     # Also permit pickle.HIGHEST_PROTOCOL as the protocol argument. Any other pickle/marshal
@@ -66,6 +73,28 @@ def allowed_serialization_statement(node: ast.AST) -> bool:
                 ):
                     return False
     return not _foreign_hot_text(node, serializers)
+
+
+def _safe_dump_target(call: ast.Call, statement: ast.AST) -> bool:
+    """A dump target must be an opaque handle, and the statement must name no code path."""
+    target = (
+        call.args[1]
+        if len(call.args) > 1
+        else next((kw.value for kw in call.keywords if kw.arg == "file"), None)
+    )
+    if target is None or isinstance(target, ast.Constant):
+        return False
+    if (
+        isinstance(target, ast.Call)
+        and isinstance(target.func, ast.Name)
+        and target.func.id == "open"
+    ):
+        return False
+    for part in ast.walk(statement):
+        if isinstance(part, ast.Constant) and isinstance(part.value, str):
+            if part.value.lower().endswith((".py", ".pyc", ".pth", ".so", ".pyd")):
+                return False
+    return True
 
 
 def _names(part: ast.AST) -> list[str]:

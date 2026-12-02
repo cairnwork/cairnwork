@@ -25,8 +25,8 @@ _SAFE_EXACT_KEYS = frozenset(
 )
 
 
-def safe_environment_mutation(node: ast.AST) -> bool:
-    """Whether every setenv/putenv/unsetenv call here names a literal non-import key."""
+def safe_environment_mutation(node: ast.AST, module: ast.AST | None = None) -> bool:
+    """Whether this statement is safe, or a module contains at least one safe statement."""
     if isinstance(node, ast.Module):
         return any(safe_environment_mutation(statement) for statement in node.body)
     if not isinstance(node, ast.Expr) or not isinstance(node.value, ast.Call):
@@ -39,25 +39,89 @@ def safe_environment_mutation(node: ast.AST) -> bool:
     expected = "monkeypatch" if method in {"setenv", "delenv"} else "os"
     if not isinstance(receiver, ast.Name) or receiver.id != expected:
         return False
+    if module is not None and _receiver_rebound(module, expected):
+        return False
     if any(isinstance(arg, ast.Starred) for arg in call.args):
         return False
-    if call.keywords and not (
+    allowed_keywords = {"value"} if method in {"setenv", "putenv"} else set()
+    if method == "delenv":
+        allowed_keywords = {"raising"}
+    if any(keyword.arg not in allowed_keywords for keyword in call.keywords):
+        return False
+    if (
         method == "delenv"
-        and len(call.keywords) == 1
-        and call.keywords[0].arg == "raising"
-        and isinstance(call.keywords[0].value, ast.Constant)
-        and isinstance(call.keywords[0].value.value, bool)
+        and call.keywords
+        and not (
+            len(call.keywords) == 1
+            and isinstance(call.keywords[0].value, ast.Constant)
+            and isinstance(call.keywords[0].value.value, bool)
+        )
     ):
         return False
     if not call.args or not isinstance(call.args[0], ast.Constant):
         return False
     key = call.args[0].value
-    return isinstance(key, str) and not _import_related(key)
+    if not isinstance(key, str) or _import_related(key):
+        return False
+    if method not in {"delenv", "unsetenv"}:
+        value = (
+            call.args[1]
+            if len(call.args) > 1
+            else next((kw.value for kw in call.keywords if kw.arg == "value"), None)
+        )
+        if not isinstance(value, ast.Constant) or not isinstance(value.value, str):
+            return False
+        if "/" in value.value or "\\" in value.value or value.value.startswith(":"):
+            return False
+    return True
 
 
-def allowed_environment_statement(node: ast.AST) -> bool:
+def _receiver_rebound(module: ast.AST, name: str) -> bool:
+    """Whether a module binding can replace the receiver used by an allowance."""
+    for part in ast.walk(module):
+        if isinstance(part, ast.Name) and part.id == name and isinstance(part.ctx, ast.Store):
+            return True
+        if isinstance(part, (ast.Global, ast.Nonlocal)) and name in part.names:
+            return True
+        if isinstance(part, ast.Import) and any(alias.asname == name for alias in part.names):
+            return True
+        if (
+            isinstance(part, ast.Import)
+            and name == "os"
+            and any(alias.name == "os" and alias.asname is None for alias in part.names)
+        ):
+            continue
+        if isinstance(part, ast.ImportFrom) and any(
+            alias.asname == name or (alias.asname is None and alias.name == name)
+            for alias in part.names
+        ):
+            return True
+        if (
+            isinstance(part, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+            and part.name == name
+        ):
+            return True
+        if isinstance(part, ast.arg) and part.arg == name:
+            if name != "monkeypatch":
+                return True
+            # pytest's monkeypatch fixture parameter is the one intentional local binding.
+            owner = next(
+                (
+                    parent
+                    for parent in ast.walk(module)
+                    if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and part in ast.walk(parent.args)
+                ),
+                None,
+            )
+            if owner is None:
+                return True
+    return False
+
+
+def allowed_environment_statement(node: ast.AST, module: ast.AST | None = None) -> bool:
     """The allowance for the word scan: safe calls, and no other mutator word anywhere."""
-    if not safe_environment_mutation(node):
+    if not safe_environment_mutation(node, module):
         return False
     exempt = {
         id(call.func)

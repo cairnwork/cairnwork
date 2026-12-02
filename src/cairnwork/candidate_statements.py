@@ -128,6 +128,7 @@ def _hot_statements(
             hot,
             docs_read,
             version_present,
+            tree,
         )
     except _PARSE_ERRORS:
         return None
@@ -161,6 +162,7 @@ def _visit(
     hot: set[Key],
     docs_read: bool = True,
     version_present: bool = False,
+    module: ast.AST | None = None,
 ) -> None:
     for node in nodes:
         own, blocks = copy.copy(node), []
@@ -171,7 +173,7 @@ def _visit(
         text = ast.unparse(own)
         key = (scope, text)
         found[key] += 1
-        scan_hit = statement_scan_hit(own, words, docs_read, _hit)
+        scan_hit = statement_scan_hit(own, words, docs_read, _hit, module)
         exempt = scan_hit and _exempt_dynamic_word_scan(text, own, words, denylist)
         version_conflict = version_present and version_path_conflict(own)
         if (scan_hit and not exempt) or _names(own) & hot_names or version_conflict:
@@ -188,6 +190,7 @@ def _visit(
                 hot,
                 docs_read,
                 version_present,
+                module,
             )
 
 
