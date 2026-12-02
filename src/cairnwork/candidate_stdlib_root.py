@@ -90,7 +90,9 @@ _PATH_KEYS = frozenset({"pythonpath", "python_paths"})
 _STARTUP = frozenset({"sitecustomize.py", "usercustomize.py"})
 
 
-def refuse_stdlib_named_adds(repo, candidate: str, entries: Iterable, own: set[str]) -> None:
+def refuse_stdlib_named_adds(
+    repo, candidate: str, entries: Iterable, own: set[str], import_paths: Iterable[str] = ()
+) -> None:
     """Raise CANDIDATE_SYS_PATH_MUTATION for a new own file named like a standard-library module
     whose directory may be an import root. ``entries`` are the change-set entries; only paths in
     ``own`` (the allowed files) are judged."""
@@ -112,6 +114,8 @@ def refuse_stdlib_named_adds(repo, candidate: str, entries: Iterable, own: set[s
     try:
         tree = _tree_paths(repo, candidate)
         roots = _pythonpath_dirs(repo, candidate, tree)  # None: may name any directory
+        if roots is not None:
+            roots |= frozenset(_fold(posixpath.normpath(path)) for path in import_paths if path)
         previous_roots = _previous_pythonpath_dirs(repo, entries)
         if roots is None or previous_roots is None:
             roots = None
