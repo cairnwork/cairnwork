@@ -319,6 +319,7 @@ def _refuse_candidate_sys_path(task, result) -> None:
         result.candidate_commit,
         task.allowed_files,
         task.test_commit or None,
+        import_paths=task.import_paths,
     )
 
 
