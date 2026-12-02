@@ -196,6 +196,26 @@ def plain_test_failure(sandboxed: bool, returncode, clean: bool, outcomes) -> bo
     return sandboxed and returncode == 1 and clean and "failed" in outcomes.values()
 
 
+def candidate_unusable_label(
+    candidate_commit, base_commit, returncode, timed_out, collect_errors
+) -> str:
+    """Display label for an unusable candidate run; a run on the base keeps its old wording."""
+    if candidate_commit == base_commit:
+        return ""
+    if timed_out or collect_errors or returncode == 5:
+        return "candidate made the run unusable (no tests / collection error / timeout)"
+    return ""
+
+
+def with_candidate_unusable_label(
+    why, candidate_commit, base_commit, returncode, timed_out, collect_errors
+):
+    label = candidate_unusable_label(
+        candidate_commit, base_commit, returncode, timed_out, collect_errors
+    )
+    return f"{label}; {why}" if label and why else label or why
+
+
 def _missing_modules(run, hidden=False) -> str:
     """#796 S3: the new submodules a failed run's test files could not import (the guard's
     re-validated record), so a candidate that does not add the module is told so; text only."""

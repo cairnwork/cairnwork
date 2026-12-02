@@ -79,7 +79,7 @@ from cairnwork.core_request import VerifierObservation
 from cairnwork.import_path_tree import require_plain_dirs
 from cairnwork.node_ids import normalise_run_ids
 from cairnwork.pycache_guard import PYCACHE_DIR
-from cairnwork.reasons import candidate_denial, plain_test_failure
+from cairnwork.reasons import candidate_denial, plain_test_failure, with_candidate_unusable_label
 from cairnwork.run_scrub import close_private
 from cairnwork.run_tags import EVIDENCE_MARK
 from cairnwork.verifier_account import lock_wait_seconds
@@ -115,6 +115,16 @@ DEFAULT_TIMEOUT_SECONDS = 600
 # Kept here (not in verifier_exec) because tests monkeypatch verifiers._ENV_KEEP to inject env vars,
 # and _prepare_run below must read the patched value.
 _ENV_KEEP = ("PATH", "LANG", "LC_ALL")
+
+
+def _labelled_why(reason, values):
+    ctx, spec, verdict = values["ctx"], values["spec"], values["verdict"]
+    return with_candidate_unusable_label(
+        with_failure_detail(reason, ctx, spec, verdict, values["log_path"]),
+        values["candidate_commit"], ctx.base_commit, values["returncode"],
+        values["timed_out"],
+        verdict.collect_errors,
+    )  # fmt: skip
 
 
 def run_verifiers(
@@ -228,23 +238,21 @@ def _prepare_run(private: Path, ini: Path, ini_text: bytes, channel=None, hash_s
         TMPDIR=str(tmp),
         PYTHONDONTWRITEBYTECODE="1",
         PYTHONPYCACHEPREFIX=str(tmp / PYCACHE_DIR),  # bytecode a test writes: pycache_guard.py
-        # hypothesis keeps .hypothesis/ in the cwd (the checkout) unless told otherwise; no ignore
-        # rule in the checkout comparison, so a hypothesis that ignores this still fails the run
         HYPOTHESIS_STORAGE_DIRECTORY=str(tmp / "hypothesis"),
         PYTHONNOUSERSITE="1",
-        PYTHON_DISABLE_REMOTE_DEBUG="1",  # 3.14+: no debugger script injected (bytecode_hook.py)
+        PYTHON_DISABLE_REMOTE_DEBUG="1",
         PYTEST_DISABLE_PLUGIN_AUTOLOAD="1",
         PYTHONPATH=str(guard),
     )
     if (backend := cairnwork_sandbox.select()) is not None:
         env.update(getattr(backend, "run_env", ()))  # macOS: USER, LOGNAME (#802)
     env[RUN_TOKEN_VAR] = secrets.token_hex(16)
-    if hash_seed:  # #870: the attempt's seed, shared by its base and head runs
+    if hash_seed:
         env["PYTHONHASHSEED"] = hash_seed
     verdict_path, verdict_nonce = run_dir / "verdict.json", secrets.token_hex(16)
-    if channel is not None:  # owner run: descriptors, no nonce or path in the environment
+    if channel is not None:
         env.update(channel.env())
-    else:  # verifier account: sudo closes descriptors, so path and nonce stay in the environment
+    else:
         env[report_guard.PATH_ENV] = str(verdict_path)
         env[report_guard.NONCE_ENV] = verdict_nonce
     return run_dir, home, tmp, env, verdict_path, verdict_nonce
@@ -256,7 +264,6 @@ def _run_one(batch: _Batch, spec, checkout) -> VerifierRun:
     ini_text = batch.settings.ini_text(checkout, plugins)
     private = Path(tempfile.mkdtemp(prefix=f"{checkout.name}.", dir=checkout.parent.parent))
     channel = report_channel.open_channel(private) if account is None else None
-    # close the channel, then drop private/run even if that close raises
     with unless_interrupted(partial(close_private, private, account)):
         try:
             run = _run_one_in(batch, spec, checkout, plugins, ini_text, private, channel)
@@ -299,7 +306,7 @@ def _denial(batch: _Batch, verdict, checkout, run_dir, clean=True) -> str:
     return candidate_denial(verdict.outcomes, verdict.denied, (checkout.parent, run_dir))
 
 
-_RUN_FILES = ("verifier.log", "pytest.ini", "profile.sb")  # a run's private files
+_RUN_FILES = ("verifier.log", "pytest.ini", "profile.sb")
 
 
 def _argv(batch: _Batch, spec, python, ini, checkout, plugins, probe_argv) -> list[str]:
@@ -358,7 +365,7 @@ def _run_one_in(batch: _Batch, spec, checkout, plugins, ini_text, private, chann
             verdict, profile, ran, timed_out, mutated, survivors, too_big, returncode, forged,
             not_run, bool(ctx.test_commit), denial,
         )  # fmt: skip
-        why = with_failure_detail(reason, ctx, spec, verdict, log_path)
+        why = _labelled_why(reason, locals())
     digest = _record_digest(
         candidate_commit=candidate_commit,
         verifier_id=spec.verifier_id,
