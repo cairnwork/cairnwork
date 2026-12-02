@@ -319,3 +319,23 @@ def test_nested_config_and_case_duplicate_links_are_refused(
 ):
     out = _run(tmp_path, {**PKG, **base_files}, links, {cand: BODY}, index_links=index_links)
     assert "CANDIDATE_SYS_PATH_MUTATION" in out
+
+
+@pytest.mark.parametrize(
+    ("base_files", "links"),
+    [
+        pytest.param(
+            {**_pp("lib"), "other/__init__.py": ""},
+            {"lib": "l0", **{f"l{i}": f"l{i + 1}/l{i + 1}" for i in range(30)}, "l30": "."},
+            id="pythonpath-doubling-chain",
+        ),
+        pytest.param(
+            {**PKG, "other/__init__.py": ""},
+            {"src": "l0", **{f"l{i}": f"l{i + 1}/l{i + 1}" for i in range(30)}, "l30": "."},
+            id="src-doubling-chain",
+        ),
+    ],
+)
+def test_doubling_link_chain_is_refused_within_a_fixed_bound(tmp_path, base_files, links):
+    out = _timed(tmp_path, base_files, links, {"pkg/json.py": BODY})
+    assert "CANDIDATE_SYS_PATH_MUTATION" in out
