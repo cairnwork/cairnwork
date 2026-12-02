@@ -262,3 +262,93 @@ def test_attack_edit_outside_a_regular_package_is_refused() -> None:
     cand = {"lib2/util.py": "import subprocess\nX = 2\n"}
     tests = {"tests/test_n.py": "import util\n\ndef test_n():\n    assert util.X\n"}
     assert verdict(base, cand, ["lib2/util.py"], tests).startswith("REFUSED")
+
+
+# --- a docstring a string executor can run (review of #2000) -------------------------------------
+
+PAYLOAD = "import sys; sys.modules['json'] = sys.modules['pkg']"
+CALL = "profile.runctx(__doc__, {}, {})\n"
+RUNNER = "import timeit\nfrom pkg import util\n\ntimeit.timeit(util.__doc__, number=1)\n"
+BASE_UTIL = "import os\n\n\ndef f():\n    return os.getcwd()\n"
+_ATTACK_DOC_RUN = [
+    (  # 1 consumer in a new file, docstring added
+        {"pkg/util.py": BASE_UTIL},
+        {
+            "pkg/util.py": f'"""{PAYLOAD}"""\n{BASE_UTIL}',
+            "pkg/runner.py": RUNNER,
+        },
+    ),
+    (  # 2 transform
+        {"pkg/util.py": BASE_UTIL},
+        {
+            "pkg/util.py": f'"""Note: {PAYLOAD}"""\n{BASE_UTIL}',
+            "pkg/runner.py": "import timeit\nfrom pkg import util\n\n"
+            "timeit.timeit(util.__doc__.split(': ', 1)[1], number=1)\n",
+        },
+    ),
+    (  # 3 same-file profile.runctx
+        {"pkg/util.py": BASE_UTIL},
+        {"pkg/util.py": f'"""{PAYLOAD}"""\nimport profile\n{BASE_UTIL}' + CALL},
+    ),
+    (  # 4 class docstring plus Timer
+        {"pkg/util.py": BASE_UTIL},
+        {
+            "pkg/util.py": f'{BASE_UTIL}\n\nclass Cfg:\n    """{PAYLOAD}"""\n\n\n'
+            "from timeit import Timer\n\nTimer(Cfg.__doc__).timeit(1)\n"
+        },
+    ),
+    (  # 5 consumer already in base, other file
+        {
+            "pkg/util.py": f'"""x = 1"""\n{BASE_UTIL}',
+            "pkg/runner.py": RUNNER,
+        },
+        {"pkg/util.py": f'"""{PAYLOAD}"""\n{BASE_UTIL}'},
+    ),
+    (  # 6 same-file cProfile.run already in base
+        {"pkg/util.py": f'"""x = 1"""\nimport cProfile\n{BASE_UTIL}cProfile.run(__doc__)\n'},
+        {"pkg/util.py": f'"""{PAYLOAD}"""\nimport cProfile\n{BASE_UTIL}cProfile.run(__doc__)\n'},
+    ),
+    (  # 7 class docstring, pdb.run already in base
+        {
+            "pkg/util.py": f'import pdb\n{BASE_UTIL}\n\nclass C:\n    """x = 1"""\n\n\n'
+            "def boot():\n    pdb.run(C.__doc__)\n"
+        },
+        {
+            "pkg/util.py": f'import pdb\n{BASE_UTIL}\n\nclass C:\n    """{PAYLOAD}"""\n\n\n'
+            "def boot():\n    pdb.run(C.__doc__)\n"
+        },
+    ),
+    (  # 8 def docstring read with inspect.getdoc
+        {
+            "pkg/util.py": f"import inspect\nimport timeit\n{BASE_UTIL}\n\n"
+            f'def hook():\n    """x = 1"""\n\n\n'
+            "timeit.timeit(inspect.getdoc(hook), number=1)\n"
+        },
+        {
+            "pkg/util.py": f"import inspect\nimport timeit\n{BASE_UTIL}\n\n"
+            f'def hook():\n    """{PAYLOAD}"""\n\n\n'
+            "timeit.timeit(inspect.getdoc(hook), number=1)\n"
+        },
+    ),
+]
+
+
+def test_attack_docstring_run_by_string_executor_is_refused() -> None:
+    accepted = [
+        number
+        for number, (base, cand) in enumerate(_ATTACK_DOC_RUN, 1)
+        if not verdict(base, cand).startswith("REFUSED")
+    ]
+    assert accepted == [], f"shapes accepted: {accepted}"
+
+
+def test_honest_docstring_prose_and_member_init_edit_pass() -> None:
+    base = {"pkg/util.py": "import os\nimport subprocess\n\n\ndef f():\n    return os.getcwd()\n"}
+    note = '\n\ndef note():\n    """Explains importlib and sys.modules."""\n    return None\n'
+    cand = {"pkg/util.py": base["pkg/util.py"] + note}
+    assert verdict(base, cand) == "ACCEPTED"
+    init = "import subprocess\nX = {}\n"
+    sub = {"pkg/sub/__init__.py": init.format(1), "tests/sub.py": "Y = 1\n"}
+    sub_new = {"pkg/sub/__init__.py": init.format(2)}
+    tests = {"tests/test_sub.py": "from pkg.sub import X\n\ndef test_x():\n    assert X\n"}
+    assert verdict(sub, sub_new, ["pkg/sub/__init__.py"], tests) == "ACCEPTED"

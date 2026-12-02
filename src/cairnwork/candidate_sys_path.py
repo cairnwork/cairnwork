@@ -48,6 +48,7 @@ from cairnwork.candidate_alias import (
     frozen_search_path_change,
     runtime_shadow_added,
 )
+from cairnwork.candidate_docstring import tree_reads_docstrings
 from cairnwork.candidate_shadow import find_shadow_file
 from cairnwork.candidate_statements import (
     SAFE_ATTRS,
@@ -178,9 +179,11 @@ def refuse_new_sys_path_mutation(
         shadowed = _same_name_modules(e.path for e in changes.entries) | _rebound_elsewhere(
             repo, candidate, [e.path for e in changes.entries if e.change_type in _OWN_KINDS]
         )
+        trees = [candidate, *([test_commit] if test_commit else [])]
+        docs_read = bool(changed) and tree_reads_docstrings(repo, trees)
         for path in changed:
             signal = path.endswith(".py") and _blob_signal(
-                repo, base, candidate, path, changed, shadowed
+                repo, base, candidate, path, changed, shadowed, docs_read
             )
             if signal:  # a base signal is no exemption: it may be a comment next to a redirect
                 if signal == _MACHINERY:  # an in-process swap needs no file (#303 SWAP, finders)
@@ -253,6 +256,7 @@ def _blob_signal(
     path: str,
     changed: dict[str, str],
     shadowed: frozenset[str] = frozenset(),
+    docs_read: bool = True,
 ) -> str:
     """Read and scan one committed blob: "" (none), _REDIRECT (a path or program launch, which
     needs a shadow file) or _MACHINERY (an added or removed statement reaches machinery).
@@ -274,7 +278,7 @@ def _blob_signal(
     if not signal:  # a frozen file stays frozen even when the candidate text loses its signal
         return _RUNTIME if frozen_search_path_change(old, data) else ""
     if machinery_changed(
-        old, data, _MACHINERY_WORDS, _REACH_WORDS, DYNAMIC_ACCESS_DENYLIST, shadowed
+        old, data, _MACHINERY_WORDS, _REACH_WORDS, DYNAMIC_ACCESS_DENYLIST, shadowed, docs_read
     ):
         return _MACHINERY
     if runtime_shadow_added(old, data):
