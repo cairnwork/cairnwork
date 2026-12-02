@@ -257,6 +257,7 @@ def _previous_pythonpath_dirs(repo, entries: Iterable) -> frozenset[str] | None:
             posixpath.normpath(posixpath.join(base, value)) if value else base for value in values
         )
         found.update(value.rstrip("/") for value in values)
+        found.update(posixpath.join(base, value).rstrip("/") for value in values if value and base)
     return frozenset(_fold(d) for d in found if d != ".") | ({""} if "." in found else set())
 
 
