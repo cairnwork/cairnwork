@@ -43,12 +43,14 @@ import subprocess
 from collections.abc import Iterable
 from pathlib import Path
 
+from cairnwork import candidate_pickle_serialization as _pickle
 from cairnwork.candidate_alias import (
     alias_machinery_changed,
     frozen_search_path_change,
     runtime_shadow_added,
 )
 from cairnwork.candidate_docstring import tree_reads_docstrings
+from cairnwork.candidate_serialization_effects import has_side_effect_surface
 from cairnwork.candidate_shadow import find_shadow_file
 from cairnwork.candidate_statements import (
     SAFE_ATTRS,
@@ -182,6 +184,7 @@ def refuse_new_sys_path_mutation(
         )
         trees = [candidate, *([test_commit] if test_commit else [])]
         docs_read = bool(changed) and tree_reads_docstrings(repo, trees)
+        _refuse_serializer_side_effects(repo, candidate, changed)
         for path in changed:
             signal = path.endswith(".py") and _blob_signal(
                 repo, base, candidate, path, changed, shadowed, docs_read
@@ -221,6 +224,30 @@ def refuse_new_sys_path_mutation(
         # A failed scan cannot establish verifier integrity, so it must not lead to VERIFIED.
         detail = f"cannot scan candidate import paths: {exc!r}"
         raise CandidateRejected("UNREADABLE_CHANGE", detail) from exc
+
+
+def _refuse_serializer_side_effects(repo: Path, commit: str, changed: dict[str, str]) -> None:
+    """Keep serializer narrowing from sheltering side effects in any changed Python file."""
+    try:
+        sources = [
+            read_git_bytes(repo, "cat-file", "blob", f"{commit}:{path}")
+            for path in changed
+            if path.endswith(".py")
+        ]
+        trees = [ast.parse(source) for source in sources]
+    except (GitCommandError, SyntaxError, ValueError, UnicodeDecodeError) as exc:
+        raise CandidateRejected("UNREADABLE_CHANGE", "candidate source is not parseable") from exc
+    if not any(_pickle.has_serializer_call(tree) for tree in trees):
+        return
+    if any(_has_serializer_side_effects(tree) for tree in trees):
+        raise CandidateRejected(
+            "CANDIDATE_SYS_PATH_MUTATION",
+            "serializer candidate also contains a file-write or lifecycle side effect",
+        )
+
+
+def _has_serializer_side_effects(tree: ast.AST) -> bool:
+    return has_side_effect_surface(tree, lambda call: _pickle._valid_open(call, tree))
 
 
 def _same_name_modules(paths: Iterable[str]) -> frozenset[str]:
