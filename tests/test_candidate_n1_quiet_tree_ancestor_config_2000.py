@@ -14,22 +14,39 @@ FIXED = NORM.replace("if p.startswith", "while p.startswith")
 SUBPROCESS = "import subprocess\n\n"
 
 
-CONFIGS = [
-    ("pytest.toml", "[pytest]\npythonpath = ['evil']\n"),
-    (".pytest.toml", "[pytest]\npythonpath = ['evil']\n"),
-    ("pytest.ini", "[pytest]\npythonpath = evil\n"),
-    (".pytest.ini", "[pytest]\npythonpath = evil\n"),
-    ("pyproject.toml", "[tool.pytest.ini_options]\npythonpath = ['evil']\n"),
-    ("pyproject.toml", "[tool.pytest]\npythonpath = ['evil']\n"),
-    ("tox.ini", "[pytest]\npythonpath = evil\n"),
-    ("setup.cfg", "[tool:pytest]\npythonpath = evil\n"),
-    ("setup.cfg", "[pytest]\npythonpath = evil\n"),
-]
+ANCESTOR_FILES = (
+    "pytest.ini",
+    ".pytest.ini",
+    "pytest.toml",
+    ".pytest.toml",
+    "pyproject.toml",
+    "setup.cfg",
+    "tox.ini",
+    "tox.toml",
+    "conftest.py",
+    "noxfile.py",
+    "sitecustomize.py",
+    "usercustomize.py",
+    "fixture.pth",
+)
+ATTACK_SHAPES = (
+    ("tox.toml", "[tool.tox.env_run_base]\nset_env = ['PYTEST_ADDOPTS=-q']\n"),
+    ("tox.ini", "[testenv]\nsetenv = PYTEST_ADDOPTS=-q\n"),
+)
 
 
 @pytest.mark.parametrize("distance", [1, 2], ids=["parent", "grandparent"])
-@pytest.mark.parametrize("path,content", CONFIGS)
-def test_ancestor_pytest_configs_disable_quiet_tree(
+@pytest.mark.parametrize("name", ANCESTOR_FILES)
+def test_ancestor_file_presence_disables_quiet_tree(
+    tmp_path: Path, distance: int, name: str
+) -> None:
+    repo = _repo_path(tmp_path, distance)
+    _assert_refused_at(repo, tmp_path, distance, (name, ""))
+
+
+@pytest.mark.parametrize("distance", [1, 2], ids=["parent", "grandparent"])
+@pytest.mark.parametrize("path,content", ATTACK_SHAPES)
+def test_ancestor_tox_attack_shapes_disable_quiet_tree(
     tmp_path: Path, distance: int, path: str, content: str
 ) -> None:
     repo = _repo_path(tmp_path, distance)
@@ -48,6 +65,18 @@ def test_no_ancestor_pytest_setup_keeps_quiet_tree(tmp_path: Path) -> None:
         assert _tree_verdict_at(repo, None) == "ACCEPTED"
     finally:
         shutil.rmtree(repo.parents[2], ignore_errors=True)
+
+
+@pytest.mark.parametrize("distance", [1, 2], ids=["parent", "grandparent"])
+def test_unrelated_ancestor_file_keeps_quiet_tree(tmp_path: Path, distance: int) -> None:
+    repo = _repo_path(tmp_path, distance)
+    ancestor = repo.parents[distance - 1]
+    ancestor.mkdir(parents=True, exist_ok=True)
+    (ancestor / "README.md").write_text("ordinary documentation\n")
+    try:
+        assert _tree_verdict_at(repo, None) == "ACCEPTED"
+    finally:
+        shutil.rmtree(repo.parents[3], ignore_errors=True)
 
 
 def _repo_path(tmp_path: Path, distance: int) -> Path:

@@ -104,49 +104,30 @@ def strict_tree_signal(repo: Path, entries: Iterable[tuple[int, str, str, str]])
 
 
 def _ancestor_pytest_setup(repo: Path) -> bool:
-    """Refuse the quiet-tree exemption when pytest can discover setup above the git root."""
+    """Refuse the quiet-tree exemption when setup files exist above the git root."""
+    names = (
+        "pytest.ini",
+        ".pytest.ini",
+        "pytest.toml",
+        ".pytest.toml",
+        "pyproject.toml",
+        "setup.cfg",
+        "tox.ini",
+        "tox.toml",
+        "conftest.py",
+        "noxfile.py",
+        "sitecustomize.py",
+        "usercustomize.py",
+    )
     try:
         for ancestor in repo.resolve().parents:
-            if (ancestor / "conftest.py").is_file():
+            if any((ancestor / name).exists() for name in names):
                 return True
-            for name in (
-                "pytest.toml",
-                ".pytest.toml",
-                "pytest.ini",
-                ".pytest.ini",
-                "pyproject.toml",
-                "tox.ini",
-                "setup.cfg",
-            ):
-                path = ancestor / name
-                if not path.is_file():
-                    continue
-                if name in {
-                    "pytest.toml",
-                    ".pytest.toml",
-                    "pytest.ini",
-                    ".pytest.ini",
-                }:
-                    return True
-                text = path.read_text(encoding="utf-8")
-                if _ancestor_config_has_pytest(name, text):
-                    return True
-    except (OSError, UnicodeError, ValueError, configparser.Error, tomllib.TOMLDecodeError):
+            if any(ancestor.glob("*.pth")):
+                return True
+    except (OSError, ValueError):
         return True
     return False
-
-
-def _ancestor_config_has_pytest(name: str, text: str) -> bool:
-    if name == "pyproject.toml":
-        data = tomllib.loads(text)
-        tool = data.get("tool", {})
-        return isinstance(tool, dict) and isinstance(tool.get("pytest"), dict)
-    parser = configparser.ConfigParser(interpolation=None)
-    parser.read_string(text)
-    sections = {_name_key(section) for section in parser.sections()}
-    if name == "tox.ini":
-        return "pytest" in sections
-    return bool(sections & {"tool:pytest", "pytest"})
 
 
 def _read(repo: Path, oid: str) -> bytes:
