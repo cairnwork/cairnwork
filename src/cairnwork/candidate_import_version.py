@@ -23,14 +23,7 @@ _DEFS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 def os_references_allowed(tree: ast.AST) -> bool:
     """Limit ``os`` in a serializer file to safe dump joins or allowlisted env calls."""
     parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
-    refs = [
-        n
-        for n in ast.walk(tree)
-        if isinstance(n, ast.Name)
-        and n.id == "os"
-        and isinstance(n.ctx, ast.Load)
-        and _serializer_scope(n, parents)
-    ]
+    refs = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == "os"]
     if not refs:
         return True
     allowed: set[int] = set()
@@ -55,25 +48,6 @@ def os_references_allowed(tree: ast.AST) -> bool:
         ):
             allowed.add(id(func.value.value))
     return all(id(ref) in allowed for ref in refs)
-
-
-def _serializer_scope(node: ast.AST, parents: dict) -> bool:
-    """Ignore unrelated helper bodies; inspect module code and serializer-bearing scopes."""
-    parent = parents.get(node)
-    while parent is not None and not isinstance(
-        parent, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
-    ):
-        parent = parents.get(parent)
-    if parent is None:
-        return True
-    return any(
-        isinstance(part, ast.Call)
-        and isinstance(part.func, ast.Attribute)
-        and isinstance(part.func.value, ast.Name)
-        and part.func.value.id in {"pickle", "marshal"}
-        and part.func.attr in {"dump", "dumps"}
-        for part in ast.walk(parent)
-    )
 
 
 def _joined_dump_path(join: ast.Call, parents: dict, tree: ast.AST) -> bool:

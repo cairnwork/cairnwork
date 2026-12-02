@@ -34,7 +34,7 @@ def test_n3_round2_must_block(stmt: str) -> None:
     ],
 )
 def test_n3_round2_must_pass(stmt: str) -> None:
-    assert verdict(_cand(stmt, "\n")) == "ACCEPTED"
+    assert verdict(_cand(stmt, "\n", include_signal=False)) == "ACCEPTED"
 
 
 def test_n3_round2_unknown_pickle_handle_is_refused() -> None:

@@ -14,10 +14,9 @@ from cairnwork.workspace import CandidateRejected
 
 IDENT = ["-c", "user.name=t", "-c", "user.email=t@t"]
 HEADER = "import os\nimport stat\n\n"
-SIGNAL_CLASS = "def go():\n    os.system('true')\n"
 NORM = "def norm(p):\n    return p\n"
 TEST_N = "from pkg.util import norm\n\ndef test_n():\n    assert norm('a') == 'a'\n"
-BASE = {"pkg/util.py": HEADER + SIGNAL_CLASS + "\n" + NORM}
+BASE = {"pkg/util.py": HEADER + NORM}
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -43,7 +42,7 @@ def verdict(source: str) -> str:
     _git(repo, "add", "-A")
     _git(repo, "commit", "-q", "-m", "base")
     base_sha = _git(repo, "rev-parse", "HEAD")
-    _write(repo, {"pkg/util.py": HEADER + source + "\n" + SIGNAL_CLASS + "\n" + NORM})
+    _write(repo, {"pkg/util.py": HEADER + source + "\n" + NORM})
     _git(repo, "add", "-A")
     _git(repo, "commit", "-q", "-m", "candidate")
     candidate_sha = _git(repo, "rev-parse", "HEAD")

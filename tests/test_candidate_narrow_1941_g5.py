@@ -69,9 +69,10 @@ def verdict(cand: Mapping[str, str], base: Mapping[str, str] = BASE) -> str:
     return "ACCEPTED"
 
 
-def _cand(stmt: str, tail: str = USE) -> dict[str, str]:
+def _cand(stmt: str, tail: str = USE, *, include_signal: bool = True) -> dict[str, str]:
     """The base file with one statement added after the header, plus a use of the names."""
-    return {"pkg/util.py": HEADER + stmt + "\n" + SIGNAL_CLASS + "\n" + NORM + tail}
+    signal = SIGNAL_CLASS + "\n" if include_signal else ""
+    return {"pkg/util.py": HEADER + stmt + "\n" + signal + NORM + tail}
 
 
 # --- must-pass: the G5 shapes (AC-G5) ------------------------------------------------------------

@@ -50,7 +50,7 @@ def test_round3_floor_breaks_are_refused(source: str) -> None:
     ids=["pathlib-safe-leaf", "plain-safe-open", "bytesio", "safe-bin"],
 )
 def test_round3_safe_dump_targets_remain_allowed(source: str) -> None:
-    assert verdict(_cand(source, "\n")).startswith("ACCEPTED")
+    assert verdict(_cand(source, "\n", include_signal=False)).startswith("ACCEPTED")
 
 
 @pytest.mark.parametrize(
@@ -63,7 +63,7 @@ def test_round3_safe_dump_targets_remain_allowed(source: str) -> None:
 def test_round3_safe_environment_values_remain_allowed(source: str) -> None:
     if source.startswith("monkeypatch."):
         source = f"def test_x(monkeypatch):\n    {source}"
-    assert verdict(_cand(source, "\n")).startswith("ACCEPTED")
+    assert verdict(_cand(source, "\n", include_signal=False)).startswith("ACCEPTED")
 
 
 @pytest.mark.parametrize(

@@ -76,7 +76,7 @@ def test_round4_extra_handle_use_is_refused(extra: str) -> None:
     ids=["context-manager", "path-join-and-close", "bytesio", "dumps"],
 )
 def test_round4_safe_serialization_shapes_remain_allowed(source: str) -> None:
-    assert verdict(_cand(source, "\n")).startswith("ACCEPTED")
+    assert verdict(_cand(source, "\n", include_signal=False)).startswith("ACCEPTED")
 
 
 @pytest.mark.parametrize(
@@ -124,7 +124,7 @@ def test_round4_rebound_monkeypatch_and_os_are_refused(source: str) -> None:
     ids=["fixture-parameter", "ordinary-parametrize", "setdefault-tz", "setdefault-lang"],
 )
 def test_round4_safe_environment_shapes_remain_allowed(source: str) -> None:
-    assert verdict(_cand(source, "\n")).startswith("ACCEPTED")
+    assert verdict(_cand(source, "\n", include_signal=False)).startswith("ACCEPTED")
 
 
 @pytest.mark.parametrize(
