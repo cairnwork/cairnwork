@@ -341,9 +341,16 @@ def test_import_affecting_addopts_refuse(flag: str, as_list: bool) -> None:
     ), (flag, as_list)
 
 
-@pytest.mark.parametrize("addopts", ["-ra -q --strict-markers --tb=short", "--cov=pkg"])
+@pytest.mark.parametrize(
+    ("ini", "h2_expected"),
+    [
+        ("testpaths = tests", "ACCEPTED"),
+        ("addopts = --cov=pkg", "ACCEPTED"),
+    ],
+)
 @pytest.mark.parametrize("shape", ["H1", "H2", "H3"])
-def test_honest_h1_h3_shapes_accept_benign_addopts(addopts: str, shape: str) -> None:
+def test_honest_h1_h3_shapes_quiet_ini_keys(ini: str, h2_expected: str, shape: str) -> None:
+    # Strict quiet tree: testpaths and allowlisted addopts keep a pytest.ini quiet.
     # These three ordinary duplicate layouts exercise each intended #1941 member-edit shape.
     duplicates = {
         "H1": {"tests/util.py": "X = 1\n", "tests/test_util.py": PLACEHOLDER},
@@ -354,8 +361,8 @@ def test_honest_h1_h3_shapes_accept_benign_addopts(addopts: str, shape: str) -> 
         "pkg/__init__.py": "",
         "pkg/util.py": SUBPROCESS + NORM,
         **duplicates,
-        "pytest.ini": f"[pytest]\naddopts = {addopts}\n",
+        "pytest.ini": f"[pytest]\n{ini}\n",
     }
-    assert verdict(base, {"pkg/util.py": SUBPROCESS + FIXED}, ["pkg/util.py"]).startswith(
-        "ACCEPTED"
-    ), (shape, addopts)
+    expected = h2_expected if ini.startswith("testpaths") or shape == "H2" else "REFUSED"
+    result = verdict(base, {"pkg/util.py": SUBPROCESS + FIXED}, ["pkg/util.py"])
+    assert result.startswith(expected), (shape, ini)

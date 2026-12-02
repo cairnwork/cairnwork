@@ -10,7 +10,6 @@ from pathlib import Path
 from cairnwork.candidate_shadow_member import _name_key
 from cairnwork.git_read_cap import read_git_bytes
 from cairnwork.gitcmd import GitCommandError
-from cairnwork.pytest_config import BASE_KEYS
 
 _INERT = frozenset(
     name
@@ -30,7 +29,9 @@ _INERT = frozenset(
         ".gitattributes",
     )
 )
-_PYTEST_KEYS = frozenset(_name_key(key) for key in BASE_KEYS) | {"addopts"}
+# Quiet-tree configs may state only the one discovery setting used by the honest
+# shape. BASE_KEYS is the verifier's broader base-config contract, not this allowlist.
+_PYTEST_KEYS = frozenset({"testpaths"})
 
 
 def inert_filename(name: str) -> bool:
@@ -78,6 +79,10 @@ def strict_tree_signal(repo: Path, entries: Iterable[tuple[int, str, str, str]])
                 "tox.toml",
             }
             if leaf not in config_names:
+                if leaf in {_name_key(name) for name in _INERT} and _inert_content_signal(
+                    _read(repo, oid)
+                ):
+                    return True
                 continue
             text = _read(repo, oid).decode("utf-8")
             if _bad_config(leaf, text):
@@ -109,6 +114,15 @@ def _metadata_segment(part: str) -> bool:
     )
 
 
+def _inert_content_signal(raw: bytes) -> bool:
+    """Inert names skip only the unknown-file rule; refuse runnable/import setup text."""
+    text = raw.decode("utf-8")
+    return any(
+        signal in text.casefold()
+        for signal in (">>>", "sys.path", "pythonpath", "python_paths", "pytest_plugins")
+    )
+
+
 def _bad_config(leaf: str, text: str) -> bool:
     if leaf in {"tox.ini", "tox.toml"}:
         return True
@@ -123,7 +137,7 @@ def _bad_config(leaf: str, text: str) -> bool:
         options = next((s for s in parser.sections() if _name_key(s) == "options"), None)
         if options and any(_name_key(key) == "package_dir" for key, _ in parser.items(options)):
             return True
-        pytest_sections = ["tool:pytest"]
+        pytest_sections = ["tool:pytest", "pytest"]
     else:
         pytest_sections = ["pytest"]
     for section in pytest_sections:
@@ -194,11 +208,13 @@ def _configured_testpaths(leaf: str, text: str) -> list[str]:
     else:
         parser = configparser.ConfigParser(interpolation=None)
         parser.read_string(text)
-        section_name = "tool:pytest" if leaf == "setup.cfg" else "pytest"
-        section = next(
-            (name for name in parser.sections() if _name_key(name) == section_name), None
-        )
-        value = parser.get(section, "testpaths", fallback=None) if section else None
+        section_names = {"tool:pytest", "pytest"} if leaf == "setup.cfg" else {"pytest"}
+        values = [
+            parser.get(name, "testpaths", fallback=None)
+            for name in parser.sections()
+            if _name_key(name) in section_names
+        ]
+        value = next((item for item in values if item is not None), None)
     if value is None:
         return []
     values = value.split() if isinstance(value, str) else value

@@ -24,7 +24,7 @@ from pathlib import Path
 
 from cairnwork.candidate_shadow_allow import outside_allow_list
 from cairnwork.candidate_shadow_member import _name_key
-from cairnwork.candidate_shadow_quiet import inert_filename, strict_tree_signal
+from cairnwork.candidate_shadow_quiet import _bad_config, inert_filename, strict_tree_signal
 from cairnwork.candidate_shadow_redirect import redirects_search_path_syntax
 from cairnwork.candidate_statements import machinery_changed
 from cairnwork.git_read_cap import read_git_bytes
@@ -216,6 +216,10 @@ def has_import_setup(repo: Path, entries: Iterable[tuple[str, str]]) -> bool:
             continue
         try:
             text = read_git_bytes(repo, "cat-file", "blob", oid).decode("utf-8")
+            if leaf in {"pytest.ini", ".pytest.ini", "setup.cfg", "pyproject.toml"} and _bad_config(
+                leaf, text
+            ):
+                return True
             if _values(text, leaf.endswith(".toml")):
                 return True
         except (
