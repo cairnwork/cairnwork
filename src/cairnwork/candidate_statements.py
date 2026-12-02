@@ -33,13 +33,8 @@ from collections import Counter
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 
-from cairnwork.candidate_import_version import (
-    has_version_import,
-    inert_text,
-    version_import,
-    version_path_conflict,
-    without_docstring,
-)
+from cairnwork.candidate_import_version import version_path_conflict, without_docstring
+from cairnwork.candidate_statement_allowances import path_sensitive_file, statement_scan_hit
 
 _BLOCKS = ("body", "orelse", "finalbody", "handlers", "cases")
 _DEFS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
@@ -120,7 +115,7 @@ def _hot_statements(
         tree = ast.parse(data)
         safe = _safe_roots(tree, shadowed)
         hot_names = _hot_defs(tree, _Words.make(reach, safe), docs_read)
-        version_present = has_version_import(tree, lambda n: _hit(n, _Words.make(words, safe)))
+        version_present = path_sensitive_file(tree, lambda n: _hit(n, _Words.make(words, safe)))
         found: Counter[Key] = Counter()
         hot: set[Key] = set()
         _visit(
@@ -176,8 +171,7 @@ def _visit(
         text = ast.unparse(own)
         key = (scope, text)
         found[key] += 1
-        scan_hit = (docs_read or not inert_text(own)) and _hit(own, words)  # prose (#1941)
-        scan_hit = scan_hit and not version_import(own, lambda n: _hit(n, words))  # G5 (R8)
+        scan_hit = statement_scan_hit(own, words, docs_read, _hit)
         exempt = scan_hit and _exempt_dynamic_word_scan(text, own, words, denylist)
         version_conflict = version_present and version_path_conflict(own)
         if (scan_hit and not exempt) or _names(own) & hot_names or version_conflict:

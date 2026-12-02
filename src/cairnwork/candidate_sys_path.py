@@ -74,7 +74,7 @@ _REACH_WORDS = tuple(
     for word in (
         "sys.modules", "meta_path", "path_hooks", "path_importer_cache", "importlib", "runpy",
         "pytest_plugins", "__import__", "getmembers", "getattr_static",
-        "marshal", "pickle", "FunctionType", "CodeType", "copyreg",
+        "marshal", "pickle", "shelve", "copyreg", "FunctionType", "CodeType",
         "pickler", "Pickler", "unpickl", "jsonpickle", "cloudpickle", "zodbpickle", "fastpickle",
     )
 )  # fmt: skip
