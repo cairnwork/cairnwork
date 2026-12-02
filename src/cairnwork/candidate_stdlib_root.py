@@ -117,7 +117,7 @@ def refuse_stdlib_named_adds(repo, candidate: str, entries: Iterable, own: set[s
             roots = None
         else:
             roots |= previous_roots
-            roots = _with_symlink_aliases(repo, candidate, roots)  # #1996
+            roots = _with_symlink_aliases(repo, candidate, roots, entries)  # #1996
         loose = roots is None or _startup_or_path_signal(repo, tree)
     except (GitCommandError, OSError, ValueError, UnicodeError, MemoryError, RecursionError):
         roots, loose = None, True
@@ -330,30 +330,38 @@ def _startup_or_path_signal(repo, tree: dict[str, str]) -> bool:
     return False
 
 
-def _with_symlink_aliases(repo, commit: str, roots: frozenset[str]) -> frozenset[str]:
+def _with_symlink_aliases(
+    repo, commit: str, roots: frozenset[str], entries: Iterable = ()
+) -> frozenset[str]:
     """Add the directories a tracked symlink makes another name for a root (``src`` counts as a
     root): the real directory is then a root too (#1996). A target that leaves the repository adds
     nothing; an unreadable link raises, which the caller treats as "may name any directory"."""
     raw = read_git_bytes(repo, "ls-tree", "-r", "-z", commit)
-    links: dict[str, str] = {}
+    found_links: list[tuple[str, str]] = []
     for item in raw.split(b"\0"):
-        if not item:
-            continue
-        header, path = item.split(b"\t", 1)
-        if header.startswith(b"120000"):
-            name = path.decode("utf-8", "surrogateescape")
-            target = read_git_bytes(repo, "cat-file", "blob", header.split(b" ")[2].decode("ascii"))
-            joined = posixpath.normpath(
-                posixpath.join(posixpath.dirname(name), target.decode("utf-8"))
-            )
-            if not joined.startswith(("/", "..")):
-                links[_fold(name)] = "" if joined == "." else joined
+        if item:
+            header, path = item.split(b"\t", 1)
+            if header.startswith(b"120000"):
+                found_links.append(
+                    (path.decode("utf-8", "surrogateescape"), header.split(b" ")[2].decode("ascii"))
+                )
+    found_links += [  # a link the candidate removes still aliased the root in the base
+        (e.path, e.before_oid) for e in entries if e.before_mode == "120000" and e.before_oid
+    ]
+    links: list[tuple[str, str]] = []
+    for name, oid in found_links:
+        target = read_git_bytes(repo, "cat-file", "blob", oid)
+        if target.startswith(b"/"):
+            raise ValueError("absolute symlink target")
+        joined = posixpath.normpath(posixpath.join(posixpath.dirname(name), target.decode("utf-8")))
+        if not joined.startswith(("/", "..")):
+            links.append((_fold(name), "" if joined == "." else joined))
     found = set(roots) | {"src"}
     grew = True
     while grew:
         grew = False
         for root in list(found):
-            for link, target in links.items():
+            for link, target in links:
                 if root == link or root.startswith(link + "/"):
                     alias = _fold(posixpath.join(target, root[len(link) + 1 :]).rstrip("/"))
                     if alias not in found:
