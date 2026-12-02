@@ -34,6 +34,7 @@ from collections.abc import Iterable
 
 from cairnwork.candidate_path_write import writes_import_path
 from cairnwork.candidate_shadow import _ALWAYS_SHADOW, _read_source_blobs, _source_batches
+from cairnwork.candidate_symlink_roots import with_symlink_aliases
 from cairnwork.git_read_cap import read_git_bytes
 from cairnwork.gitcmd import GitCommandError
 from cairnwork.pytest_config_files import _CANDIDATES
@@ -121,6 +122,7 @@ def refuse_stdlib_named_adds(
             roots = None
         else:
             roots |= previous_roots
+            roots = with_symlink_aliases(repo, candidate, roots, entries)  # #1996
         loose = roots is None or _startup_or_path_signal(repo, tree)
     except (GitCommandError, OSError, ValueError, UnicodeError, MemoryError, RecursionError):
         roots, loose = None, True
@@ -230,6 +232,7 @@ def _pythonpath_dirs(repo, commit: str, tree: dict[str, str]) -> frozenset[str] 
         base = path.rpartition("/")[0]
         found.update(posixpath.normpath(posixpath.join(base, v)) if v else base for v in values)
         found.update(v.rstrip("/") for v in values)  # also as written, from any rootdir
+        found.update(posixpath.join(base, v).rstrip("/") for v in values if v and base)  # unfolded
     return frozenset(_fold(d) for d in found if d != ".") | ({""} if "." in found else set())
 
 
@@ -258,6 +261,7 @@ def _previous_pythonpath_dirs(repo, entries: Iterable) -> frozenset[str] | None:
             posixpath.normpath(posixpath.join(base, value)) if value else base for value in values
         )
         found.update(value.rstrip("/") for value in values)
+        found.update(posixpath.join(base, value).rstrip("/") for value in values if value and base)
     return frozenset(_fold(d) for d in found if d != ".") | ({""} if "." in found else set())
 
 
