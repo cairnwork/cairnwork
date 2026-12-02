@@ -22,6 +22,18 @@ _DEFS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 
 def os_references_allowed(tree: ast.AST) -> bool:
     """Limit ``os`` in a serializer file to safe dump joins or allowlisted env calls."""
+    blocked_modules = {"posix", "nt", "posixpath", "ntpath"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.level == 0:
+            module = node.module or ""
+            if module == "os" or module.startswith("os.") or module in blocked_modules:
+                return False
+        if isinstance(node, ast.Import) and any(
+            alias.name in {"posix", "nt"} for alias in node.names
+        ):
+            return False
+        if isinstance(node, ast.Attribute) and node.attr in {"os", "_os"}:
+            return False
     parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
     refs = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == "os"]
     if not refs:
