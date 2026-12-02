@@ -85,6 +85,7 @@ _EMBEDDED_WORDS = tuple(
     word.encode()
     for word in (
         "os.exec", "execv", "execl", "py_compile", "compileall", "breakpointhook", "_pickle",
+        "delenv",
         "cloudpickle", "read_pickle", "allow_pickle", "executable",
         "codeop", "InteractiveInterpreter", "InteractiveConsole", "execnet", "makegateway",
         "ccompiler", "CCompiler", "new_compiler", "execfile", "zodbpickle", "fastpickle",

@@ -30,8 +30,12 @@ def statement_scan_hit(
     own: ast.AST, words: Any, docs_read: bool, hit: Callable[[ast.AST, Any], bool]
 ) -> bool:
     """The word scan of one statement after every narrow allowance."""
+    if any(
+        isinstance(part, ast.Attribute) and part.attr == "delenv" for part in ast.walk(own)
+    ) and not allowed_environment_statement(own):
+        return True
     scan_words = (
-        words.without(b"setenv", b"putenv", b"unsetenv")
+        words.without(b"setenv", b"delenv", b"putenv", b"unsetenv")
         if allowed_environment_statement(own)
         else words
     )

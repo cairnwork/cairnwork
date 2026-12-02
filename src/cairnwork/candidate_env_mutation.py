@@ -5,57 +5,54 @@ from __future__ import annotations
 import ast
 import re
 
-_MUTATORS = frozenset({"setenv", "putenv", "unsetenv"})
-_IMPORT_PREFIXES = (
-    "PYTHON",
-    "DYLD_",
-    "PIP_",
-    "UV_",
-    "CONDA_",
-    "COV_CORE_",
-    "COVERAGE_",
-    "LD_",
-    "XDG_",
-)
-_IMPORT_KEYS = frozenset(
+_MUTATORS = frozenset({"setenv", "delenv", "putenv", "unsetenv"})
+_SAFE_EXACT_KEYS = frozenset(
     {
-        "VIRTUAL_ENV",
-        "PATH",
-        "LD_PRELOAD",
-        "LD_LIBRARY_PATH",
-        "PYTEST_ADDOPTS",
-        "PYTEST_PLUGINS",
-        "SITECUSTOMIZE",
-        "HOME",
-        "USERPROFILE",
-        "APPDATA",
+        "TZ",
+        "LANG",
+        "LANGUAGE",
+        "COLUMNS",
+        "LINES",
+        "NO_COLOR",
+        "FORCE_COLOR",
+        "CLICOLOR",
+        "CLICOLOR_FORCE",
+        "TERM",
+        "CI",
+        "USER",
+        "LOGNAME",
     }
 )
 
 
 def safe_environment_mutation(node: ast.AST) -> bool:
     """Whether every setenv/putenv/unsetenv call here names a literal non-import key."""
-    calls = [part for part in ast.walk(node) if isinstance(part, ast.Call)]
-    mutators = [
-        part
-        for part in ast.walk(node)
-        if isinstance(part, ast.Attribute) and part.attr in _MUTATORS
-    ]
-    if not mutators:
+    if isinstance(node, ast.Module):
+        return any(safe_environment_mutation(statement) for statement in node.body)
+    if not isinstance(node, ast.Expr) or not isinstance(node.value, ast.Call):
         return False
-    safe_calls: set[int] = set()
-    for call in calls:
-        if not isinstance(call.func, ast.Attribute) or call.func.attr not in _MUTATORS:
-            continue
-        if call.keywords or any(isinstance(arg, ast.Starred) for arg in call.args):
-            return False
-        if not call.args or not isinstance(call.args[0], ast.Constant):
-            return False
-        key = call.args[0].value
-        if not isinstance(key, str) or _import_related(key):
-            return False
-        safe_calls.add(id(call.func))
-    return all(id(attribute) in safe_calls for attribute in mutators)
+    call = node.value
+    if not isinstance(call.func, ast.Attribute) or call.func.attr not in _MUTATORS:
+        return False
+    receiver = call.func.value
+    method = call.func.attr
+    expected = "monkeypatch" if method in {"setenv", "delenv"} else "os"
+    if not isinstance(receiver, ast.Name) or receiver.id != expected:
+        return False
+    if any(isinstance(arg, ast.Starred) for arg in call.args):
+        return False
+    if call.keywords and not (
+        method == "delenv"
+        and len(call.keywords) == 1
+        and call.keywords[0].arg == "raising"
+        and isinstance(call.keywords[0].value, ast.Constant)
+        and isinstance(call.keywords[0].value.value, bool)
+    ):
+        return False
+    if not call.args or not isinstance(call.args[0], ast.Constant):
+        return False
+    key = call.args[0].value
+    return isinstance(key, str) and not _import_related(key)
 
 
 def allowed_environment_statement(node: ast.AST) -> bool:
@@ -97,4 +94,4 @@ def _import_related(key: str) -> bool:
     if not _PLAIN_KEY.match(key):
         return True  # empty, spaces, NUL, "=" or non-ASCII: not a plain name, keep refusing
     upper = key.upper()
-    return upper in _IMPORT_KEYS or upper.startswith(_IMPORT_PREFIXES)
+    return upper not in _SAFE_EXACT_KEYS and not upper.startswith("LC_")

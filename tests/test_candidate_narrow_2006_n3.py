@@ -10,7 +10,7 @@ from test_candidate_narrow_1941_g5 import _cand, verdict
     "stmt",
     [
         'monkeypatch.setenv("TZ", "UTC")',
-        'monkeypatch.delenv("FOO", raising=False)',
+        'monkeypatch.delenv("TZ", raising=False)',
         "monkeypatch.setenv('LANG', 'C')",
         'os.putenv("COLUMNS", "80")',
         'os.unsetenv("NO_COLOR")',
@@ -62,7 +62,62 @@ def test_n3_block_import_related_literal_key(key: str) -> None:
 
 
 def test_n3_pass_non_python_environment_key() -> None:
-    assert verdict(_cand('os.putenv("NODE_OPTIONS", "x")', "\n")) == "ACCEPTED"
+    assert verdict(_cand('os.putenv("NODE_OPTIONS", "x")', "\n")).startswith("REFUSED")
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "TZ",
+        "LANG",
+        "LANGUAGE",
+        "COLUMNS",
+        "LINES",
+        "NO_COLOR",
+        "FORCE_COLOR",
+        "CLICOLOR",
+        "CLICOLOR_FORCE",
+        "TERM",
+        "CI",
+        "USER",
+        "LOGNAME",
+        "LC_ALL",
+        "LC_CTYPE",
+        "LC_MESSAGES",
+    ],
+)
+@pytest.mark.parametrize(
+    ("method", "args"),
+    [
+        ("os.putenv", ', "x"'),
+        ("monkeypatch.setenv", ', "x"'),
+        ("monkeypatch.delenv", ", raising=False"),
+    ],
+)
+def test_n3_pass_allowlisted_environment_keys(key: str, method: str, args: str) -> None:
+    assert verdict(_cand(f'{method}("{key}"{args})', "\n")) == "ACCEPTED"
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "ZDOTDIR",
+        "R_PROFILE",
+        "LUA_INIT",
+        "LESSOPEN",
+        "LESSCLOSE",
+        "MANPAGER",
+        "VISUAL",
+        "HOSTALIASES",
+        "LOCALDOMAIN",
+        "TERMINFO",
+        "SSLKEYLOGFILE",
+        "FOO",
+        "MYAPP_DEBUG",
+    ],
+)
+def test_n3_refuses_unknown_environment_keys(key: str) -> None:
+    assert verdict(_cand(f'os.putenv("{key}", "x")', "\n")).startswith("REFUSED")
 
 
 @pytest.mark.parametrize(
