@@ -84,9 +84,9 @@ def test_attack_docstring_reader_families_are_refused() -> None:
     assert accepted == [], f"shapes accepted: {accepted}"
 
 
-def test_honest_prose_docstring_with_plain_reader_free_tree_passes() -> None:
+def test_prose_docstring_with_machinery_words_is_refused() -> None:
     doc = '"""Explains importlib and sys.modules in prose."""\n'
-    assert verdict(BASE, {"pkg/util.py": doc + BASE["pkg/util.py"]}) == "ACCEPTED"
+    assert verdict(BASE, {"pkg/util.py": doc + BASE["pkg/util.py"]}).startswith("REFUSED")
 
 
 def test_attack_member_init_edit_whose_name_a_test_imports_top_level_is_refused() -> None:

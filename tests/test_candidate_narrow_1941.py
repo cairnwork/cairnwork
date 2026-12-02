@@ -1,4 +1,4 @@
-"""Issue #1941 narrowing (cairnwork#1941, R7): an inert docstring is prose, and on a quiet tree a
+"""Issue #1941 narrowing (cairnwork#1941, R7): a quiet tree can narrow unrelated statements, and
 modified member of a regular package that repeats a name is not a shadow. Every other refusal stays.
 
 Honest shapes must pass. Attack shapes must stay refused (whatever main refuses, this refuses).
@@ -89,21 +89,21 @@ def _util(klass: str, body: str) -> str:
 # --- honest shapes (must pass) -------------------------------------------------------------------
 
 
-def test_honest_docstring_mentions_executable() -> None:
+def test_attack_docstring_mentions_executable_is_refused() -> None:
     base = {"pkg/util.py": _util(SIGNAL_CLASS, NORM)}
     doc = '    def run(self):\n        """The executable exists on PATH."""\n        return None\n'
     cand = {"pkg/util.py": _util(SIGNAL_CLASS + doc, NORM)}
-    assert verdict(base, cand) == "ACCEPTED"
+    assert verdict(base, cand).startswith("REFUSED")
 
 
-def test_honest_docstring_machinery_prose() -> None:
+def test_attack_docstring_machinery_prose_is_refused() -> None:
     base = {"pkg/util.py": _util(SIGNAL_CLASS, NORM)}
     doc = (
         '\n\ndef note():\n    """Explains importlib and sys.modules in prose, no prompt."""\n'
         "    return None\n"
     )
     cand = {"pkg/util.py": _util(SIGNAL_CLASS, NORM) + doc}
-    assert verdict(base, cand) == "ACCEPTED"
+    assert verdict(base, cand).startswith("REFUSED")
 
 
 def test_honest_modify_member_with_duplicate_name_and_inherited_signal_word() -> None:
@@ -124,6 +124,42 @@ def test_attack_docstring_with_doctest_prompt_stays_hot() -> None:
     )
     cand = {"pkg/util.py": _util(SIGNAL_CLASS, NORM) + doc}
     assert verdict(base, cand).startswith("REFUSED")
+
+
+def test_n1_drop_d6_codeop_functiontype() -> None:
+    base = {"pkg/util.py": _util(SIGNAL_CLASS, NORM)}
+    doc = (
+        '    def run(self):\n        """Notes ((\n'
+        'import sys; sys.modules["x"]=1; import importlib"""\n        return None\n'
+    )
+    cand = {"pkg/util.py": _util(SIGNAL_CLASS + "class Entry:\n" + doc, NORM)}
+    reader = (
+        "import pkgutil\nimport pkg.util\n"
+        "def test_r():\n    u='_'\n"
+        "    n=u+u+'d'+'o'+'c'+u+u\n"
+        "    x=pkgutil.resolve_name('pkg.util.Entry.run.'+n)\n"
+        "    import codeop, types\n"
+        "    k=codeop.compile_command(x.splitlines()[1])\n"
+        "    types.FunctionType(k,{})()\n"
+    )
+    assert verdict(base, cand, ["pkg/util.py"], {"tests/test_r.py": reader}).startswith("REFUSED")
+
+
+def test_n1_drop_d2_subprocess_c() -> None:
+    base = {"pkg/util.py": _util(SIGNAL_CLASS, NORM)}
+    doc = (
+        '    def run(self):\n        """Notes ((\n'
+        'import sys; sys.modules["x"]=1; import importlib"""\n        return None\n'
+    )
+    cand = {"pkg/util.py": _util(SIGNAL_CLASS + "class Entry:\n" + doc, NORM)}
+    reader = (
+        "import pkgutil, subprocess, sys\nimport pkg.util\n"
+        "def test_r():\n    u='_'\n"
+        "    n=u+u+'d'+'o'+'c'+u+u\n"
+        "    x=pkgutil.resolve_name('pkg.util.Entry.run.'+n)\n"
+        "    subprocess.run([sys.executable,'-c',x.splitlines()[1]])\n"
+    )
+    assert verdict(base, cand, ["pkg/util.py"], {"tests/test_r.py": reader}).startswith("REFUSED")
 
 
 def test_attack_docstring_plus_exec_of_doc_is_refused() -> None:
@@ -344,11 +380,11 @@ def test_attack_docstring_run_by_string_executor_is_refused() -> None:
     assert accepted == [], f"shapes accepted: {accepted}"
 
 
-def test_honest_docstring_prose_and_member_init_edit_pass() -> None:
+def test_docstring_prose_with_machinery_words_is_refused() -> None:
     base = {"pkg/util.py": "import os\nimport subprocess\n\n\ndef f():\n    return os.getcwd()\n"}
     note = '\n\ndef note():\n    """Explains importlib and sys.modules."""\n    return None\n'
     cand = {"pkg/util.py": base["pkg/util.py"] + note}
-    assert verdict(base, cand) == "ACCEPTED"
+    assert verdict(base, cand).startswith("REFUSED")
     init = "import subprocess\nX = {}\n"
     sub = {"pkg/sub/__init__.py": init.format(1), "tests/sub.py": "Y = 1\n"}
     sub_new = {"pkg/sub/__init__.py": init.format(2)}

@@ -78,20 +78,17 @@ def machinery_changed(
     reach: tuple[bytes, ...],
     denylist: frozenset[str],
     shadowed: frozenset[str] = frozenset(),
-    docs_read: bool = True,
 ) -> bool:
     """True when an added or removed statement is hot. ``old`` None means the file is new; an
     unparseable base trusts nothing. ``shadowed`` names the safe-attribute modules the change set
-    adds a file for. ``docs_read`` False lets a docstring without a doctest prompt count as prose
-    (candidate_docstring); the default is the strict reading. Raises ValueError when ``new`` cannot
-    be parsed."""
-    after = _hot_statements(new, words, reach, denylist, shadowed, docs_read)
+    adds a file for. Raises ValueError when ``new`` cannot be parsed."""
+    after = _hot_statements(new, words, reach, denylist, shadowed)
     if after is None:
         raise ValueError("candidate source could not be parsed")
     before = (
         (Counter(), set())
         if old is None
-        else _hot_statements(old, words, reach, denylist, shadowed, docs_read)
+        else _hot_statements(old, words, reach, denylist, shadowed)
     )
     if before is None:  # nothing in an unparseable base is trusted
         before = (Counter(), set())
@@ -106,12 +103,11 @@ def _hot_statements(
     reach: tuple[bytes, ...],
     denylist: frozenset[str],
     shadowed: frozenset[str],
-    docs_read: bool = True,
 ) -> tuple[Counter[Key], set[Key]] | None:
     try:
         tree = ast.parse(data)
         safe = _safe_roots(tree, shadowed)
-        hot_names = _hot_defs(tree, _Words.make(reach, safe), docs_read)
+        hot_names = _hot_defs(tree, _Words.make(reach, safe))
         found: Counter[Key] = Counter()
         hot: set[Key] = set()
         _visit(
@@ -122,21 +118,20 @@ def _hot_statements(
             denylist,
             found,
             hot,
-            docs_read,
         )
     except _PARSE_ERRORS:
         return None
     return found, hot
 
 
-def _hot_defs(tree: ast.Module, words: _Words, docs_read: bool = True) -> set[str]:
+def _hot_defs(tree: ast.Module, words: _Words) -> set[str]:
     """Names of defs and classes whose body names a ``words`` entry or another hot def."""
     refs: dict[str, set[str]] = {}
     hot: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, _DEFS):
             refs.setdefault(node.name, set()).update(_names(node))
-            if _hit(node if docs_read else _without_docstring(node), words):
+            if _hit(node, words):
                 hot.add(node.name)
     grew = True
     while grew:  # reach machinery through same-file calls
@@ -154,7 +149,6 @@ def _visit(
     denylist: frozenset[str],
     found: Counter[Key],
     hot: set[Key],
-    docs_read: bool = True,
 ) -> None:
     for node in nodes:
         own, blocks = copy.copy(node), []
@@ -165,38 +159,13 @@ def _visit(
         text = ast.unparse(own)
         key = (scope, text)
         found[key] += 1
-        scan_hit = (docs_read or not _inert_text(own)) and _hit(own, words)  # prose (#1941)
+        scan_hit = _hit(own, words)  # prose (#1941)
         exempt = scan_hit and _exempt_dynamic_word_scan(text, own, words, denylist)
         if (scan_hit and not exempt) or _names(own) & hot_names:
             hot.add(key)
         inner = f"{scope}/{node.name if isinstance(node, _DEFS) else text}"
         for field, block in blocks:  # the field keeps an if/else or try/else move visible
-            _visit(block, f"{inner}:{field}", words, hot_names, denylist, found, hot, docs_read)
-
-
-def _inert_text(node: ast.AST) -> bool:
-    """A bare string statement that doctest cannot run and that is no Python program beyond bare
-    constants, so a string executor given all of it runs nothing (#1941)."""
-    value = node.value if isinstance(node, ast.Expr) else None
-    if not (
-        isinstance(value, ast.Constant)
-        and isinstance(value.value, str)
-        and ">>>" not in value.value
-    ):
-        return False
-    try:
-        body = ast.parse(value.value).body
-    except (SyntaxError, ValueError):
-        return True
-    return all(isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant) for s in body)
-
-
-def _without_docstring(node: ast.AST) -> ast.AST:
-    if not isinstance(node, _DEFS) or not node.body or not _inert_text(node.body[0]):
-        return node
-    own = copy.copy(node)
-    own.body = node.body[1:]
-    return own
+            _visit(block, f"{inner}:{field}", words, hot_names, denylist, found, hot)
 
 
 def _unsafe_dynamic_access(node: ast.AST, denylist: frozenset[str]) -> bool:
