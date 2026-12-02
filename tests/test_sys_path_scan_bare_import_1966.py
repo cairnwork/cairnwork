@@ -28,7 +28,7 @@ PASSES = {  # an import inside a function body, read through plain attributes on
     "methodtype": "def m():\n    import types\n    return types.MethodType(len, 1)\n",
     "both": "def m():\n    import inspect\n    import types\n    return types.MethodType, inspect.Parameter\n",
 }
-# Known limitation (#1966): a module-level import stays a signal, as on main.
+# Known limitation (#1966): these module-level shapes stay a signal, as on main.
 MODULE_LEVEL = {
     "star_helper": "import inspect\n\nfrom helper import *\n",
     "two_funcs": "def a():\n    import inspect\n    return inspect.isclass(1)\ndef b():\n    import inspect\n    return inspect.isclass(2)\n",
@@ -168,20 +168,17 @@ def test_module_level_import_stays_a_signal(src: str) -> None:
     assert scan_sys_path_blob(src.encode()) is True
 
 
-def test_module_level_plain_imports_are_exempt() -> None:
-    # #1966 item 1: a plain import inspect/types alone no longer signals
-    assert scan_sys_path_blob(b"import inspect\n") is False
-    # #1966 item 1: a plain import inspect/types alone no longer signals
-    assert (
-        scan_sys_path_blob(
-            b"import inspect\n\ndef arity(f):\n    return len(inspect.signature(f).parameters)\n"
-        )
-        is False
-    )
-    # #1966 item 1: a plain import inspect/types alone no longer signals
-    assert scan_sys_path_blob(b"import types\n\nx = types.SimpleNamespace(a=1)\n") is False
-    # #1966 item 1: a plain import inspect/types alone no longer signals
-    assert scan_sys_path_blob(b"import types\n\nx = types.SimpleNamespace(a=1)\n") is False
+# #1966 item 1: a plain module-level import inspect / import types, read safely, no longer signals
+PLAIN_MODULE_LEVEL = {
+    "issue_min": "import inspect\n\ndef arity(f):\n    return len(inspect.signature(f).parameters)\n",
+    "bare": "import inspect\n",
+    "types_ns": "import types\n\nx = types.SimpleNamespace(a=1)\n",
+}
+
+
+@pytest.mark.parametrize("src", PLAIN_MODULE_LEVEL.values(), ids=PLAIN_MODULE_LEVEL.keys())
+def test_module_level_plain_imports_are_exempt(src: str) -> None:
+    assert scan_sys_path_blob(src.encode()) is False
 
 
 @pytest.mark.parametrize("src", BLOCKS.values(), ids=BLOCKS.keys())
