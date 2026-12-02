@@ -71,7 +71,7 @@ def safe_environment_mutation(node: ast.AST, module: ast.AST | None = None) -> b
         )
         if not isinstance(value, ast.Constant) or not isinstance(value.value, str):
             return False
-        if "/" in value.value or "\\" in value.value or value.value.startswith(":"):
+        if not re.fullmatch(r"[A-Za-z0-9_.,+@=-]*", value.value):
             return False
     return True
 
@@ -79,6 +79,10 @@ def safe_environment_mutation(node: ast.AST, module: ast.AST | None = None) -> b
 def _receiver_rebound(module: ast.AST, name: str) -> bool:
     """Whether a module binding can replace the receiver used by an allowance."""
     for part in ast.walk(module):
+        if isinstance(part, ast.Delete) and any(
+            isinstance(target, ast.Name) and target.id == name for target in part.targets
+        ):
+            return True
         if isinstance(part, ast.Name) and part.id == name and isinstance(part.ctx, ast.Store):
             return True
         if isinstance(part, (ast.Global, ast.Nonlocal)) and name in part.names:

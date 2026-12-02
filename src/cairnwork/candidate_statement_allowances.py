@@ -45,7 +45,7 @@ def statement_scan_hit(
     )
     scan_hit = (docs_read or not inert_text(own)) and hit(own, scan_words)  # prose (#1941)
     scan_hit = scan_hit and not version_import(own, lambda n: hit(n, words))  # G5 (R8)
-    if _pickle.allowed_serialization_statement(own):  # N6 (#2006)
+    if _pickle.allowed_serialization_statement(own, module):  # N6 (#2006)
         scan_words = replace(
             words.without(b"pickle", b"marshal"),
             exact=words.exact - {"pickle", "marshal"},

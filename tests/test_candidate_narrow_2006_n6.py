@@ -60,7 +60,7 @@ def verdict(source: str) -> str:
 
 PASS = [
     "import pickle\npickle.dumps(obj)",
-    "import pickle\npickle.dump(obj, f)",
+    'import pickle\nf = open("cache.pickle", "wb")\npickle.dump(obj, f)',
     "import marshal\nmarshal.dumps(code)",
     "import pickle\npickle.dumps(obj, protocol=pickle.HIGHEST_PROTOCOL)",
 ]

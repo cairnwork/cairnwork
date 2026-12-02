@@ -30,9 +30,12 @@ def test_n3_round2_must_block(stmt: str) -> None:
     [
         'def test_x(monkeypatch):\n    monkeypatch.setenv("TZ", "UTC")',
         'os.putenv("LC_ALL", "C")',
-        "import pickle\npickle.dump(o, fh)",
         "import pickle\npickle.dumps(o)",
     ],
 )
 def test_n3_round2_must_pass(stmt: str) -> None:
     assert verdict(_cand(stmt, "\n")) == "ACCEPTED"
+
+
+def test_n3_round2_unknown_pickle_handle_is_refused() -> None:
+    assert verdict(_cand("import pickle\npickle.dump(o, fh)", "\n")).startswith("REFUSED")
