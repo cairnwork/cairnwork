@@ -1,52 +1,97 @@
 """A docstring is prose only while nothing in the tree can read it (#1941, review of #2000).
 
 A docstring without a doctest prompt binds and calls nothing, but it lives on as ``__doc__`` and a
-string executor (``timeit``, ``cProfile``, ``profile``, ``pdb``, ``exec``) can run it. So it counts
-as inert only when no Python file of the candidate tree or the test tree names a docstring reader
-or reaches an attribute by a computed name. The scan is by text, so a name split across strings
-still leaves the strict reading (the reading main had before #1941)."""
+string executor (``timeit``, ``cProfile``, ``pdb``, ``exec``) can run it or a slice of it. So it
+counts as inert only when no file of the candidate tree or the test tree, of any name, extension
+or case, could reach it. The scan does not trust spelling: every blob is read with NUL bytes
+dropped (UTF-16/32), NFKC-folded (as Python folds identifiers) and casefolded, the bare string
+statements of a file that parses as Python are blanked, and then any trace of ``doc``, of a
+computed attribute or import, of building a string from parts, of reading source, of a plugin or
+startup hook, or a non-UTF-8 coding cookie, keeps the strict reading main had before #1941.
+False refusals fall back to main; a reader no file names (an installed library that hands out
+docstrings) is the residual."""
 
 from __future__ import annotations
 
+import ast
+import re
+import unicodedata
 from pathlib import Path
 
 from cairnwork.git_read_cap import read_git_bytes
 from cairnwork.gitcmd import GitCommandError, run_git_bytes
 
-# A docstring reader, or a way to reach one without writing its name.
-_READERS = tuple(
-    word.encode()
-    for word in (
-        "__doc__",
-        "getdoc",
-        "get_docstring",
-        "render_doc",
-        "pydoc",
-        "docstring",
-        "getattr",
-        "vars(",
-        "__dict__",
-        "__getattribute__",
-        "__getattr__",
-        "inspect",
-        "__annotations__",
+_HOT = re.compile(
+    "|".join(
+        (
+            r"doc",  # __doc__, getdoc, docstring, pydoc, doctest
+            r"getattr|attrgetter|methodcaller|operator|\bvars\b|\bdir\b|globals|locals",
+            r"__(?!(?:init|name|main|future|all|version)__)\w+__",  # any other dunder
+            r"\bexec\b|\beval\b|\bcompile\b|importlib|import_module|\bimp\b|runpy|\bcode\b",
+            r"timeit|profile|pdb|\btrace\b|pickle|marshal|shelve|copyreg|ctypes|\bgc\b",
+            r"_getframe|\bf_\w+|co_consts|inspect|help|shortdescription",
+            r"format|\bjoin\b|decode|codecs|\bchr\b|\bbytes\b|bytearray|replace|translate",
+            r"reversed|\[\s*:\s*:|['\"]\s*(?:\+|%|\*)|(?:\+|\*)\s*\w*['\"]|['\"]\s+['\"]",
+            r"\\[xuU0-7]|\\n\{",  # escapes that spell a character by number or name
+            r"\bopen\b|read_text|read_bytes|\bio\b|mmap|linecache|tokenize|\bast\b|source",
+            r"\.pth|sitecustomize|usercustomize|pytest_plugins|pytest11|entry_points|plugins",
+            r"addopts|(?:^|\s)-p\b",
+        )
     )
 )
+_COOKIE = re.compile(r"coding[:=]\s*([-\w.]+)")
+_PLAIN = frozenset({"utf-8", "utf8", "ascii", "us-ascii", "latin-1", "iso-8859-1"})
 
 
 def tree_reads_docstrings(repo: Path, commits: list[str]) -> bool:
-    """True when a Python file of any of ``commits`` could read a docstring. Fails closed: a tree
-    or blob that cannot be read counts as reading."""
+    """True when a file of any of ``commits`` could read a docstring. Fails closed: a tree or blob
+    that cannot be read counts as reading."""
     try:
         for commit in commits:
             listing = run_git_bytes(repo, "ls-tree", "-r", "-z", "--name-only", commit)
             for raw in listing.split(b"\0"):
-                if not raw.endswith(b".py"):
+                if not raw:
                     continue
                 path = raw.decode("utf-8", "surrogateescape")
+                if path.casefold().endswith(".pth"):
+                    return True
                 blob = read_git_bytes(repo, "cat-file", "blob", f"{commit}:{path}")
-                if any(word in blob for word in _READERS):
+                if _could_read(blob):
                     return True
     except (GitCommandError, OSError, ValueError, UnicodeError):
         return True
     return False
+
+
+def _could_read(blob: bytes) -> bool:
+    text = blob.replace(b"\0", b"").decode("utf-8", "replace")
+    folded = unicodedata.normalize("NFKC", _without_prose(text)).casefold()
+    plain = all(c.lower() in _PLAIN for c in _COOKIE.findall(folded))
+    return not plain or _HOT.search(folded) is not None
+
+
+def _without_prose(text: str) -> str:
+    """``text`` with the bare string statements blanked when it parses as Python."""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return text
+    lines = text.splitlines(keepends=True)
+    for node in ast.walk(tree):
+        if not (
+            isinstance(node, ast.Expr)
+            and isinstance(node.value, ast.Constant)
+            and isinstance(node.value.value, str)
+            and node.end_lineno is not None
+            and node.end_col_offset is not None
+        ):
+            continue
+        first, last = node.lineno - 1, node.end_lineno - 1
+        for index in range(first, last + 1):
+            line = lines[index].encode()
+            start = node.col_offset if index == first else 0
+            end = node.end_col_offset if index == last else len(line.rstrip(b"\r\n"))
+            lines[index] = (line[:start] + b" " * (end - start) + line[end:]).decode(
+                "utf-8", "replace"
+            )
+    return "".join(lines)

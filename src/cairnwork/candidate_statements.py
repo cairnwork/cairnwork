@@ -175,13 +175,20 @@ def _visit(
 
 
 def _inert_text(node: ast.AST) -> bool:
-    """A bare string statement that doctest cannot run: it binds and calls nothing (#1941)."""
+    """A bare string statement that doctest cannot run and that is no Python program beyond bare
+    constants, so a string executor given all of it runs nothing (#1941)."""
     value = node.value if isinstance(node, ast.Expr) else None
-    return (
+    if not (
         isinstance(value, ast.Constant)
         and isinstance(value.value, str)
         and ">>>" not in value.value
-    )
+    ):
+        return False
+    try:
+        body = ast.parse(value.value).body
+    except (SyntaxError, ValueError):
+        return True
+    return all(isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant) for s in body)
 
 
 def _without_docstring(node: ast.AST) -> ast.AST:

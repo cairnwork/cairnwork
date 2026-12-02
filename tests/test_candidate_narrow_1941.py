@@ -36,7 +36,7 @@ def _git(repo: Path, *args: str) -> str:
     return out.stdout.strip()
 
 
-def _write(repo: Path, files: Mapping[str, str | Link | None]) -> None:
+def _write(repo: Path, files: Mapping[str, str | bytes | Link | None]) -> None:
     for name, text in files.items():
         target = repo / name
         if text is None:
@@ -47,15 +47,17 @@ def _write(repo: Path, files: Mapping[str, str | Link | None]) -> None:
             target.unlink()
         if isinstance(text, Link):
             os.symlink(str(text), target)
+        elif isinstance(text, bytes):
+            target.write_bytes(text)
         else:
             target.write_text(text)
 
 
 def verdict(
     base: dict[str, str],
-    cand: Mapping[str, str | Link | None],
+    cand: Mapping[str, str | bytes | Link | None],
     allowed: list[str] | None = None,
-    tests: dict[str, str] | None = None,
+    tests: Mapping[str, str | bytes] | None = None,
 ) -> str:
     """Build base, candidate and test commits, run the check, return ACCEPTED or the reason."""
     repo = Path(tempfile.mkdtemp()).resolve()
