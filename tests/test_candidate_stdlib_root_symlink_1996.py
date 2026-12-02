@@ -42,14 +42,18 @@ def _run(tmp_path, base_files, links, cand_files, delete=()):
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "candidate")
     cand = _git(repo, "rev-parse", "HEAD")
+    start = time.monotonic()
     try:
         refuse_new_sys_path_mutation(repo, base, cand, [*cand_files, *delete])
     except CandidateRejected as exc:
+        GATE_SECONDS[0] = time.monotonic() - start
         return str(exc)
+    GATE_SECONDS[0] = time.monotonic() - start
     return ""
 
 
 PKG = {"pkg/__init__.py": ""}
+GATE_SECONDS = [0.0]  # wall time of the last gate call, set by _run
 
 
 @pytest.mark.parametrize(
@@ -124,13 +128,12 @@ def _timed(tmp_path, *args):
 
     old = signal.signal(signal.SIGALRM, _hang)
     signal.alarm(10)
-    start = time.monotonic()
     try:
         out = _run(tmp_path, *args)
     finally:
         signal.alarm(0)
         signal.signal(signal.SIGALRM, old)
-    assert time.monotonic() - start < 2, "gate took 2 s or more"
+    assert GATE_SECONDS[0] < 2, "gate took 2 s or more"
     return out
 
 
