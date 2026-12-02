@@ -121,19 +121,21 @@ def _name_key(value: str) -> str:
 def _resolve_link(link: str, target: str, links: dict[str, str]) -> str:
     """Resolve a link target through other tree links without following filesystem paths."""
     resolved = posixpath.normpath(posixpath.join(posixpath.dirname(link), target))
+    normalized_links = {_name_key(name): (name, value) for name, value in links.items()}
     for _ in range(len(links) + 1):
         prefix = next(
             (
-                name
-                for name in sorted(links, key=len, reverse=True)
-                if resolved == name or resolved.startswith(name + "/")
+                (name, value)
+                for key, (name, value) in sorted(
+                    normalized_links.items(), key=lambda item: len(item[0]), reverse=True
+                )
+                if _name_key(resolved) == key or _name_key(resolved).startswith(key + "/")
             ),
             None,
         )
         if prefix is None:
             return resolved
-        tail = resolved[len(prefix) :].lstrip("/")
-        resolved = posixpath.normpath(
-            posixpath.join(posixpath.dirname(prefix), links[prefix], tail)
-        )
+        name, value = prefix
+        tail = "/".join(resolved.split("/")[len(name.split("/")) :])
+        resolved = posixpath.normpath(posixpath.join(posixpath.dirname(name), value, tail))
     return ""  # a cycle or overlong chain fails closed at the repository root

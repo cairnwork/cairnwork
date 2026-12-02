@@ -23,6 +23,8 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from cairnwork.candidate_shadow_allow import outside_allow_list
+from cairnwork.candidate_shadow_member import _name_key
+from cairnwork.candidate_shadow_quiet import inert_filename, strict_tree_signal
 from cairnwork.candidate_shadow_redirect import redirects_search_path_syntax
 from cairnwork.candidate_statements import machinery_changed
 from cairnwork.git_read_cap import read_git_bytes
@@ -40,10 +42,8 @@ _REDIRECT = tuple(
         "pytest_plugins", "environ", "putenv", "setenv",
     )
 )  # fmt: skip
-_CONFIGS = frozenset(name for name, _, _ in _CANDIDATES) | {"tox.ini", "setup.cfg"}
+_CONFIGS = frozenset(_name_key(name) for name, _, _ in _CANDIDATES) | {"tox.ini", "setup.cfg"}
 # These formats are data or prose; Python, pytest, tox and shell runners do not load them as config.
-_INERT_SUFFIXES = frozenset({".md", ".rst", ".txt", ".csv", ".json"})
-_INERT_NAMES = frozenset({"readme", "license", ".gitignore"})
 _STARTUP = frozenset({"sitecustomize.py", "usercustomize.py"})
 _SYMLINK = 0o120000
 _KEYS = ("pythonpath", "python_paths")
@@ -118,7 +118,7 @@ def inherited_signals_only(
         return False
     try:
         for path, kind in changed.items():
-            low = path.casefold()
+            low = _name_key(path)
             if not low.endswith(".py"):
                 return False
             if kind not in {"ADD", "MODIFY", "DELETE"}:
@@ -171,14 +171,15 @@ def tree_is_quiet(
     entries = list(entries)
     return not (
         redirected
-        or any(e[0] == _SYMLINK and _read_by_python(e[3]) for e in entries)
+        or any(e[0] == _SYMLINK for e in entries)
+        or strict_tree_signal(repo, entries)
         or has_import_setup(repo, [(e[3], e[2]) for e in entries])
         or not inherited_signals_only(repo, base_commit, candidate, changed)
     )
 
 
 def _read_by_python(path: str) -> bool:
-    leaf = path.rsplit("/", 1)[-1].casefold()
+    leaf = _name_key(path.rsplit("/", 1)[-1])
     return leaf.endswith((".py", ".pyw", ".pth")) or leaf in _CONFIGS or leaf in _STARTUP
 
 
@@ -187,8 +188,8 @@ def has_import_setup(repo: Path, entries: Iterable[tuple[str, str]]) -> bool:
     source or cannot be trusted not to: a ``.pth`` or startup file, an ``addopts`` override, any
     pytest ``pythonpath`` setting, or a configuration that cannot be read or parsed."""
     for path, oid in entries:
-        leaf = path.rsplit("/", 1)[-1].casefold()
-        if ".github" in path.casefold().split("/"):
+        leaf = _name_key(path.rsplit("/", 1)[-1])
+        if ".github" in [_name_key(part) for part in path.split("/")]:
             return True
         if _unsupported_config(path):
             return True
@@ -206,7 +207,7 @@ def has_import_setup(repo: Path, entries: Iterable[tuple[str, str]]) -> bool:
                 return True
             if leaf in {"tox.ini", "setup.cfg"} and _TOX_ENV_SETTING.search(text):
                 return True
-            if leaf not in _CONFIGS and not _inert_non_python(leaf):
+            if leaf not in _CONFIGS and leaf != "uv.lock" and not _inert_non_python(leaf):
                 return True
         if leaf.endswith(".pth") or leaf in _STARTUP:
             return True
@@ -229,7 +230,7 @@ def has_import_setup(repo: Path, entries: Iterable[tuple[str, str]]) -> bool:
 
 
 def _inert_non_python(leaf: str) -> bool:
-    return leaf.casefold() in _INERT_NAMES or Path(leaf).suffix in _INERT_SUFFIXES
+    return inert_filename(leaf)
 
 
 def _values(text: str, is_toml: bool) -> list[str]:
@@ -290,7 +291,7 @@ def _safe_addopt(word: str) -> bool:
 
 
 def _unsupported_config(path: str) -> bool:
-    parts = path.casefold().split("/")
+    parts = [_name_key(part) for part in path.split("/")]
     leaf = parts[-1]
     if leaf in {"pytest.toml", ".pytest.ini", "tox.toml"}:
         return True
