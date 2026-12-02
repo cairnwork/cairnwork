@@ -33,6 +33,8 @@ from collections import Counter
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 
+from cairnwork.candidate_import_version import version_import
+
 _BLOCKS = ("body", "orelse", "finalbody", "handlers", "cases")
 _DEFS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 _PARSE_ERRORS = (SyntaxError, ValueError, UnicodeError, RecursionError, MemoryError)
@@ -166,6 +168,7 @@ def _visit(
         key = (scope, text)
         found[key] += 1
         scan_hit = (docs_read or not _inert_text(own)) and _hit(own, words)  # prose (#1941)
+        scan_hit = scan_hit and not version_import(own, lambda n: _hit(n, words))  # G5 (R8)
         exempt = scan_hit and _exempt_dynamic_word_scan(text, own, words, denylist)
         if (scan_hit and not exempt) or _names(own) & hot_names:
             hot.add(key)
