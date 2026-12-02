@@ -19,7 +19,7 @@ import unicodedata
 from pathlib import Path
 
 from cairnwork.git_read_cap import read_git_bytes
-from cairnwork.gitcmd import GitCommandError, run_git_bytes
+from cairnwork.gitcmd import GitCommandError
 
 MAX_FILES = 20_000  # same tree bound as sys_path_scan
 MAX_BYTES = 64 << 20  # same 64 MiB source bound as sys_path_scan
@@ -50,11 +50,11 @@ def tree_reads_docstrings(repo: Path, commits: list[str]) -> bool:
     """True when a file of any of ``commits`` could read a docstring. Fails closed: a tree or blob
     that cannot be read counts as reading."""
     try:
-        files = 0
         total = 0
         blobs: set[str] = set()
         for commit in commits:
-            listing = run_git_bytes(repo, "ls-tree", "-r", "-z", commit)
+            files = 0  # MAX_FILES is per tree, as in sys_path_scan
+            listing = read_git_bytes(repo, "ls-tree", "-r", "-z", commit)
             for raw in listing.split(b"\0"):
                 if not raw:
                     continue
