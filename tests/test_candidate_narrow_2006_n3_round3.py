@@ -61,6 +61,8 @@ def test_round3_safe_dump_targets_remain_allowed(source: str) -> None:
     ],
 )
 def test_round3_safe_environment_values_remain_allowed(source: str) -> None:
+    if source.startswith("monkeypatch."):
+        source = f"def test_x(monkeypatch):\n    {source}"
     assert verdict(_cand(source, "\n")).startswith("ACCEPTED")
 
 

@@ -194,7 +194,10 @@ _SAFE_ENVIRONMENT_KEYS = (
     ],
 )
 def test_n3_floor_accepts_allowlisted_environment_keys(key: str, method: str, args: str) -> None:
-    assert verdict(_cand(f'{method}("{key}"{args})', "\n")) == "ACCEPTED"
+    stmt = f'{method}("{key}"{args})'
+    if method.startswith("monkeypatch."):
+        stmt = f"def test_x(monkeypatch):\n    {stmt}"
+    assert verdict(_cand(stmt, "\n")) == "ACCEPTED"
 
 
 @pytest.mark.parametrize(

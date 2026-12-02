@@ -39,7 +39,7 @@ def safe_environment_mutation(node: ast.AST, module: ast.AST | None = None) -> b
     expected = "monkeypatch" if method in {"setenv", "delenv"} else "os"
     if not isinstance(receiver, ast.Name) or receiver.id != expected:
         return False
-    if module is not None and _receiver_rebound(module, expected):
+    if module is not None and _receiver_rebound(module, expected, receiver):
         return False
     if any(isinstance(arg, ast.Starred) for arg in call.args):
         return False
@@ -76,25 +76,49 @@ def safe_environment_mutation(node: ast.AST, module: ast.AST | None = None) -> b
     return True
 
 
-def _receiver_rebound(module: ast.AST, name: str) -> bool:
-    """Whether a module binding can replace the receiver used by an allowance."""
+def _receiver_rebound(module: ast.AST, name: str, receiver: ast.Name) -> bool:
+    """Reject receiver names with any binding except a plain pytest fixture argument."""
+    fixture_arg: ast.arg | None = None
+    if name == "monkeypatch":
+        owners = [
+            n
+            for n in ast.walk(module)
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and receiver in ast.walk(n)
+        ]
+        owner = min(owners, key=lambda n: sum(1 for _ in ast.walk(n)), default=None)
+        if owner is None:
+            return True
+        if any(not _pytest_mark_decorator(decorator) for decorator in owner.decorator_list):
+            return True
+        positional = [*owner.args.posonlyargs, *owner.args.args]
+        if receiver.id not in {arg.arg for arg in positional}:
+            return True
+        index = next(i for i, arg in enumerate(positional) if arg.arg == receiver.id)
+        defaults_start = len(positional) - len(owner.args.defaults)
+        if index >= defaults_start:
+            return True
+        fixture_arg = positional[index]
     for part in ast.walk(module):
         if isinstance(part, ast.Delete) and any(
             isinstance(target, ast.Name) and target.id == name for target in part.targets
         ):
             return True
-        if isinstance(part, ast.Name) and part.id == name and isinstance(part.ctx, ast.Store):
+        if (
+            isinstance(part, ast.Name)
+            and part.id == name
+            and isinstance(part.ctx, (ast.Store, ast.Del))
+        ):
             return True
         if isinstance(part, (ast.Global, ast.Nonlocal)) and name in part.names:
             return True
-        if isinstance(part, ast.Import) and any(alias.asname == name for alias in part.names):
-            return True
-        if (
-            isinstance(part, ast.Import)
-            and name == "os"
-            and any(alias.name == "os" and alias.asname is None for alias in part.names)
+        if isinstance(part, ast.Import) and any(
+            alias.asname == name or alias.name.split(".")[0] == name for alias in part.names
         ):
-            continue
+            if name == "os" and any(
+                alias.name == "os" and alias.asname is None for alias in part.names
+            ):
+                continue
+            return True
         if isinstance(part, ast.ImportFrom) and any(
             alias.asname == name or (alias.asname is None and alias.name == name)
             for alias in part.names
@@ -106,21 +130,35 @@ def _receiver_rebound(module: ast.AST, name: str) -> bool:
         ):
             return True
         if isinstance(part, ast.arg) and part.arg == name:
-            if name != "monkeypatch":
+            if part is not fixture_arg:
                 return True
-            # pytest's monkeypatch fixture parameter is the one intentional local binding.
-            owner = next(
-                (
-                    parent
-                    for parent in ast.walk(module)
-                    if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef))
-                    and part in ast.walk(parent.args)
-                ),
-                None,
-            )
-            if owner is None:
-                return True
+        if isinstance(part, ast.ExceptHandler) and part.name == name:
+            return True
+        if isinstance(part, (ast.MatchAs, ast.MatchStar)) and part.name == name:
+            return True
+        if isinstance(part, ast.MatchMapping) and part.rest == name:
+            return True
     return False
+
+
+def _pytest_mark_decorator(node: ast.expr) -> bool:
+    target = node.func if isinstance(node, ast.Call) else node
+    valid = (
+        isinstance(target, ast.Attribute)
+        and isinstance(target.value, ast.Attribute)
+        and target.value.attr == "mark"
+        and isinstance(target.value.value, ast.Name)
+        and target.value.value.id == "pytest"
+    )
+    if not valid:
+        return False
+    return not any(
+        getattr(part, field, None) == "monkeypatch"
+        for part in ast.walk(node)
+        for field in ("id", "attr", "arg")
+    ) and not any(
+        isinstance(part, ast.Constant) and part.value == "monkeypatch" for part in ast.walk(node)
+    )
 
 
 def allowed_environment_statement(node: ast.AST, module: ast.AST | None = None) -> bool:

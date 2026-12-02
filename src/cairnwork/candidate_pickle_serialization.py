@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import ast
+import re
 
 _MODULES = frozenset({"pickle", "marshal"})
 _SERIALIZERS = frozenset({"dump", "dumps"})
 _MARK = "_serializer_file"
+_SAFE_SEGMENT = re.compile(r"[A-Za-z0-9_.-]+\Z")
 
 
 def mark_serializer_file(tree: ast.AST) -> bool:
@@ -26,7 +28,8 @@ def allowed_serialization_statement(node: ast.AST, module: ast.AST | None = None
             getattr(node, _MARK, False)
             and bool(node.names)
             and all(
-                alias.name in _MODULES | {"io"} and alias.asname is None for alias in node.names
+                alias.name in _MODULES | {"io", "os"} and alias.asname is None
+                for alias in node.names
             )
         )
     if isinstance(node, ast.ImportFrom):
@@ -47,7 +50,7 @@ def allowed_serialization_statement(node: ast.AST, module: ast.AST | None = None
         and call.func.attr in _SERIALIZERS
     ]
     if not serializers:
-        return _safe_binding_statement(node)
+        return _safe_binding_statement(node, module)
     if any(
         isinstance(call.func, ast.Attribute)
         and call.func.attr == "dump"
@@ -85,7 +88,7 @@ def allowed_serialization_statement(node: ast.AST, module: ast.AST | None = None
     return not _foreign_hot_text(node, serializers)
 
 
-def _safe_binding_statement(node: ast.AST) -> bool:
+def _safe_binding_statement(node: ast.AST, module: ast.AST | None) -> bool:
     if not isinstance(node, (ast.Assign, ast.With, ast.AsyncWith)):
         return False
     for part in ast.walk(node):
@@ -94,7 +97,7 @@ def _safe_binding_statement(node: ast.AST) -> bool:
             and isinstance(part.func, ast.Name)
             and part.func.id == "open"
         ):
-            if _valid_open(part):
+            if _valid_open(part, module):
                 return True
     return False
 
@@ -115,8 +118,46 @@ def _safe_dump_target(call: ast.Call, statement: ast.AST, module: ast.AST | None
     scope = _enclosing_scope(module, call)
     if isinstance(scope, ast.ClassDef):
         return False
-    bindings = _handle_bindings(scope, target.id)
-    return len(bindings) == 1 and bindings[0] is not None
+    bindings = _handle_bindings(scope, target.id, module)
+    if len(bindings) != 1 or bindings[0] is None:
+        return False
+    if _module_name_bound(module, "open"):
+        return False
+    return _handle_loads_are_safe(scope, target.id, call)
+
+
+def _handle_loads_are_safe(scope: ast.AST, name: str, dump: ast.Call) -> bool:
+    parents = {
+        child: parent for parent in ast.walk(scope) for child in ast.iter_child_nodes(parent)
+    }
+    for part in ast.walk(scope):
+        if not isinstance(part, ast.Name) or part.id != name or not isinstance(part.ctx, ast.Load):
+            continue
+        parent = parents.get(part)
+        if parent is dump and _dump_file_argument(dump) is part:
+            continue
+        close = parents.get(parent) if parent is not None else None
+        if (
+            isinstance(parent, ast.Attribute)
+            and parent.value is part
+            and parent.attr == "close"
+            and isinstance(close, ast.Call)
+            and close.func is parent
+            and not close.args
+            and not close.keywords
+            and isinstance(parents.get(close), ast.Expr)
+        ):
+            continue
+        return False
+    return True
+
+
+def _dump_file_argument(call: ast.Call) -> ast.AST | None:
+    return (
+        call.args[1]
+        if len(call.args) > 1
+        else next((kw.value for kw in call.keywords if kw.arg == "file"), None)
+    )
 
 
 def _is_bytes_io(node: ast.AST) -> bool:
@@ -145,7 +186,7 @@ def _enclosing_scope(module: ast.AST, child: ast.AST) -> ast.AST:
     return min(containing, key=lambda scope: sum(1 for _ in ast.walk(scope)))
 
 
-def _handle_bindings(scope: ast.AST, name: str) -> list[ast.Call | None]:
+def _handle_bindings(scope: ast.AST, name: str, module: ast.AST) -> list[ast.Call | None]:
     bindings: list[ast.Call | None] = []
     args = getattr(getattr(scope, "args", None), "args", [])
     if any(arg.arg == name for arg in args):
@@ -154,11 +195,11 @@ def _handle_bindings(scope: ast.AST, name: str) -> list[ast.Call | None]:
         if isinstance(statement, (ast.Assign, ast.AnnAssign, ast.NamedExpr)):
             targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target]
             if any(isinstance(target, ast.Name) and target.id == name for target in targets):
-                bindings.append(_open_call(statement, name))
+                bindings.append(_open_call(statement, name, module))
         elif isinstance(statement, (ast.With, ast.AsyncWith)):
             for item in statement.items:
                 if isinstance(item.optional_vars, ast.Name) and item.optional_vars.id == name:
-                    bindings.append(_open_call(statement, name))
+                    bindings.append(_open_call(statement, name, module))
         elif isinstance(statement, ast.Delete) and any(
             isinstance(target, ast.Name) and target.id == name for target in statement.targets
         ):
@@ -166,12 +207,12 @@ def _handle_bindings(scope: ast.AST, name: str) -> list[ast.Call | None]:
     return bindings
 
 
-def _open_call(statement: ast.AST, name: str) -> ast.Call | None:
+def _open_call(statement: ast.AST, name: str, module: ast.AST) -> ast.Call | None:
     if isinstance(statement, ast.Assign) and len(statement.targets) == 1:
         target = statement.targets[0]
         if isinstance(target, ast.Name) and target.id == name:
             value = statement.value
-            if isinstance(value, ast.Call) and _valid_open(value):
+            if isinstance(value, ast.Call) and _valid_open(value, module):
                 return value
     if isinstance(statement, (ast.With, ast.AsyncWith)):
         for item in statement.items:
@@ -180,13 +221,13 @@ def _open_call(statement: ast.AST, name: str) -> ast.Call | None:
                 isinstance(target, ast.Name)
                 and target.id == name
                 and isinstance(value, ast.Call)
-                and _valid_open(value)
+                and _valid_open(value, module)
             ):
                 return value
     return None
 
 
-def _valid_open(node: ast.AST) -> bool:
+def _valid_open(node: ast.AST, module: ast.AST | None = None) -> bool:
     if (
         not isinstance(node, ast.Call)
         or not isinstance(node.func, ast.Name)
@@ -196,10 +237,14 @@ def _valid_open(node: ast.AST) -> bool:
     ):
         return False
     path, mode = node.args
+    if module is not None and _module_name_bound(module, "open"):
+        return False
     if not isinstance(mode, ast.Constant) or not isinstance(mode.value, str):
         return False
     leaf = _path_leaf(path)
     if leaf is None:
+        return False
+    if not _safe_path_constants(path):
         return False
     lowered = leaf.lower()
     suffixes = (".pkl", ".pickle", ".dat", ".bin", ".marshal")
@@ -207,6 +252,46 @@ def _valid_open(node: ast.AST) -> bool:
         x in lowered[: -len(next(s for s in suffixes if lowered.endswith(s)))]
         for x in (".pth", ".py", ".so", ".pyd")
     )
+
+
+def _module_name_bound(module: ast.AST, name: str) -> bool:
+    for part in ast.walk(module):
+        if (
+            isinstance(part, ast.Name)
+            and part.id == name
+            and isinstance(part.ctx, (ast.Store, ast.Del))
+        ):
+            return True
+        if isinstance(part, ast.arg) and part.arg == name:
+            return True
+        if isinstance(part, (ast.Global, ast.Nonlocal)) and name in part.names:
+            return True
+        if (
+            isinstance(part, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+            and part.name == name
+        ):
+            return True
+        if isinstance(part, ast.alias) and (
+            part.asname == name or (part.asname is None and part.name == name)
+        ):
+            return True
+        if isinstance(part, ast.ExceptHandler) and part.name == name:
+            return True
+        if isinstance(part, ast.MatchAs) and part.name == name:
+            return True
+        if isinstance(part, ast.MatchStar) and part.name == name:
+            return True
+        if isinstance(part, ast.MatchMapping) and part.rest == name:
+            return True
+    return False
+
+
+def _safe_path_constants(node: ast.AST) -> bool:
+    for part in ast.walk(node):
+        if isinstance(part, ast.Constant) and isinstance(part.value, str):
+            if not all(_SAFE_SEGMENT.fullmatch(segment) for segment in part.value.split("/")):
+                return False
+    return True
 
 
 def _path_leaf(node: ast.AST | None) -> str | None:

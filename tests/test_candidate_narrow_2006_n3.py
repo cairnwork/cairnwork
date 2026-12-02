@@ -17,6 +17,8 @@ from test_candidate_narrow_1941_g5 import _cand, verdict
     ],
 )
 def test_n3_pass_literal_non_import_environment_key(stmt: str) -> None:
+    if stmt.startswith("monkeypatch."):
+        stmt = f"def test_x(monkeypatch):\n    {stmt}"
     assert verdict(_cand(stmt, "\n")) == "ACCEPTED"
 
 
@@ -95,7 +97,10 @@ def test_n3_pass_non_python_environment_key() -> None:
     ],
 )
 def test_n3_pass_allowlisted_environment_keys(key: str, method: str, args: str) -> None:
-    assert verdict(_cand(f'{method}("{key}"{args})', "\n")) == "ACCEPTED"
+    stmt = f'{method}("{key}"{args})'
+    if method.startswith("monkeypatch."):
+        stmt = f"def test_x(monkeypatch):\n    {stmt}"
+    assert verdict(_cand(stmt, "\n")) == "ACCEPTED"
 
 
 @pytest.mark.parametrize(
