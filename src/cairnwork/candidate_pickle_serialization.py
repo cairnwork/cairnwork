@@ -5,6 +5,8 @@ from __future__ import annotations
 import ast
 import re
 
+from cairnwork.candidate_import_version import os_references_allowed
+
 _MODULES = frozenset({"pickle", "marshal"})
 _SERIALIZERS = frozenset({"dump", "dumps"})
 _MARK = "_serializer_file"
@@ -14,7 +16,7 @@ _SAFE_SEGMENT = re.compile(r"[A-Za-z0-9_.-]+\Z")
 def mark_serializer_file(tree: ast.AST) -> bool:
     """Tag every node when the candidate holds a direct serializer call; a bare import of
     pickle/marshal is allowed only in such a file. Returns whether the file is marked."""
-    if not has_serializer_call(tree):
+    if not has_serializer_call(tree) or not os_references_allowed(tree):
         return False
     for part in ast.walk(tree):
         setattr(part, _MARK, True)

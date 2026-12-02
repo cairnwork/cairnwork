@@ -125,3 +125,30 @@ def test_round4_rebound_monkeypatch_and_os_are_refused(source: str) -> None:
 )
 def test_round4_safe_environment_shapes_remain_allowed(source: str) -> None:
     assert verdict(_cand(source, "\n")).startswith("ACCEPTED")
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'import pickle, os\nf = open("x.pkl", "wb")\npickle.dump(o, f)\nos.system("evil")',
+        'import pickle, io, os\npickle.dump(o, io.BytesIO())\nos.system("evil")',
+        'import pickle, os\nf = open("x.pkl", "wb")\npickle.dump(o, f)\nos.popen("evil")',
+        'import pickle, os\nf = open("x.pkl", "wb")\npickle.dump(o, f)\nos.execv("x", [])',
+        'import pickle, os\nf = open("x.pkl", "wb")\npickle.dump(o, f)\ngetattr(os, "system")',
+        'import pickle, os\nf = open("x.pkl", "wb")\npickle.dump(o, f)\nx = os',
+        'import pickle, os\nf = open("x.pkl", "wb")\npickle.dump(o, f)\nos.path.realpath("x")',
+        'import pickle, os\nf = open("x.pkl", "wb")\npickle.dump(o, f)\nx = os.environ["PATH"]',
+    ],
+    ids=[
+        "system-file-handle",
+        "system-bytesio",
+        "popen",
+        "execv",
+        "getattr",
+        "os-as-value",
+        "realpath",
+        "environ-read",
+    ],
+)
+def test_round4_os_escape_uses_are_refused(source: str) -> None:
+    assert verdict(_cand(source, "\n")).startswith("REFUSED")
