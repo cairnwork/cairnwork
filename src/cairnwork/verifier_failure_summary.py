@@ -13,7 +13,12 @@ from pathlib import Path
 
 from cairnwork.gitcmd import GitCommandError, run_git
 from cairnwork.node_file import file_part, name_part
-from cairnwork.reasons import _DELIMITERS, all_skipped, why_not_passed
+from cairnwork.reasons import (
+    _DELIMITERS,
+    all_skipped,
+    why_not_passed,
+    with_candidate_unusable_label,
+)
 from cairnwork.textclean import replace_hidden
 
 _SEP = "::"  # between the parts of a node id (node_file splits the file off, #1272)
@@ -172,3 +177,20 @@ def with_failure_detail(why, ctx, spec, verdict, log_path) -> str:
         )
     except (GitCommandError, OSError, AttributeError, TypeError, ValueError):
         return why
+
+
+def labelled_why(batch, reason, spec, verdict, log_path, returncode, timed_out):
+    """#2015: Add the observed unusable-candidate label to the detailed failure reason."""
+    why = with_failure_detail(reason, batch.ctx, spec, verdict, log_path)
+    if batch.label_candidate:
+        return with_candidate_unusable_label(
+            why,
+            batch.candidate_commit,
+            batch.ctx.base_commit,
+            returncode,
+            timed_out,
+            verdict.collect_errors,
+            verdict.outcomes,
+            verdict.collected,
+        )
+    return why

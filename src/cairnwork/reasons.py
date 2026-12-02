@@ -197,37 +197,28 @@ def plain_test_failure(sandboxed: bool, returncode, clean: bool, outcomes) -> bo
 
 
 def candidate_unusable_label(
-    candidate_commit, base_commit, returncode, timed_out, collect_errors
+    candidate_commit, base_commit, returncode, timed_out, collect_errors, outcomes, collected
 ) -> str:
-    """Display label for an unusable candidate run; a run on the base keeps its old wording."""
-    if candidate_commit == base_commit:
+    """Describe observed conditions that made a candidate run unusable."""
+    if not base_commit or candidate_commit == base_commit or "failed" in outcomes.values():
         return ""
-    if timed_out or collect_errors or returncode == 5:
-        return "candidate made the run unusable (no tests / collection error / timeout)"
-    return ""
+    causes = []
+    if timed_out:
+        causes.append("timeout")
+    if collect_errors:
+        causes.append("collection error")
+    if returncode == 5 and not outcomes and not collected:
+        causes.append("no tests")
+    return f"candidate run unusable ({', '.join(causes)})" if causes else ""
 
 
 def with_candidate_unusable_label(
-    why, candidate_commit, base_commit, returncode, timed_out, collect_errors
+    why, candidate_commit, base_commit, returncode, timed_out, collect_errors, outcomes, collected
 ):
     label = candidate_unusable_label(
-        candidate_commit, base_commit, returncode, timed_out, collect_errors
+        candidate_commit, base_commit, returncode, timed_out, collect_errors, outcomes, collected
     )
     return f"{label}; {why}" if label and why else label or why
-
-
-def labelled_why(reason, values, detailer):
-    """Add failure detail and an unusable-candidate label to a verifier's reason."""
-    ctx, verdict = values["ctx"], values["verdict"]
-    detailed = detailer(reason, ctx, values["spec"], verdict, values["log_path"])
-    return with_candidate_unusable_label(
-        detailed,
-        values["candidate_commit"],
-        ctx.base_commit,
-        values["returncode"],
-        values["timed_out"],
-        verdict.collect_errors,
-    )
 
 
 def _missing_modules(run, hidden=False) -> str:
