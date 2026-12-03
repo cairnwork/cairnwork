@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import subprocess
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -34,36 +35,38 @@ def _git(repo: Path, *args: str) -> str:
     return out.stdout.strip()
 
 
+@contextmanager
 def _build(base: dict[str, str], cand: dict[str, str], deleted: tuple[str, ...] = ()):
-    """Commit base then candidate; return (repo, base sha, candidate sha, changed paths)."""
-    repo = Path(tempfile.mkdtemp()).resolve()
-    _git(repo, "init", "-q")
-    shas = []
-    for files, gone in ((base, ()), (cand, deleted)):
-        for name, text in files.items():
-            (repo / name).parent.mkdir(parents=True, exist_ok=True)
-            (repo / name).write_text(text)
-        for name in gone:
-            (repo / name).unlink()
-        _git(repo, "add", "-A")
-        _git(repo, "commit", "-q", "-m", "x")
-        shas.append(_git(repo, "rev-parse", "HEAD"))
-    return repo, shas[0], shas[1], [*cand, *deleted]
+    """Commit base then candidate; yield the repo, SHAs and changed paths."""
+    with tempfile.TemporaryDirectory() as temp_dir:
+        repo = Path(temp_dir).resolve()
+        _git(repo, "init", "-q")
+        shas = []
+        for files, gone in ((base, ()), (cand, deleted)):
+            for name, text in files.items():
+                (repo / name).parent.mkdir(parents=True, exist_ok=True)
+                (repo / name).write_text(text)
+            for name in gone:
+                (repo / name).unlink()
+            _git(repo, "add", "-A")
+            _git(repo, "commit", "-q", "-m", "x")
+            shas.append(_git(repo, "rev-parse", "HEAD"))
+        yield repo, shas[0], shas[1], [*cand, *deleted]
 
 
 def _gate(base, cand, deleted=()) -> str:
-    repo, base_sha, cand_sha, changed = _build(base, cand, deleted)
-    try:
-        refuse_new_sys_path_mutation(repo, base_sha, cand_sha, changed, cand_sha)
-    except CandidateRejected as exc:
-        return f"REFUSED {exc}"
-    return "ACCEPTED"
+    with _build(base, cand, deleted) as (repo, base_sha, cand_sha, changed):
+        try:
+            refuse_new_sys_path_mutation(repo, base_sha, cand_sha, changed, cand_sha)
+        except CandidateRejected as exc:
+            return f"REFUSED {exc}"
+        return "ACCEPTED"
 
 
 def _shadow(base, cand, kinds) -> str | None:
     """The unit under change: which changed path ``find_shadow_file`` names, if any."""
-    repo, base_sha, cand_sha, _ = _build(base, cand)
-    return candidate_shadow.find_shadow_file(repo, cand_sha, cand_sha, kinds, base_sha)
+    with _build(base, cand) as (repo, base_sha, cand_sha, _):
+        return candidate_shadow.find_shadow_file(repo, cand_sha, cand_sha, kinds, base_sha)
 
 
 # --- SH2: the package and its same-named member are one name, not two ---------------------------
