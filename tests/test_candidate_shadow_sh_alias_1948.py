@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import subprocess
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -54,36 +55,42 @@ def _commit(repo: Path, files: dict[str, str]) -> str:
     return _git(repo, "rev-parse", "HEAD")
 
 
+@contextmanager
 def _run(pkg: str, member: str, extra: dict[str, str], hidden: dict[str, str], fix: str):
     """Commit the base (package, member, one test, ``extra``), the candidate (a one-line MODIFY of
-    the member) and, when ``hidden`` is given, a test commit on top. Returns the repo, the three
+    the member) and, when ``hidden`` is given, a test commit on top. Yields the repo, the three
     ids and the member path."""
-    repo = Path(tempfile.mkdtemp()).resolve()
-    _git(repo, "init", "-q")
-    path = f"{pkg}/{member}.py"
-    base = {f"{pkg}/__init__.py": "", path: NOTE, "tests/test_x.py": _TESTS[pkg], **extra}
-    base_sha = _commit(
-        repo, {k.replace("{D}", pkg): v.replace("{D}", pkg) for k, v in base.items()}
-    )
-    cand_sha = _commit(repo, {path: fix})
-    test_sha = (
-        _commit(repo, {k: v.replace("{D}", pkg) for k, v in hidden.items()}) if hidden else cand_sha
-    )
-    return repo, base_sha, cand_sha, test_sha, path
+    with tempfile.TemporaryDirectory() as temp_dir:
+        repo = Path(temp_dir).resolve()
+        _git(repo, "init", "-q")
+        path = f"{pkg}/{member}.py"
+        base = {f"{pkg}/__init__.py": "", path: NOTE, "tests/test_x.py": _TESTS[pkg], **extra}
+        base_sha = _commit(
+            repo, {k.replace("{D}", pkg): v.replace("{D}", pkg) for k, v in base.items()}
+        )
+        cand_sha = _commit(repo, {path: fix})
+        test_sha = (
+            _commit(repo, {k: v.replace("{D}", pkg) for k, v in hidden.items()})
+            if hidden
+            else cand_sha
+        )
+        yield repo, base_sha, cand_sha, test_sha, path
 
 
 def _named(pkg: str, member: str, extra, hidden, fix: str = NOTE_FIXED) -> str | None:
-    repo, base_sha, cand_sha, test_sha, path = _run(pkg, member, extra, hidden, fix)
-    return candidate_shadow.find_shadow_file(repo, cand_sha, test_sha, {path: "MODIFY"}, base_sha)
+    with _run(pkg, member, extra, hidden, fix) as (repo, base_sha, cand_sha, test_sha, path):
+        return candidate_shadow.find_shadow_file(
+            repo, cand_sha, test_sha, {path: "MODIFY"}, base_sha
+        )
 
 
 def _gate(pkg: str, member: str, extra, hidden, fix: str = NOTE_FIXED) -> str:
-    repo, base_sha, cand_sha, test_sha, path = _run(pkg, member, extra, hidden, fix)
-    try:
-        refuse_new_sys_path_mutation(repo, base_sha, cand_sha, [path], test_sha)
-    except CandidateRejected as exc:
-        return f"REFUSED {exc}"
-    return "ACCEPTED"
+    with _run(pkg, member, extra, hidden, fix) as (repo, base_sha, cand_sha, test_sha, path):
+        try:
+            refuse_new_sys_path_mutation(repo, base_sha, cand_sha, [path], test_sha)
+        except CandidateRejected as exc:
+            return f"REFUSED {exc}"
+        return "ACCEPTED"
 
 
 def _conftest(text: str):
@@ -239,14 +246,14 @@ def test_write_then_import_shapes_are_not_exempt(name: str) -> None:
 
 
 def test_candidate_sibling_write_is_not_exempt() -> None:
-    repo, base_sha, cand_sha, test_sha, path = _run("mypkg", "mypkg", {}, {}, NOTE_FIXED)
-    sibling = "mypkg/util.py"
-    _write(repo, {sibling: WRITE_SHAPES["write_then_import"].replace("{D}", "mypkg")})
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-q", "-m", "sibling write")
-    cand_sha = _git(repo, "rev-parse", "HEAD")
-    with pytest.raises(CandidateRejected):
-        refuse_new_sys_path_mutation(repo, base_sha, cand_sha, [path, sibling], cand_sha)
+    with _run("mypkg", "mypkg", {}, {}, NOTE_FIXED) as (repo, base_sha, cand_sha, test_sha, path):
+        sibling = "mypkg/util.py"
+        _write(repo, {sibling: WRITE_SHAPES["write_then_import"].replace("{D}", "mypkg")})
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "-m", "sibling write")
+        cand_sha = _git(repo, "rev-parse", "HEAD")
+        with pytest.raises(CandidateRejected):
+            refuse_new_sys_path_mutation(repo, base_sha, cand_sha, [path, sibling], cand_sha)
 
 
 @pytest.mark.parametrize("name", list(SHAPES))

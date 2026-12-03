@@ -143,11 +143,11 @@ def _moved(name: str, pkg: str, member: str, fix: str):
 def test_a_changed_input_of_an_untouched_path_write_keeps_the_member_a_shadow(name, member) -> None:
     pkg = "mypkg" if member == "mypkg" else "pkg"
     base, cand = _moved(name, pkg, member, NOTE_FIXED)
-    repo, base_sha, cand_sha, changed = _build(base, cand)
-    kinds = {p: "MODIFY" if p in base else "ADD" for p in changed}
-    named = candidate_shadow.find_shadow_file(repo, cand_sha, cand_sha, kinds, base_sha)
-    assert named is not None
-    assert _gate(base, cand).startswith("REFUSED")
+    with _build(base, cand) as (repo, base_sha, cand_sha, changed):
+        kinds = {p: "MODIFY" if p in base else "ADD" for p in changed}
+        named = candidate_shadow.find_shadow_file(repo, cand_sha, cand_sha, kinds, base_sha)
+        assert named is not None
+        assert _gate(base, cand).startswith("REFUSED")
 
 
 @pytest.mark.parametrize("path", ["pkg/Types.py", "pkg/TYPES.py"])
