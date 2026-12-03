@@ -256,47 +256,5 @@ def _scope_names(scope: ast.AST) -> tuple[set[str], set[str], set[str]]:
         def visit_Nonlocal(self, node: ast.Nonlocal) -> None:
             nonlocals_.update(node.names)
 
-        def visit_Name(self, node: ast.Name) -> None:
-            if isinstance(node.ctx, (ast.Store, ast.Del)):
-                bindings.add(node.id)
-
-        def visit_arg(self, node: ast.arg) -> None:
-            bindings.add(node.arg)
-
-        def visit_alias(self, node: ast.alias) -> None:
-            bindings.add(node.asname or node.name.split(".")[0])
-
-        def visit_ExceptHandler(self, node: ast.ExceptHandler) -> None:
-            if node.name:
-                bindings.add(node.name)
-            self.generic_visit(node)
-
-        def visit_MatchAs(self, node: ast.MatchAs) -> None:
-            if node.name:
-                bindings.add(node.name)
-            self.generic_visit(node)
-
-        def visit_MatchStar(self, node: ast.MatchStar) -> None:
-            if node.name:
-                bindings.add(node.name)
-
-        def visit_MatchMapping(self, node: ast.MatchMapping) -> None:
-            if node.rest:
-                bindings.add(node.rest)
-            self.generic_visit(node)
-
     ScopeVisitor().visit(scope)
-    bindings.update(_scope_argument_names(scope))
     return bindings, globals_, nonlocals_
-
-
-def _scope_argument_names(scope: ast.AST) -> set[str]:
-    if not isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
-        return set()
-    args = scope.args
-    names = {arg.arg for arg in [*args.posonlyargs, *args.args, *args.kwonlyargs]}
-    if args.vararg:
-        names.add(args.vararg.arg)
-    if args.kwarg:
-        names.add(args.kwarg.arg)
-    return names
