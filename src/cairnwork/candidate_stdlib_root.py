@@ -168,6 +168,7 @@ def refuse_stdlib_named_adds(
                 any(e.path == path and e.change_type == "ADD" for e in entries)
                 and (launcher or _name_is_imported(path, imported, tree))
             )
+            or (launcher and any(e.path == path and e.change_type == "MODIFY" for e in entries))
         ):
             raise CandidateRejected(
                 "CANDIDATE_SYS_PATH_MUTATION",
