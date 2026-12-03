@@ -151,9 +151,9 @@ def _is_shadow(
 ) -> bool:
     """Whether one changed path can shadow an imported module (#1065, #1148).
 
-    ``quiet``: the change set and the whole tree hold no path write or import-root setting (#1948),
-    so a modified member of a regular package that only repeats a standard-library name or its
-    own package's name is not a shadow."""
+    ``quiet``: the changed Python files add no path signal and the tree satisfies the verifier's
+    pinned read-surface floor (#1948/#2000), so a modified member of a regular package that only
+    repeats a standard-library name or its own package's name is not a shadow."""
     depth = path.count("/") - (
         path.casefold().endswith("/__init__.py") or path.casefold() == "__init__.py"
     )

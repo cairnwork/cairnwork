@@ -134,8 +134,20 @@ def verdict(extra: Mapping[str, str | Link]) -> str:
         ),
     ],
 )
-def test_strict_quiet_tree_refuses(extra: Mapping[str, str | Link]) -> None:
-    assert verdict(extra).startswith("REFUSED")
+def test_read_surface_floor_refuses_only_loaded_or_redirecting_shapes(
+    extra: Mapping[str, str | Link],
+) -> None:
+    """Python-loadable metadata/symlinks stay refused; other listed files are unread by pytest."""
+    unsafe = any(
+        isinstance(value, Link)
+        or any(
+            segment.endswith((".egg-info", ".dist-info", ".egg-link"))
+            for segment in path.split("/")
+        )
+        for path, value in extra.items()
+    )
+    result = verdict(extra)
+    assert result.startswith("REFUSED") if unsafe else result == "ACCEPTED"
 
 
 @pytest.mark.parametrize(

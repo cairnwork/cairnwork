@@ -1,4 +1,4 @@
-"""Ancestor pytest discovery must disable the #1941 quiet-tree exemption (#2000)."""
+"""Verifier rootdir/confcutdir and private ini isolate the tree from ancestor setup (#2000)."""
 
 from __future__ import annotations
 
@@ -37,26 +37,28 @@ ATTACK_SHAPES = (
 
 @pytest.mark.parametrize("distance", [1, 2], ids=["parent", "grandparent"])
 @pytest.mark.parametrize("name", ANCESTOR_FILES)
-def test_ancestor_file_presence_disables_quiet_tree(
+def test_ancestor_files_outside_verifier_read_surface_keep_quiet_tree(
     tmp_path: Path, distance: int, name: str
 ) -> None:
+    """Only the ancestor file named by `name` differs; rootdir/confcutdir keep pytest inside."""
     repo = _repo_path(tmp_path, distance)
-    _assert_refused_at(repo, tmp_path, distance, (name, ""))
+    _assert_accepted_at(repo, distance, (name, ""))
 
 
 @pytest.mark.parametrize("distance", [1, 2], ids=["parent", "grandparent"])
 @pytest.mark.parametrize("path,content", ATTACK_SHAPES)
-def test_ancestor_tox_attack_shapes_disable_quiet_tree(
+def test_ancestor_tox_files_outside_verifier_read_surface_keep_quiet_tree(
     tmp_path: Path, distance: int, path: str, content: str
 ) -> None:
+    """Only the ancestor tox.ini or tox.toml named by `path` differs."""
     repo = _repo_path(tmp_path, distance)
-    _assert_refused_at(repo, tmp_path, distance, (path, content))
+    _assert_accepted_at(repo, distance, (path, content))
 
 
 @pytest.mark.parametrize("distance", [1, 2], ids=["parent", "grandparent"])
-def test_ancestor_conftest_disables_quiet_tree(tmp_path: Path, distance: int) -> None:
+def test_ancestor_conftest_is_outside_confcutdir(tmp_path: Path, distance: int) -> None:
     repo = _repo_path(tmp_path, distance)
-    _assert_refused_at(repo, tmp_path, distance, ("conftest.py", "pytest_plugins = ['evil']\n"))
+    _assert_accepted_at(repo, distance, ("conftest.py", "pytest_plugins = ['evil']\n"))
 
 
 def test_no_ancestor_pytest_setup_keeps_quiet_tree(tmp_path: Path) -> None:
@@ -85,16 +87,14 @@ def _repo_path(tmp_path: Path, distance: int) -> Path:
     return stable_root / tmp_path.name / "one" / "two" / "repo"
 
 
-def _assert_refused_at(
-    repo: Path, tmp_path: Path, distance: int, ancestor_file: tuple[str, str]
-) -> None:
-    # The repo is nested directly under the selected ancestor depth so discovery is realistic.
+def _assert_accepted_at(repo: Path, distance: int, ancestor_file: tuple[str, str]) -> None:
+    """The only extra file is above rootdir; private -c and confcutdir prevent pytest reading it."""
     ancestor = repo.parents[distance - 1]
     target = ancestor / ancestor_file[0]
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(ancestor_file[1])
     try:
-        assert _tree_verdict_at(repo, None).startswith("REFUSED")
+        assert _tree_verdict_at(repo, None) == "ACCEPTED"
     finally:
         shutil.rmtree(repo.parents[3], ignore_errors=True)
 

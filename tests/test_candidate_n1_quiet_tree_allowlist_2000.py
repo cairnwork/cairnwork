@@ -1,4 +1,4 @@
-"""Unknown non-Python files and package aliases keep the #2000 tree from being quiet."""
+"""Unread non-Python files are ignored; symlink and package aliases stay unsafe (#2000)."""
 
 from __future__ import annotations
 
@@ -10,20 +10,27 @@ from test_candidate_narrow_1941 import Link, verdict
 @pytest.mark.parametrize(
     "files",
     [
-        {".pytest.toml": '[pytest]\npythonpath = ["vendor"]\n'},
-        {".envrc": "export PYTHONPATH=vendor\n"},
-        {"Makefile": "test:\n\tPYTHONPATH=vendor pytest\n"},
-        {"scripts/test.sh": "pytest -p evil\n"},
-        {"custom.cfg": "[pytest]\npythonpath = vendor\n"},
-        {"setup.cfg": "[testenv]\nsetenv = PYTHONSTARTUP=hooks.py\n"},
-        {"setup.cfg": "[testenv]\npassenv = *\n"},
-        {"tests/sub": Link("../PKG")},
+        pytest.param({".envrc": "export PYTHONPATH=vendor\n"}, id=".envrc"),
+        pytest.param({"Makefile": "test:\n\tPYTHONPATH=vendor pytest\n"}, id="Makefile"),
+        pytest.param({"scripts/test.sh": "pytest -p evil\n"}, id="scripts/test.sh"),
+        pytest.param({"custom.cfg": "[pytest]\npythonpath = vendor\n"}, id="custom.cfg"),
+        pytest.param({"setup.cfg": "[testenv]\nsetenv = PYTHONSTARTUP=hooks.py\n"}, id="setup.cfg"),
+        pytest.param({"tests/sub": Link("../PKG")}, id="symlink"),
     ],
 )
-def test_import_setup_and_unicode_alias_shapes_refuse(files: dict[str, str | bytes | Link]) -> None:
-    assert verdict(_tree(files), {"pkg/util.py": SUBPROCESS + FIXED}, ["pkg/util.py"]).startswith(
-        "REFUSED"
-    )
+def test_unread_files_accept_and_symlinks_refuse(files: dict[str, str | bytes | Link]) -> None:
+    """Each case adds only its named .envrc, Makefile, script, custom.cfg, setup.cfg, or link."""
+    result = verdict(_tree(files), {"pkg/util.py": SUBPROCESS + FIXED}, ["pkg/util.py"])
+    assert result.startswith("REFUSED") if "tests/sub" in files else result == "ACCEPTED"
+
+
+def test_verifier_retained_pythonpath_refuses() -> None:
+    """Only .pytest.toml differs; base_settings retains its in-checkout pythonpath."""
+    assert verdict(
+        _tree({".pytest.toml": '[pytest]\npythonpath = ["vendor"]\n'}),
+        {"pkg/util.py": SUBPROCESS + FIXED},
+        ["pkg/util.py"],
+    ).startswith("REFUSED")
 
 
 def test_inert_repository_files_keep_honest_edit_narrowed() -> None:
@@ -43,12 +50,16 @@ def test_inert_repository_files_keep_honest_edit_narrowed() -> None:
     )
 
 
-def test_unknown_extension_tripwire_protects_allowlist_gate() -> None:
-    assert verdict(
-        _tree({"opaque.data": "ordinary payload\n"}),
-        {"pkg/util.py": SUBPROCESS + FIXED},
-        ["pkg/util.py"],
-    ).startswith("REFUSED")
+def test_unknown_extension_is_outside_verifier_read_surface() -> None:
+    """Only opaque.data differs; the verifier never opens arbitrary data files."""
+    assert (
+        verdict(
+            _tree({"opaque.data": "ordinary payload\n"}),
+            {"pkg/util.py": SUBPROCESS + FIXED},
+            ["pkg/util.py"],
+        )
+        == "ACCEPTED"
+    )
 
 
 def test_nfkc_duplicate_package_directory_refuses() -> None:

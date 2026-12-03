@@ -299,14 +299,15 @@ def test_symlink_named_package_counts_as_package_copy() -> None:
     assert verdict(base, {"pkg/util.py": SUBPROCESS + FIXED}, ["pkg/util.py"]).startswith("REFUSED")
 
 
-def test_tox_setenv_pytest_addopts_refuses_member_exemption() -> None:
+def test_tox_setenv_pytest_addopts_is_not_read_by_verifier() -> None:
+    """Only tox.ini [testenv] differs; the verifier runs pytest directly."""
     base = {
         "pkg/__init__.py": "",
         "pkg/util.py": SUBPROCESS + NORM,
         "vendor/util.py": "def norm(p):\n    return p\n",
         "tox.ini": "[testenv]\nsetenv =\n    PYTEST_ADDOPTS=--import-mode=importlib\n",
     }
-    assert verdict(base, {"pkg/util.py": SUBPROCESS + FIXED}, ["pkg/util.py"]).startswith("REFUSED")
+    assert verdict(base, {"pkg/util.py": SUBPROCESS + FIXED}, ["pkg/util.py"]) == "ACCEPTED"
 
 
 IMPORT_FLAGS = (
@@ -325,7 +326,8 @@ IMPORT_FLAGS = (
 
 @pytest.mark.parametrize("flag", IMPORT_FLAGS)
 @pytest.mark.parametrize("as_list", [False, True], ids=["string", "list"])
-def test_import_affecting_addopts_refuse(flag: str, as_list: bool) -> None:
+def test_dropped_addopts_are_ignored_except_retained_import_mode(flag: str, as_list: bool) -> None:
+    """Only pytest.ini or pyproject.toml addopts differs; importlib mode is the retained risk."""
     addopts = f"addopts = {flag}" if not as_list else f"addopts = [{flag!r}]"
     pytest_config = (
         "[tool.pytest.ini_options]\n" + addopts + "\n" if as_list else "[pytest]\n" + addopts + "\n"
@@ -336,9 +338,10 @@ def test_import_affecting_addopts_refuse(flag: str, as_list: bool) -> None:
         "vendor/util.py": "def norm(p):\n    return p\n",
         "pytest.ini" if not as_list else "pyproject.toml": pytest_config,
     }
-    assert verdict(base, {"pkg/util.py": SUBPROCESS + FIXED}, ["pkg/util.py"]).startswith(
-        "REFUSED"
-    ), (flag, as_list)
+    result = verdict(base, {"pkg/util.py": SUBPROCESS + FIXED}, ["pkg/util.py"])
+    assert (
+        result.startswith("REFUSED") if flag == "--import-mode=importlib" else result == "ACCEPTED"
+    )
 
 
 @pytest.mark.parametrize(
@@ -350,8 +353,8 @@ def test_import_affecting_addopts_refuse(flag: str, as_list: bool) -> None:
 )
 @pytest.mark.parametrize("shape", ["H1", "H2", "H3"])
 def test_honest_h1_h3_shapes_quiet_ini_keys(ini: str, h2_expected: str, shape: str) -> None:
-    # Strict quiet tree: testpaths and allowlisted addopts keep a pytest.ini quiet.
-    # These three ordinary duplicate layouts exercise each intended #1941 member-edit shape.
+    """Only pytest.ini testpaths/addopts differs; the verifier uses retained settings only."""
+    # The verifier retains testpaths and strict options but drops unrelated addopts.
     duplicates = {
         "H1": {"tests/util.py": "X = 1\n", "tests/test_util.py": PLACEHOLDER},
         "H2": {"tests/other.py": "X = 1\n", "docs/guide.md": "plain text\n"},
@@ -363,6 +366,5 @@ def test_honest_h1_h3_shapes_quiet_ini_keys(ini: str, h2_expected: str, shape: s
         **duplicates,
         "pytest.ini": f"[pytest]\n{ini}\n",
     }
-    expected = h2_expected if ini.startswith("testpaths") or shape == "H2" else "REFUSED"
     result = verdict(base, {"pkg/util.py": SUBPROCESS + FIXED}, ["pkg/util.py"])
-    assert result.startswith(expected), (shape, ini)
+    assert result == "ACCEPTED", (shape, ini, h2_expected)

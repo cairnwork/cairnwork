@@ -45,8 +45,9 @@ def _check(config: dict[str, str | bytes | Link]) -> str:
         "@args.txt",
     ],
 )
-def test_argparse_alias_clusters_and_argfiles_refuse(addopts: str) -> None:
-    assert _check({"pytest.ini": f"[pytest]\naddopts = {addopts}\n"}).startswith("REFUSED")
+def test_dropped_addopts_are_outside_verifier_read_surface(addopts: str) -> None:
+    """Only pytest.ini addopts differs; the verifier drops these options from its private ini."""
+    assert _check({"pytest.ini": f"[pytest]\naddopts = {addopts}\n"}) == "ACCEPTED"
 
 
 @pytest.mark.parametrize(
@@ -64,8 +65,9 @@ def test_argparse_alias_clusters_and_argfiles_refuse(addopts: str) -> None:
         ("tox.ini", "[testenv]\ncommands = pytest -o addopts=-q\n"),
     ],
 )
-def test_unsupported_or_indirect_pytest_configuration_refuses(path: str, content: str) -> None:
-    assert _check({path: content}).startswith("REFUSED"), (path, content)
+def test_unread_tox_and_dropped_configs_are_accepted(path: str, content: str) -> None:
+    """Only the named pytest.toml, .pytest.ini, tox.toml, pyproject, or tox.ini differs."""
+    assert _check({path: content}) == "ACCEPTED", (path, content)
 
 
 @pytest.mark.parametrize(
@@ -88,15 +90,17 @@ def test_unsupported_or_indirect_pytest_configuration_refuses(path: str, content
         ("ci/workflow.yaml", "run: pytest --${{ env.A }}-mode=importlib\n"),
     ],
 )
-def test_non_python_text_tripwire_covers_every_tree_location(path: str, content: str) -> None:
-    assert _check({path: content}).startswith("REFUSED"), path
+def test_non_python_runner_text_is_outside_verifier_read_surface(path: str, content: str) -> None:
+    """Only the named .envrc, make/workflow/script, runner, or text data file differs."""
+    assert _check({path: content}) == "ACCEPTED", path
 
 
-def test_large_non_python_file_refuses() -> None:
-    assert _check({"data.bin": b"x" * 1_000_001}).startswith("REFUSED")
+def test_large_non_python_file_is_outside_verifier_read_surface() -> None:
+    """Only data.bin differs; the verifier does not open arbitrary data files."""
+    assert _check({"data.bin": b"x" * 1_000_001}) == "ACCEPTED"
 
 
-def test_tox_split_environment_setting_key_refuses() -> None:
+def test_unparseable_tox_config_refuses() -> None:
     tox = "[testenv]\nset\n    env = PYTEST_ADDOPTS=--import-mode=importlib\n"
     assert _check({"tox.ini": tox}).startswith("REFUSED")
 
@@ -129,11 +133,17 @@ def test_tox_split_environment_setting_key_refuses() -> None:
         ),
     ],
 )
-def test_pytest_config_only_allows_testpaths(
+def test_pytest_config_refuses_only_retained_pythonpath(
     key: str, value: str, path: str, section: str, render
 ) -> None:
+    """Each case changes only `path`/`key`; retained pythonpath is the only setting that refuses."""
     content = f"[{section}]\n{render(key, value)}\n"
-    assert _check({path: content}).startswith("REFUSED"), (path, key)
+    result = _check({path: content})
+    retained_pythonpath = key == "pythonpath" and not (path == "setup.cfg" and section == "pytest")
+    assert result.startswith("REFUSED") if retained_pythonpath else result == "ACCEPTED", (
+        path,
+        key,
+    )
 
 
 @pytest.mark.parametrize(
@@ -146,8 +156,9 @@ def test_pytest_config_only_allows_testpaths(
         ("README", "pytest_plugins = ['vendor.plugin']\n"),
     ],
 )
-def test_inert_names_still_check_content(name: str, body: str) -> None:
-    assert _check({name: body}).startswith("REFUSED"), name
+def test_inert_file_content_is_not_read_by_verifier(name: str, body: str) -> None:
+    """Only the named LICENSE/README file differs; pytest does not read those contents."""
+    assert _check({name: body}) == "ACCEPTED", name
 
 
 def test_testpaths_remains_allowlisted_for_r5() -> None:
@@ -167,7 +178,9 @@ def test_testpaths_remains_allowlisted_for_r5() -> None:
     "key,value", [("addopts", "-q"), ("python_files", "evil_*.py"), ("pythonpath", "vendor")]
 )
 def test_setup_cfg_pytest_section_refuses_unsafe_keys(key: str, value: str) -> None:
-    assert _check({"setup.cfg": f"[pytest]\n{key} = {value}\n"}).startswith("REFUSED"), key
+    """Only setup.cfg [pytest] differs; the verifier reads [tool:pytest], not this section."""
+    result = _check({"setup.cfg": f"[pytest]\n{key} = {value}\n"})
+    assert result == "ACCEPTED", key
 
 
 def test_casefolded_directory_copy_blocks_quiet_exemption() -> None:
@@ -185,6 +198,7 @@ def test_casefolded_directory_copy_blocks_quiet_exemption() -> None:
 )
 @pytest.mark.parametrize("shape", ["H1", "H2", "H3"])
 def test_honest_h1_h3_allowlisted_options_still_accept(addopts: str, shape: str) -> None:
+    """Only pytest.ini addopts differs; unrelated addopts are dropped by the verifier."""
     extras = {
         "H1": {"tests/util.py": "X = 1\n", "tests/test_util.py": "def test_x(): pass\n"},
         "H2": {"tests/other.py": "X = 1\n", "docs/guide.md": "plain text\n"},
@@ -196,7 +210,9 @@ def test_honest_h1_h3_allowlisted_options_still_accept(addopts: str, shape: str)
         **extras,
         "pytest.ini": f"[pytest]\naddopts = {addopts}\n",
     }
-    expected = "ACCEPTED" if shape == "H2" else "REFUSED"
-    assert verdict(
-        base, {"pkg/util.py": SUBPROCESS + FIXED}, ["pkg/util.py"], {"tests/test_n.py": TEST}
-    ).startswith(expected)
+    assert (
+        verdict(
+            base, {"pkg/util.py": SUBPROCESS + FIXED}, ["pkg/util.py"], {"tests/test_n.py": TEST}
+        )
+        == "ACCEPTED"
+    )
