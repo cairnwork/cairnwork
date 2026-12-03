@@ -35,6 +35,7 @@ import tomllib
 import unicodedata
 from collections.abc import Iterable
 
+from cairnwork.candidate_doctest_signal import doctest_enabled
 from cairnwork.candidate_path_write import writes_import_path
 from cairnwork.candidate_shadow import _ALWAYS_SHADOW, _read_source_blobs, _source_batches
 from cairnwork.candidate_stdlib_imports import imports_and_launchers, pytest_unknown_launcher
@@ -137,7 +138,8 @@ def refuse_stdlib_named_adds(
         else:
             roots |= previous_roots
             roots = with_symlink_aliases(repo, candidate, roots, entries)  # #1996
-        loose = roots is None or _startup_or_path_signal(repo, tree)
+        doctest = doctest_enabled(repo, candidate, tree)
+        loose = roots is None or _startup_or_path_signal(repo, tree) or doctest
         imported, launcher = imports_and_launchers(repo, (candidate, test_commit))
         launcher |= pytest_unknown_launcher(repo, candidate, tree)
     except (GitCommandError, OSError, ValueError, UnicodeError, MemoryError, RecursionError):

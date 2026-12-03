@@ -17,6 +17,11 @@ from cairnwork.pytest_config_files import _CANDIDATES
 from cairnwork.test_commit_paths import _keys
 
 _CONFIGS = frozenset(name for name, _, _ in _CANDIDATES)
+_CONFTEST_DOCTEST = re.compile(
+    rb"doctest[-_]?modules|doctest[-_]?glob|DoctestModule|DoctestTextfile|_pytest\.doctest"
+    rb"|pytest_collect_file|pytest_collect_directory|pytest_pycollect_makemodule",
+    re.IGNORECASE,
+)
 
 
 def imports_and_launchers(repo, commits: Iterable[str | None]) -> tuple[dict[str, set[str]], bool]:
