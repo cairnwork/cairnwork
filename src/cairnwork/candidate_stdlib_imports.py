@@ -102,7 +102,7 @@ def _has_doctest_addopts(addopts: object) -> bool:
     elif not isinstance(addopts, str):
         return bool(addopts)
     return bool(
-        re.search(r"(?:^|\s)--doctest-(?:glob|modules)(?=$|=|\s)|\bdoctest_glob\s*=", addopts)
+        re.search(r"--doctest-(?:glob|modules)(?![\w-])|\bdoctest_glob\s*=", addopts)
     )
 
 

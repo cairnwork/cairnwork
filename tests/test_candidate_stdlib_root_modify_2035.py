@@ -23,6 +23,10 @@ from tests.test_candidate_stdlib_root_1829 import BODY, _gate
         pytest.param(
             "pytest.toml", '[pytest]\naddopts = ["--doctest-modules"]', id="pytest-toml-list"
         ),
+        pytest.param(
+            "pytest.ini", "[pytest]\naddopts = '--doctest-glob=*.txt'", id="ini-quoted-glob"
+        ),
+        pytest.param("pytest.ini", "[pytest]\naddopts = -q '--doctest-modules'", id="ini-quoted"),
     ],
 )
 def test_doctest_addopts_shapes_refuse_stdlib_member(tmp_path, config, addopts):
