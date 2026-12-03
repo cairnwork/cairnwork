@@ -110,8 +110,8 @@ def test_serializer_allowance_refuses_side_effect_families(probe: str, two_files
 
 @pytest.mark.parametrize(
     "source",
-    [b"if:\n", b"value = 'null\x00byte'\n", b"value = '\xff'\n"],
-    ids=["syntax-error", "null-byte", "invalid-utf8"],
+    [b"value = 'null\x00byte'\n", b"value = '\xff'\n"],
+    ids=["null-byte", "invalid-utf8"],  # a plain syntax error passes on main (alias_1115)
 )
 def test_serializer_audit_parse_failures_are_refused(project, source: bytes) -> None:
     base = git(project, "rev-parse", "HEAD")

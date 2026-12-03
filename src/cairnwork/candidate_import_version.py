@@ -267,11 +267,28 @@ def inert_text(node: ast.AST) -> bool:
         and ">>>" not in value.value
     ):
         return False
+    if _contains_document_code(value.value):
+        return False
     try:
         body = ast.parse(value.value).body
     except (SyntaxError, ValueError):
         return True
     return all(isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant) for s in body)
+
+
+def _contains_document_code(text: str) -> bool:
+    """Fenced or indented examples remain executable text even when their prose is not Python."""
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped.startswith("```") or stripped.startswith((".. code-block::", ".. code::")):
+            return True
+        if stripped == "::" and any(
+            following.startswith((" ", "\t")) and following.strip()
+            for following in lines[index + 1 :]
+        ):
+            return True
+    return False
 
 
 def without_docstring(node: ast.AST) -> ast.AST:

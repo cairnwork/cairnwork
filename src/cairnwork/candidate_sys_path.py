@@ -41,6 +41,7 @@ import ast
 import re
 import subprocess
 from collections.abc import Iterable
+from contextvars import ContextVar
 from pathlib import Path
 
 from cairnwork import candidate_pickle_serialization as _pickle
@@ -49,7 +50,7 @@ from cairnwork.candidate_alias import (
     frozen_search_path_change,
     runtime_shadow_added,
 )
-from cairnwork.candidate_docstring import tree_reads_docstrings
+from cairnwork.candidate_docstring import changed_files_may_add_docstrings, tree_reads_docstrings
 from cairnwork.candidate_serialization_effects import has_side_effect_surface
 from cairnwork.candidate_shadow import find_shadow_file
 from cairnwork.candidate_statements import (
@@ -99,6 +100,7 @@ _MACHINERY_WORDS = (
     + tuple(word.encode() for word in (*sorted(DYNAMIC_NAMES), *sorted(DYNAMIC_ATTRS)))
     + _EMBEDDED_WORDS
 )
+_DOCS_READ: ContextVar[bool] = ContextVar("candidate_docs_read", default=True)
 
 # Literal attribute names that can expose import machinery, execute code, intercept runtime
 # behavior, or mutate containers holding that machinery. Container mutators reached through
@@ -184,32 +186,43 @@ def refuse_new_sys_path_mutation(
             repo, candidate, [e.path for e in changes.entries if e.change_type in _OWN_KINDS]
         )
         trees = [candidate, *([test_commit] if test_commit else [])]
-        docs_read = bool(changed) and tree_reads_docstrings(repo, trees)
+        docs_read = (
+            bool(changed)
+            and changed_files_may_add_docstrings(repo, base, candidate, changed)
+            and tree_reads_docstrings(repo, trees)
+        )
         _refuse_serializer_side_effects(repo, candidate, changed)
-        for path in changed:
-            signal = path.endswith(".py") and _blob_signal(
-                repo, base, candidate, path, changed, shadowed, docs_read
-            )
-            if signal:  # a base signal is no exemption: it may be a comment next to a redirect
-                if signal == _MACHINERY:  # an in-process swap needs no file (#303 SWAP, finders)
-                    raise CandidateRejected(
-                        "CANDIDATE_SYS_PATH_MUTATION",
-                        f"{path!r}: edits the import machinery in-process (sys.modules, finders, "
-                        "importlib, __import__, runpy or pytest_plugins)",
+        docs_token = _DOCS_READ.set(docs_read)
+        try:
+            for path in changed:
+                signal = path.endswith(".py") and _blob_signal(
+                    repo, base, candidate, path, changed, shadowed
+                )
+                if signal:  # a base signal is no exemption: it may be a comment next to a redirect
+                    if signal == _MACHINERY:  # an in-process swap needs no file
+                        raise CandidateRejected(
+                            "CANDIDATE_SYS_PATH_MUTATION",
+                            f"{path!r}: edits the import machinery in-process "
+                            "(sys.modules, finders, "
+                            "importlib, __import__, runpy or pytest_plugins)",
+                        )
+                    if signal == _RUNTIME:
+                        raise CandidateRejected(
+                            "CANDIDATE_SYS_PATH_MUTATION",
+                            f"{path!r}: writes a file and edits the import path in the same change "
+                            "(a shadow module can be created at run time)",
+                        )
+                    shadow = find_shadow_file(
+                        repo, candidate, test_commit, changed, base_commit=base
                     )
-                if signal == _RUNTIME:
-                    raise CandidateRejected(
-                        "CANDIDATE_SYS_PATH_MUTATION",
-                        f"{path!r}: writes a file and edits the import path in the same change "
-                        "(a shadow module can be created at run time)",
-                    )
-                shadow = find_shadow_file(repo, candidate, test_commit, changed, base_commit=base)
-                if shadow:
-                    raise CandidateRejected(
-                        "CANDIDATE_SYS_PATH_MUTATION",
-                        f"{path!r}: has a source-visible sys.path/import-machinery signal; "
-                        f"{shadow!r} can shadow an imported module",
-                    )
+                    if shadow:
+                        raise CandidateRejected(
+                            "CANDIDATE_SYS_PATH_MUTATION",
+                            f"{path!r}: has a source-visible sys.path/import-machinery signal; "
+                            f"{shadow!r} can shadow an imported module",
+                        )
+        finally:
+            _DOCS_READ.reset(docs_token)
         # a new standard-library-named file needs no signal to shadow (#1829); checked last so
         # the signal rules above keep their own messages
         refuse_stdlib_named_adds(repo, candidate, changes.entries, own, import_paths)
@@ -231,9 +244,9 @@ def _refuse_serializer_side_effects(repo: Path, commit: str, changed: dict[str, 
     """Keep serializer narrowing inside pure changed files and their package initializers."""
     try:
         paths = _serializer_audit_paths(repo, commit, changed)
-        sources = [read_git_bytes(repo, "cat-file", "blob", f"{commit}:{path}") for path in paths]
-        trees = [ast.parse(source) for source in sources]
-    except (GitCommandError, SyntaxError, ValueError, UnicodeDecodeError) as exc:
+        sources = _serializer_source_blobs(repo, commit, paths)
+        trees = _parse_serializer_sources(sources)
+    except (GitCommandError, ValueError) as exc:
         raise CandidateRejected("UNREADABLE_CHANGE", "candidate source is not parseable") from exc
     if not any(_pickle.has_serializer_call(tree) for tree in trees):
         return
@@ -242,6 +255,35 @@ def _refuse_serializer_side_effects(repo: Path, commit: str, changed: dict[str, 
             "CANDIDATE_SYS_PATH_MUTATION",
             "serializer candidate also contains a file-write or lifecycle side effect",
         )
+
+
+def _parse_serializer_sources(sources: list[bytes]) -> list[ast.AST]:
+    """Ignore syntax-invalid files here; their own source scan retains main's decision."""
+    trees = []
+    for source in sources:
+        try:
+            trees.append(ast.parse(source))
+        except (SyntaxError, ValueError, UnicodeDecodeError):
+            continue
+    return trees
+
+
+def _serializer_source_blobs(repo: Path, commit: str, paths: list[str]) -> list[bytes]:
+    """Read by object id so decomposed Unicode paths survive platform path normalization."""
+    listing = read_git_bytes(repo, "ls-tree", "-r", "-z", commit)
+    objects = {}
+    for record in listing.split(b"\0"):
+        if not record:
+            continue
+        header, raw_path = record.split(b"\t", 1)
+        _, kind, oid = header.split(b" ")
+        if kind == b"blob":
+            objects[raw_path.decode("utf-8", "surrogateescape")] = oid.decode("ascii")
+    try:
+        oids = [objects[path] for path in paths]
+    except KeyError as exc:
+        raise ValueError(f"candidate tree has no serializer audit path {exc.args[0]!r}") from exc
+    return [read_git_bytes(repo, "cat-file", "blob", oid) for oid in oids]
 
 
 def _serializer_audit_paths(repo: Path, commit: str, changed: dict[str, str]) -> list[str]:
@@ -298,7 +340,6 @@ def _blob_signal(
     path: str,
     changed: dict[str, str],
     shadowed: frozenset[str] = frozenset(),
-    docs_read: bool = True,
 ) -> str:
     """Read and scan one committed blob: "" (none), _REDIRECT (a path or program launch, which
     needs a shadow file) or _MACHINERY (an added or removed statement reaches machinery).
@@ -320,7 +361,13 @@ def _blob_signal(
     if not signal:  # a frozen file stays frozen even when the candidate text loses its signal
         return _RUNTIME if frozen_search_path_change(old, data) else ""
     if machinery_changed(
-        old, data, _MACHINERY_WORDS, _REACH_WORDS, DYNAMIC_ACCESS_DENYLIST, shadowed, docs_read
+        old,
+        data,
+        _MACHINERY_WORDS,
+        _REACH_WORDS,
+        DYNAMIC_ACCESS_DENYLIST,
+        shadowed,
+        _DOCS_READ.get(),
     ):
         return _MACHINERY
     if runtime_shadow_added(old, data):

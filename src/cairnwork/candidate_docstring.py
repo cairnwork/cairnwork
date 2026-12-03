@@ -32,6 +32,12 @@ _HOT = re.compile(
             r"__(?!(?:init|name|main|future|all|version)__)\w+__",  # any other dunder
             r"\bexec\b|\beval\b|\bcompile\b|importlib|import_module|\bimp\b|runpy|\bcode\b",
             r"timeit|profile|pdb|bdb|\btrace\b|pickle|marshal|shelve|copyreg|ctypes|\bgc\b",
+            r"sybil|myst|pythoncodeblockparser|codeblockparser|doctestparser|pytest_examples|pytest-examples",
+            r"find_examples|evalexample|eval_example|markdown.?it|mdit|phmdoctest|pytest-markdown-docs",
+            r"pytest-codeblocks|mktestdocs|byexample|scripttest|rstcheck",
+            r"pytest_collect_file|pytest_pycollect_makeitem|pytest_generate_tests|pytest_collection\w*",
+            r"pytest_itemcollected|pytest_runtest_\w*|from_parent|collector",
+            r"\b(?:Item|File|Module)\.from_parent\b|\b(?:Item|File|Module)\s*\(",
             r"_getframe|\bf_\w+|co_consts|inspect|help|shortdescription",
             r"format|\bjoin\b|decode|codecs|\bchr\b|\bbytes\b|bytearray|replace|translate",
             r"reversed|\[\s*:\s*:|['\"]\s*(?:\+|%|\*)|(?:\+|\*)\s*\w*['\"]|['\"]\s+['\"]",
@@ -88,6 +94,42 @@ def _could_read(blob: bytes) -> bool:
     folded = unicodedata.normalize("NFKC", _without_prose(text)).casefold()
     plain = all(c.lower() in _PLAIN for c in _COOKIE.findall(folded))
     return not plain or _HOT.search(folded) is not None
+
+
+def changed_files_may_add_docstrings(
+    repo: Path, base: str, commit: str, changed: dict[str, str]
+) -> bool:
+    """Avoid scanning whole trees when none of the changed Python files changes a docstring."""
+    for path, change_type in changed.items():
+        if not path.endswith(".py"):
+            continue
+        try:
+            new = _docstrings(read_git_bytes(repo, "cat-file", "blob", f"{commit}:{path}"))
+            old = (
+                ()
+                if change_type == "ADD"
+                else _docstrings(read_git_bytes(repo, "cat-file", "blob", f"{base}:{path}"))
+            )
+        except (GitCommandError, OSError, ValueError, UnicodeError):
+            return True
+        if new is None or old is None or new != old:
+            return True
+    return False
+
+
+def _docstrings(source: bytes) -> tuple[str, ...] | None:
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError, UnicodeError):
+        return None
+    values: list[str] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        value = ast.get_docstring(node, clean=False)
+        if value is not None:
+            values.append(value)
+    return tuple(sorted(values))
 
 
 def _without_prose(text: str) -> str:
