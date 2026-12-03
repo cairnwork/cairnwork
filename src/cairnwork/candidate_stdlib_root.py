@@ -165,7 +165,7 @@ def refuse_stdlib_named_adds(
             or "/__pycache__/" in f"/{path.casefold()}/"
             or (posixpath.join(directory, "__init__.py") not in tree)
             or (
-                any(e.path == path and e.change_type == "ADD" for e in entries)
+                any(e.path == path and e.change_type in ("ADD", "MODIFY") for e in entries)
                 and (launcher or _name_is_imported(path, imported, tree))
             )
         ):

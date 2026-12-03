@@ -85,12 +85,25 @@ def pytest_unknown_launcher(repo, commit: str, paths: dict[str, str]) -> bool:
                 patterns = " ".join(patterns)
             if not isinstance(patterns, str) or set(patterns.split()) != defaults:
                 return True
-            addopts = str(table.get("addopts", ""))
-            if re.search(r"--doctest-(?:glob|modules)(?:=|\s)|\bdoctest_glob\s*=", addopts):
+            addopts = table.get("addopts", "")
+            if _has_doctest_addopts(addopts):
                 return True
             if table.get("doctest_glob"):
                 return True
     return False
+
+
+def _has_doctest_addopts(addopts: object) -> bool:
+    """Recognize doctest flags in pytest's string and TOML-list addopts forms."""
+    if isinstance(addopts, list):
+        if not all(isinstance(option, str) for option in addopts):
+            return True
+        addopts = " ".join(addopts)
+    elif not isinstance(addopts, str):
+        return bool(addopts)
+    return bool(
+        re.search(r"(?:^|\s)--doctest-(?:glob|modules)(?=$|=|\s)|\bdoctest_glob\s*=", addopts)
+    )
 
 
 def _toml_pytest_options(text: str) -> list[dict]:
