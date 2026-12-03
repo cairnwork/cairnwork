@@ -25,6 +25,7 @@ from cairnwork.candidate_shadow_member import _name_key
 from cairnwork.candidate_shadow_quiet import strict_tree_signal
 from cairnwork.candidate_shadow_redirect import redirects_search_path_syntax
 from cairnwork.candidate_statements import machinery_changed
+from cairnwork.candidate_txt_doctest import collected_text_paths, doctest_source
 from cairnwork.git_read_cap import read_git_bytes
 from cairnwork.gitcmd import GitCommandError
 from cairnwork.sys_path_names import PATH_WORDS
@@ -80,14 +81,18 @@ def inherited_signals_only(
     if base_commit is None:
         return False
     try:
+        text_doctests = collected_text_paths(repo, candidate, list(changed))
         for path, kind in changed.items():
             low = _name_key(path)
-            if not low.endswith(".py"):
+            if not low.endswith(".py") and path not in text_doctests:
                 return False
             if kind not in {"ADD", "MODIFY", "DELETE"}:
                 return False
             new = b"" if kind == "DELETE" else _blob(repo, candidate, path)
             old = None if kind == "ADD" else _blob(repo, base_commit, path)
+            if path in text_doctests:
+                new = doctest_source(new)
+                old = doctest_source(old) if old is not None else None
             if machinery_changed(old, new, _WORDS, _WORDS, frozenset()):
                 return False
     except (GitCommandError, OSError, ValueError, UnicodeError):
@@ -162,8 +167,13 @@ def _nested_pytest_reads_root_config(repo: Path, candidate: str, entries: list) 
     if not config_paths:
         return False
     try:
+        text_doctests = collected_text_paths(repo, candidate, list(paths))
         return any(
-            path.endswith(".py") and has_nested_pytest(_blob(repo, candidate, path))
+            (path.endswith(".py") and has_nested_pytest(_blob(repo, candidate, path)))
+            or (
+                path in text_doctests
+                and has_nested_pytest(doctest_source(_blob(repo, candidate, path)))
+            )
             for path in paths
         )
     except (GitCommandError, OSError, ValueError, UnicodeError):

@@ -55,6 +55,7 @@ from cairnwork.candidate_statements import (
     rebound_safe_modules,
 )
 from cairnwork.candidate_stdlib_root import refuse_stdlib_named_adds
+from cairnwork.candidate_txt_doctest import collected_text_paths, doctest_source
 from cairnwork.changeset import ChangeSetError, read_change_set
 from cairnwork.git_read_cap import read_git_bytes
 from cairnwork.gitcmd import GitCommandError
@@ -176,13 +177,14 @@ def refuse_new_sys_path_mutation(
             for e in changes.entries
             if e.change_type in _OWN_KINDS and e.path in own
         }
+        own_paths = [e.path for e in changes.entries if e.change_type in _OWN_KINDS]
+        text_doctests = collected_text_paths(repo, candidate, own_paths)
         shadowed = _same_name_modules(e.path for e in changes.entries) | _rebound_elsewhere(
-            repo, candidate, [e.path for e in changes.entries if e.change_type in _OWN_KINDS]
+            repo, candidate, own_paths, text_doctests
         )
         for path in changed:
-            signal = path.endswith(".py") and _blob_signal(
-                repo, base, candidate, path, changed, shadowed
-            )
+            scan_path = path.endswith(".py") or path in text_doctests
+            signal = scan_path and _blob_signal(repo, base, candidate, path, changed, shadowed)
             if signal:  # a base signal is no exemption: it may be a comment next to a redirect
                 if signal == _MACHINERY:  # an in-process swap needs no file (#303 SWAP, finders)
                     raise CandidateRejected(
@@ -231,17 +233,20 @@ def _same_name_modules(paths: Iterable[str]) -> frozenset[str]:
     )
 
 
-def _rebound_elsewhere(repo: Path, commit: str, paths: list[str]) -> frozenset[str]:
+def _rebound_elsewhere(
+    repo: Path, commit: str, paths: list[str], text_doctests: frozenset[str] = frozenset()
+) -> frozenset[str]:
     """Safe-attribute modules any changed Python file may rewrite through a handle. A file that
     cannot be read or parsed here is not trusted: every safe module counts as rewritten."""
     found: frozenset[str] = frozenset()
     for path in paths:
-        if not path.endswith(".py"):
+        if not path.endswith(".py") and path not in text_doctests:
             continue
         try:
-            found |= rebound_safe_modules(
-                ast.parse(read_git_bytes(repo, "cat-file", "blob", f"{commit}:{path}"))
-            )
+            raw = read_git_bytes(repo, "cat-file", "blob", f"{commit}:{path}")
+            if path in text_doctests:
+                raw = doctest_source(raw)
+            found |= rebound_safe_modules(ast.parse(raw))
         except (GitCommandError, ValueError, SyntaxError, RecursionError, MemoryError):
             return frozenset(SAFE_ATTRS)
     return found
@@ -259,6 +264,10 @@ def _blob_signal(
     needs a shadow file) or _MACHINERY (an added or removed statement reaches machinery).
     Unreadable or unparseable candidate source fails closed."""
     data = read_git_bytes(repo, "cat-file", "blob", f"{commit}:{path}")
+    if path.casefold().endswith(".txt"):
+        data = doctest_source(data)
+        if not data:
+            return ""
     signal = scan_sys_path_blob(data)
     if signal is None:
         raise ValueError(f"{commit}:{path} could not be parsed or decoded")
