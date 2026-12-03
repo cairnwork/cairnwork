@@ -9,6 +9,7 @@ import re
 import tomllib
 from collections.abc import Iterable
 
+from cairnwork.candidate_path_write import writes_import_path
 from cairnwork.candidate_shadow import _read_source_blobs, _source_batches
 from cairnwork.git_read_cap import read_git_bytes
 from cairnwork.gitcmd import GitCommandError
@@ -20,32 +21,40 @@ _CONFIGS = frozenset(name for name, _, _ in _CANDIDATES)
 
 def imports_and_launchers(repo, commits: Iterable[str | None]) -> tuple[dict[str, set[str]], bool]:
     """Read imports and process-launch calls from candidate and test trees; unreadable is unsafe."""
-    sources: dict[str, str] = {}
-    for commit in filter(None, commits):
+    sources: dict[str, tuple[str, bool]] = {}
+    commit_list = list(dict.fromkeys(filter(None, commits)))
+    for index, commit in enumerate(commit_list):
         raw = read_git_bytes(repo, "ls-tree", "-r", "-z", commit)
+        is_test_commit = index > 0
         for item in raw.split(b"\0"):
             if item:
                 header, path = item.split(b"\t", 1)
                 name = path.decode("utf-8", "surrogateescape")
                 if name.casefold().endswith(".py"):
-                    sources[name] = header.split(b" ")[2].decode("ascii")
+                    oid = header.split(b" ")[2].decode("ascii")
+                    if not is_test_commit or name not in sources or sources[name][0] != oid:
+                        sources[name] = (oid, is_test_commit)
     imported: dict[str, set[str]] = {}
     launchers = False
-    for batch in _source_batches(repo, list(dict.fromkeys(sources.values()))):
+    for batch in _source_batches(repo, list(dict.fromkeys(oid for oid, _ in sources.values()))):
         for oid, raw in _read_source_blobs(repo, batch).items():
-            path = next((name for name, value in sources.items() if value == oid), "<source>")
-            try:
-                tree = ast.parse(raw, filename=path)
-                names = set()
-                for node in ast.walk(tree):
-                    if isinstance(node, ast.Import):
-                        names.update(alias.name.split(".", 1)[0] for alias in node.names)
-                    elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-                        names.add(node.module.split(".", 1)[0])
-                imported[path] = {key for name in names for key in _keys(name)}
-                launchers |= _has_program_launcher(tree)
-            except (SyntaxError, ValueError, UnicodeError, MemoryError, RecursionError):
-                return {"*": {"*"}}, True
+            for path, (source_oid, is_test) in sources.items():
+                if source_oid != oid:
+                    continue
+                try:
+                    tree = ast.parse(raw, filename=path)
+                    names = set()
+                    for node in ast.walk(tree):
+                        if isinstance(node, ast.Import):
+                            names.update(alias.name.split(".", 1)[0] for alias in node.names)
+                        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                            names.add(node.module.split(".", 1)[0])
+                    imported[path] = {key for name in names for key in _keys(name)}
+                    launchers |= _has_program_launcher(tree)
+                    if is_test:
+                        launchers |= writes_import_path(raw)
+                except (SyntaxError, ValueError, UnicodeError, MemoryError, RecursionError):
+                    return {"*": {"*"}}, True
     return imported, launchers
 
 
@@ -161,7 +170,10 @@ def _call_launches_python(call: ast.Call, module: str, function: str | None) -> 
     if module == "os" and function in {"system", "popen"}:
         arg = call.args[0] if call.args else None
         if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
-            command = arg.value.strip().split(None, 1)[0].strip("'\";")
+            words = arg.value.strip().split(None, 1)
+            if not words:
+                return True
+            command = words[0].strip("'\";")
             return _is_python(command)
         return True
     arg = call.args[0] if call.args else None
@@ -173,7 +185,10 @@ def _call_launches_python(call: ast.Call, module: str, function: str | None) -> 
             return _is_python(first.value)
         return True
     if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
-        command = arg.value.strip().split(None, 1)[0].strip("'\";")
+        words = arg.value.strip().split(None, 1)
+        if not words:
+            return True
+        command = words[0].strip("'\";")
         return _is_python(command)
     return True
 

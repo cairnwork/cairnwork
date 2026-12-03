@@ -188,7 +188,10 @@ def _name_is_imported(path: str, imported: dict[str, set[str]], tree: dict[str, 
     for source, names in imported.items():
         source_dir = source.rpartition("/")[0]
         # A bare import in a regular package module cannot resolve a sibling as top-level.
-        if source_dir == directory and posixpath.join(directory, "__init__.py") in tree:
+        # Nor can one of its sub-packages: nothing puts the package directory itself in front.
+        if (source_dir == directory or source_dir.startswith(directory + "/")) and posixpath.join(
+            directory, "__init__.py"
+        ) in tree:
             continue
         if "*" in names or wanted & names:
             return True
