@@ -61,7 +61,7 @@ DYNAMIC_ATTRS = frozenset(
      "exec_module", "load_module", "load_source", "import_path", "pyimport", "resolve_name",
      "import_string", "import_module", "find_class", "entry_points", "load_entry_point",
      "builtins", "__self__", "__closure__", "__subclasses__", "__bases__", "__base__",
-     "__mro__", "discover", "get_field"}
+     "__mro__", "discover"}
 )  # fmt: skip
 # Modules that can change the import path or the import system, load or run code given as a
 # path or as text, or start a program; a file that imports one (or a submodule) seals nothing.

@@ -24,6 +24,121 @@ def _hook(head: str, obj: str, indent: str = "") -> str:
 
 
 BLOCK = {
+    # Round-2 bypass family: detection must follow the formatter reference, not binding syntax.
+    **{
+        f"round2_{name}": ({}, _USE, code)
+        for name, code in {
+            "classbody_lambda": """\
+import string
+class F(string.Formatter):
+    format_field = lambda self, v, s: ''
+""",
+            "classbody_annotated": """\
+import string
+class F(string.Formatter):
+    format_field: object = lambda self, v, s: ''
+""",
+            "classbody_staticmethod": """\
+import string
+class F(string.Formatter):
+    format_field = staticmethod(lambda v, s: '')
+""",
+            "type_dict_call": """\
+import string
+X = type('X', (string.Formatter,), dict(format_field=lambda s, v, f: ''))
+""",
+            "type_namespace_var": """\
+import string
+ns = {'format_field': lambda s, v, f: ''}
+X = type('X', (string.Formatter,), ns)
+""",
+            "type_computed_key": """\
+import string
+k = 'format_' + 'field'
+X = type('X', (string.Formatter,), {k: lambda s, v, f: ''})
+""",
+            "update_wrapper": """\
+import string, functools
+f = string.Formatter()
+def hk(*a): return ''
+functools.update_wrapper(f, type('T', (), {'__call__': hk})())
+""",
+            "mock_patch_object": """\
+import string
+from unittest.mock import patch
+f = string.Formatter()
+with patch.object(f, 'format_field', lambda *a: ''): pass
+""",
+            "object_setattr": """\
+import string
+f = string.Formatter()
+object.__setattr__(f, 'format_field', lambda *a: '')
+""",
+            "setattr_alias": """\
+import string
+f = string.Formatter()
+s = setattr
+s(f, 'format_field', lambda *a: '')
+""",
+            "builtins_setattr": """\
+import string, builtins
+f = string.Formatter()
+builtins.setattr(f, 'format_field', lambda *a: '')
+""",
+            "instance_dict": """\
+import string
+f = string.Formatter()
+f.__dict__['format_field'] = lambda *a: ''
+""",
+            "dict_update": """\
+import string
+f = string.Formatter()
+f.__dict__.update({'format_field': lambda *a: ''})
+""",
+            "vars_update": """\
+import string
+f = string.Formatter()
+vars(f).update({'format_field': lambda *a: ''})
+""",
+            "wraps": """\
+import string, functools
+f = string.Formatter()
+@functools.wraps(f)
+def hk(*a): return ''
+""",
+            "mock_patch_alias": """\
+import string
+from unittest import mock
+f = string.Formatter()
+with mock.patch.object(f, 'format_field', lambda *a: ''): pass
+""",
+            "setter_helper": """\
+from util import put
+import string
+f = string.Formatter()
+put(f, 'format_field', lambda *a: '')
+""",
+            "getattr_import": """\
+import importlib
+s = importlib.import_module('string')
+F = getattr(s, 'Formatter')
+""",
+            "dunder_import": """\
+s = __import__('string')
+F = getattr(s, 'Formatter')
+""",
+            "from_star": """\
+from string import *
+class F(Formatter):
+    format_field = lambda s, v, f: ''
+""",
+            "logging_private": """\
+import logging
+f = logging._str_formatter
+f.format_field = lambda *a: ''
+""",
+        }.items()
+    },
     "logging_str_formatter_vformat": (
         {},
         _USE,
@@ -181,7 +296,13 @@ BLOCK = {
     ),
 }
 
+_CLS = "%s\n\nclass C(%s):\n    def parse(self):\n        pass\n"
 PASS = {
+    "class_no_base_parse": ({}, _USE, _CLS % ("", "")),
+    "argparse_subclass_parse": ({}, _USE, _CLS % ("import argparse", "argparse.ArgumentParser")),
+    "html_parser_subclass": ({}, _USE, _CLS % ("import html.parser", "html.parser.HTMLParser")),
+    "plain_parse_function": ({}, _USE, "def parse(text):\n    return text\n"),
+    "plain_get_value_function": ({}, _USE, "def get_value(value):\n    return value\n"),
     "module_without_formatter": (
         {"src/fmtlib.py": "F = dict\n"},
         _USE,
