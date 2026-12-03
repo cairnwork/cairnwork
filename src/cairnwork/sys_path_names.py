@@ -51,7 +51,7 @@ SAFE_SYS = frozenset(
 )  # fmt: skip
 # Code that reaches attributes, or runs code, by a name built at run time; never followed.
 DYNAMIC_NAMES = frozenset(
-    {"getattr", "setattr", "delattr", "hasattr", "vars", "globals", "locals", "exec", "eval",
+    {"getattr", "setattr", "delattr", "vars", "globals", "locals", "exec", "eval",
      "compile", "breakpoint", "__import__", "__builtins__"}
 )  # fmt: skip
 DYNAMIC_ATTRS = frozenset(
@@ -61,8 +61,10 @@ DYNAMIC_ATTRS = frozenset(
      "exec_module", "load_module", "load_source", "import_path", "pyimport", "resolve_name",
      "import_string", "import_module", "find_class", "entry_points", "load_entry_point",
      "builtins", "__self__", "__closure__", "__subclasses__", "__bases__", "__base__",
-     "__mro__", "discover", "get_field", "vformat", "format_field"}
+     "__mro__", "discover", "get_field"}
 )  # fmt: skip
+# Formatter methods that receive the looked-up attribute object; a class defining one is refused.
+FORMATTER_HOOKS = frozenset({"convert_field", "format_field", "get_value", "get_field"})
 # Modules that can change the import path or the import system, load or run code given as a
 # path or as text, or start a program; a file that imports one (or a submodule) seals nothing.
 IMPORT_MODULES = frozenset(

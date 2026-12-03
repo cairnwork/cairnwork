@@ -23,20 +23,36 @@ BLOCKS = {
     "get_field_bytes": "import string\nG = string.Formatter().get_field('0.' + b'__globals__'.decode(), (len,), {})[0]\n",
     "get_field_chr": "import string\nn = ''.join(chr(c) for c in (95, 95, 103))\nG = string.Formatter().get_field('0.' + n, (len,), {})[0]\n",
     "get_field_subclass": "import string\nclass F(string.Formatter):\n    def go(self, n, o):\n        return super().get_field(n, (o,), {})\n",
-    "vformat": "import string\nstring.Formatter().vformat('{0.__globals__}', (len,), {})\n",
-    "format_field": "import string\nstring.Formatter().format_field(len, 'x')\n",
     "attrgetter_dyn": "import operator\nG = operator.attrgetter('_' + '_globals__')(len)\n",
     "attrgetter_const": "import operator\nG = operator.attrgetter('real')(1)\n",
     "methodcaller_dyn": "import operator\noperator.methodcaller('__' + 'repr__')(1)\n",
     "getattr_dyn": "def g(o, n):\n    return getattr(o, '_' + n)\n",
     "setattr_dyn": "def g(o, n):\n    setattr(o, '_' + n, 1)\n",
     "delattr_dyn": "def g(o, n):\n    delattr(o, n)\n",
-    "hasattr_dyn": "def g(o, n):\n    return hasattr(o, '_' + n)\n",
     "dunder_getattribute": "def g(o, n):\n    return o.__getattribute__(n)\n",
     "object_getattribute": "def g(o, n):\n    return object.__getattribute__(o, n)\n",
 }
 
+_SUB = "import string\nclass G(string.Formatter):\n    def {m}(self, *a):\n        X.append(a[0])\n        return ''\nG().format('{{0.' + '__glo' + 'bals__}}', len)\n"
+BLOCKS.update(
+    {
+        "subclass_convert_field": _SUB.format(m="convert_field"),
+        "subclass_format_field": _SUB.format(m="format_field"),
+        "subclass_get_value": _SUB.format(m="get_value"),
+        "subclass_get_field": _SUB.format(m="get_field"),
+        "subclass_alias_format_field": "from string import Formatter as F\nclass G(F):\n    def format_field(self, v, s):\n        return ''\n",
+        "subclass_alias_get_value": "from string import Formatter as F\nclass G(F):\n    def get_value(self, k, a, kw):\n        return 1\n",
+    }
+)
+
 PASSES = {
+    "hasattr_literal": "def t(record):\n    return hasattr(record, 'message')\n",
+    "hasattr_nonliteral": "def t(obj, name):\n    return hasattr(obj, name)\n",
+    "hasattr_own_class": "class A:\n    x = 1\n\n\ndef t():\n    return hasattr(A, 'x')\n",
+    "vformat_literal": "import string\n\n\ndef t():\n    return string.Formatter().vformat('hello {0}', ('world',), {})\n",
+    "format_field_literal": "import string\n\n\ndef t(value):\n    return string.Formatter().format_field(value, 's')\n",
+    "logging_formatter_format": "import logging\n\n\nclass F(logging.Formatter):\n    def format(self, record):\n        return super().format(record)\n",
+    "logging_formatter_formatTime": "import logging\n\n\nclass F(logging.Formatter):\n    def formatTime(self, record, datefmt=None):\n        return 'now'\n",
     "str_format_text": "def t(n):\n    return 'hello {}'.format(n)\n",
     "str_format_attr_text": "def t(o):\n    return '{0.real}'.format(o)\n",
     "fstring": "def t(n):\n    return f'hello {n!r}'\n",

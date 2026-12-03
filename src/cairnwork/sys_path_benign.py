@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import ast
 
+from cairnwork.sys_path_names import FORMATTER_HOOKS
+
 SAFE_ATTRS: dict[str, frozenset[str]] = {
     "inspect": frozenset(
         {"signature", "isclass", "isfunction", "ismethod", "iscoroutinefunction", "Parameter",
@@ -153,3 +155,15 @@ def benign_imports(tree: ast.AST) -> set[int]:
         elif isinstance(n, ast.MatchMapping) and n.rest:
             bad.add(n.rest)
     return {i for name, i in candidates.items() if name not in bad and bindings.get(name) == 1}
+
+
+def formatter_hook_ids(nodes: list[ast.AST]) -> set[int]:
+    """Ids of class methods a Formatter calls with the looked-up attribute object itself (a
+    subclass of any alias can read ``__globals__`` there), which the scanner refuses."""
+    return {
+        id(m)
+        for c in nodes
+        if isinstance(c, ast.ClassDef)
+        for m in c.body
+        if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)) and m.name in FORMATTER_HOOKS
+    }

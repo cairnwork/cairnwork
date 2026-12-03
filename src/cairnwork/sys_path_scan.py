@@ -61,10 +61,11 @@ import warnings
 from pathlib import Path
 
 from cairnwork.gitcmd import GitCommandError, run_git, run_git_bytes
-from cairnwork.sys_path_benign import benign_imports, is_import_module
+from cairnwork.sys_path_benign import benign_imports, formatter_hook_ids, is_import_module
 from cairnwork.sys_path_names import (
     DYNAMIC_ATTRS,
     DYNAMIC_NAMES,
+    FORMATTER_HOOKS,
     HELD,
     HELD_IF_IMPORTED,
     IMPORT_MODULES,
@@ -89,6 +90,7 @@ _PLAIN_ENCODINGS = frozenset({"utf-8", "utf-8-sig", "iso8859-1", "ascii"})  # co
 _PARSE_NAMES = (
     {"sys", "environ"} | _OS_MODULES | DYNAMIC_NAMES | DYNAMIC_ATTRS | HELD | HELD_IF_IMPORTED
     | {part for module in IMPORT_MODULES for part in module.split(".")} | set(RUNNERS)
+    | FORMATTER_HOOKS
 )  # fmt: skip
 # Files worth parsing: those that may name one of the above (see the module docstring).
 _MAY_NAME = re.compile(
@@ -240,11 +242,12 @@ def _plain_encoding(data: bytes) -> bool:
 
 def _uses_import_system(tree: ast.AST) -> bool:
     nodes = list(ast.walk(tree))
+    hooks = formatter_hook_ids(nodes)
     sys_names, os_names, modules, roots = {"sys"}, set(_OS_MODULES), set(), set()
     from_modules = set()  # names a ``from`` import binds that are spelled like a module
     runners, plain = Runners(), benign_imports(tree)  # entry points; function-local inspect
     for node in nodes:
-        if id(node) not in plain and _dynamic(node):
+        if id(node) in hooks or (id(node) not in plain and _dynamic(node)):
             return True
         if isinstance(node, ast.Import):
             for alias in node.names:
