@@ -105,7 +105,7 @@ def _safe_binding_statement(node: ast.AST, module: ast.AST | None) -> bool:
 
 
 def _safe_dump_target(call: ast.Call, statement: ast.AST, module: ast.AST | None) -> bool:
-    """Permit memory buffers or a uniquely bound handle opened at a safe data path."""
+    """Permit memory buffers or one whole-file handle opened in exact ``wb`` mode."""
     target = (
         call.args[1]
         if len(call.args) > 1
@@ -189,22 +189,39 @@ def _enclosing_scope(module: ast.AST, child: ast.AST) -> ast.AST:
 
 
 def _handle_bindings(scope: ast.AST, name: str, module: ast.AST) -> list[ast.Call | None]:
+    """Return every binding of the handle name across the complete candidate module."""
     bindings: list[ast.Call | None] = []
-    args = getattr(getattr(scope, "args", None), "args", [])
-    if any(arg.arg == name for arg in args):
-        return [None]
-    for statement in getattr(scope, "body", []):
-        if isinstance(statement, (ast.Assign, ast.AnnAssign, ast.NamedExpr)):
-            targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target]
-            if any(isinstance(target, ast.Name) and target.id == name for target in targets):
-                bindings.append(_open_call(statement, name, module))
-        elif isinstance(statement, (ast.With, ast.AsyncWith)):
-            for item in statement.items:
-                if isinstance(item.optional_vars, ast.Name) and item.optional_vars.id == name:
-                    bindings.append(_open_call(statement, name, module))
-        elif isinstance(statement, ast.Delete) and any(
-            isinstance(target, ast.Name) and target.id == name for target in statement.targets
+    parents = {
+        child: parent for parent in ast.walk(module) for child in ast.iter_child_nodes(parent)
+    }
+    for part in ast.walk(module):
+        if (
+            isinstance(part, ast.Name)
+            and part.id == name
+            and isinstance(part.ctx, (ast.Store, ast.Del))
         ):
+            parent = parents.get(part)
+            grandparent = parents.get(parent) if parent is not None else None
+            statement = parent if isinstance(parent, ast.stmt) else grandparent
+            if isinstance(statement, ast.stmt) and _open_call(statement, name, module):
+                bindings.append(_open_call(statement, name, module))
+            else:
+                bindings.append(None)
+        elif isinstance(part, ast.arg) and part.arg == name:
+            bindings.append(None)
+        elif isinstance(part, ast.alias) and (part.asname or part.name.split(".")[0]) == name:
+            bindings.append(None)
+        elif isinstance(part, (ast.Global, ast.Nonlocal)) and name in part.names:
+            bindings.append(None)
+        elif isinstance(part, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and (
+            part.name == name
+        ):
+            bindings.append(None)
+        elif isinstance(part, ast.ExceptHandler) and part.name == name:
+            bindings.append(None)
+        elif isinstance(part, (ast.MatchAs, ast.MatchStar)) and part.name == name:
+            bindings.append(None)
+        elif isinstance(part, ast.MatchMapping) and part.rest == name:
             bindings.append(None)
     return bindings
 
@@ -230,18 +247,27 @@ def _open_call(statement: ast.AST, name: str, module: ast.AST) -> ast.Call | Non
 
 
 def _valid_open(node: ast.AST, module: ast.AST | None = None) -> bool:
+    """Accept only ``open(path, "wb")`` or ``open(path, mode="wb")`` at a safe path."""
     if (
         not isinstance(node, ast.Call)
         or not isinstance(node.func, ast.Name)
         or node.func.id != "open"
-        or len(node.args) != 2
-        or node.keywords
+        or len(node.args) not in {1, 2}
+        or len(node.args) > 2
+        or any(keyword.arg != "mode" for keyword in node.keywords)
+        or len(node.keywords) > 1
+        or (len(node.args) == 2 and any(keyword.arg == "mode" for keyword in node.keywords))
     ):
         return False
-    path, mode = node.args
+    path = node.args[0]
+    mode = (
+        node.args[1]
+        if len(node.args) == 2
+        else next((keyword.value for keyword in node.keywords if keyword.arg == "mode"), None)
+    )
     if module is not None and _module_name_bound(module, "open"):
         return False
-    if not isinstance(mode, ast.Constant) or not isinstance(mode.value, str):
+    if not isinstance(mode, ast.Constant) or mode.value != "wb":
         return False
     leaf = _path_leaf(path)
     if leaf is None:
@@ -289,9 +315,18 @@ def _module_name_bound(module: ast.AST, name: str) -> bool:
 
 
 def _safe_path_constants(node: ast.AST) -> bool:
+    """Require relative forward-slash path pieces without traversal or home/absolute roots."""
     for part in ast.walk(node):
         if isinstance(part, ast.Constant) and isinstance(part.value, str):
-            if not all(_SAFE_SEGMENT.fullmatch(segment) for segment in part.value.split("/")):
+            value = part.value
+            if (
+                not value
+                or "\x00" in value
+                or "\\" in value
+                or value.startswith(("/", "~"))
+                or any(segment == ".." for segment in value.split("/"))
+                or not all(_SAFE_SEGMENT.fullmatch(segment) for segment in value.split("/"))
+            ):
                 return False
     return True
 

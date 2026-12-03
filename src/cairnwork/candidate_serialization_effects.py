@@ -48,16 +48,11 @@ def _audited_file_is_pure(tree: ast.AST) -> bool:
         return False
     if any(isinstance(node, ast.ClassDef) and node.keywords for node in nodes):
         return False
-    defined = {
-        node.name
-        for node in nodes
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
-    }
     literal_names = _literal_bindings(nodes)
     return not any(
         isinstance(node, ast.Call)
         and id(node) not in authorized
-        and not _safe_call(node, defined, literal_names, tree)
+        and not _safe_call(node, literal_names, tree)
         for node in nodes
     )
 
@@ -120,10 +115,10 @@ def _is_literal(node: ast.AST | None) -> bool:
     return isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes))
 
 
-def _safe_call(node: ast.Call, defined: set[str], literal_names: set[str], tree: ast.AST) -> bool:
+def _safe_call(node: ast.Call, literal_names: set[str], tree: ast.AST) -> bool:
     func = node.func
     if isinstance(func, ast.Name):
-        if func.id in defined:
+        if _name_defined_in_call_scope(node, func.id, tree):
             return True
         return func.id in _PURE_BUILTINS and not node.keywords
     if (
@@ -150,3 +145,158 @@ def _safe_call(node: ast.Call, defined: set[str], literal_names: set[str], tree:
             for part in ast.walk(tree)
         )
     return False
+
+
+def _name_defined_in_call_scope(call: ast.Call, name: str, tree: ast.AST) -> bool:
+    """Only treat a call as local when its own Python scope binds the called name."""
+    scopes = [
+        tree,
+        *(
+            part
+            for part in ast.walk(tree)
+            if isinstance(
+                part,
+                (
+                    ast.FunctionDef,
+                    ast.AsyncFunctionDef,
+                    ast.ClassDef,
+                    ast.Lambda,
+                    ast.ListComp,
+                    ast.SetComp,
+                    ast.DictComp,
+                    ast.GeneratorExp,
+                ),
+            )
+        ),
+    ]
+    containing = [scope for scope in scopes if call in ast.walk(scope)]
+    scope = min(containing, key=lambda part: sum(1 for _ in ast.walk(part)))
+    bindings, globals_, nonlocals_ = _scope_names(scope)
+    if name in globals_:
+        return _pickle._module_name_bound(tree, name)
+    if name in nonlocals_:
+        parent = _parent_scope(tree, scope)
+        while parent is not None:
+            parent_bindings, parent_globals, parent_nonlocals = _scope_names(parent)
+            if name in parent_globals:
+                return _pickle._module_name_bound(tree, name)
+            if name in parent_bindings and name not in parent_nonlocals:
+                return True
+            parent = _parent_scope(tree, parent)
+        return False
+    return name in bindings
+
+
+def _parent_scope(tree: ast.AST, child: ast.AST) -> ast.AST | None:
+    scopes = [
+        tree,
+        *(
+            part
+            for part in ast.walk(tree)
+            if isinstance(
+                part,
+                (
+                    ast.FunctionDef,
+                    ast.AsyncFunctionDef,
+                    ast.ClassDef,
+                    ast.Lambda,
+                    ast.ListComp,
+                    ast.SetComp,
+                    ast.DictComp,
+                    ast.GeneratorExp,
+                ),
+            )
+        ),
+    ]
+    parents = [scope for scope in scopes if scope is not child and child in ast.walk(scope)]
+    return min(parents, key=lambda part: sum(1 for _ in ast.walk(part)), default=None)
+
+
+def _scope_names(scope: ast.AST) -> tuple[set[str], set[str], set[str]]:
+    """Collect local bindings without attributing nested scopes to their parents."""
+    bindings: set[str] = set()
+    globals_: set[str] = set()
+    nonlocals_: set[str] = set()
+
+    class ScopeVisitor(ast.NodeVisitor):
+        def _visit_nested(self, part: ast.AST) -> None:
+            if part is not scope:
+                if isinstance(part, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    bindings.add(part.name)
+                return
+            self.generic_visit(part)
+
+        def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+            self._visit_nested(node)
+
+        def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
+            self._visit_nested(node)
+
+        def visit_ClassDef(self, node: ast.ClassDef) -> None:
+            self._visit_nested(node)
+
+        def visit_Lambda(self, node: ast.Lambda) -> None:
+            self._visit_nested(node)
+
+        def visit_ListComp(self, node: ast.ListComp) -> None:
+            self._visit_nested(node)
+
+        def visit_SetComp(self, node: ast.SetComp) -> None:
+            self._visit_nested(node)
+
+        def visit_DictComp(self, node: ast.DictComp) -> None:
+            self._visit_nested(node)
+
+        def visit_GeneratorExp(self, node: ast.GeneratorExp) -> None:
+            self._visit_nested(node)
+
+        def visit_Global(self, node: ast.Global) -> None:
+            globals_.update(node.names)
+
+        def visit_Nonlocal(self, node: ast.Nonlocal) -> None:
+            nonlocals_.update(node.names)
+
+        def visit_Name(self, node: ast.Name) -> None:
+            if isinstance(node.ctx, (ast.Store, ast.Del)):
+                bindings.add(node.id)
+
+        def visit_arg(self, node: ast.arg) -> None:
+            bindings.add(node.arg)
+
+        def visit_alias(self, node: ast.alias) -> None:
+            bindings.add(node.asname or node.name.split(".")[0])
+
+        def visit_ExceptHandler(self, node: ast.ExceptHandler) -> None:
+            if node.name:
+                bindings.add(node.name)
+            self.generic_visit(node)
+
+        def visit_MatchAs(self, node: ast.MatchAs) -> None:
+            if node.name:
+                bindings.add(node.name)
+            self.generic_visit(node)
+
+        def visit_MatchStar(self, node: ast.MatchStar) -> None:
+            if node.name:
+                bindings.add(node.name)
+
+        def visit_MatchMapping(self, node: ast.MatchMapping) -> None:
+            if node.rest:
+                bindings.add(node.rest)
+            self.generic_visit(node)
+
+    ScopeVisitor().visit(scope)
+    bindings.update(_scope_argument_names(scope))
+    return bindings, globals_, nonlocals_
+
+
+def _scope_argument_names(scope: ast.AST) -> set[str]:
+    if not isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+        return set()
+    args = scope.args
+    names = {arg.arg for arg in [*args.posonlyargs, *args.args, *args.kwonlyargs]}
+    if args.vararg:
+        names.add(args.vararg.arg)
+    if args.kwarg:
+        names.add(args.kwarg.arg)
+    return names
