@@ -58,6 +58,7 @@ from cairnwork.candidate_stdlib_root import refuse_stdlib_named_adds
 from cairnwork.changeset import ChangeSetError, read_change_set
 from cairnwork.git_read_cap import read_git_bytes
 from cairnwork.gitcmd import GitCommandError
+from cairnwork.sys_path_formatter import reaches_string_formatter
 from cairnwork.sys_path_names import DYNAMIC_ATTRS, DYNAMIC_NAMES
 from cairnwork.sys_path_scan import scan_sys_path_blob
 from cairnwork.workspace import CandidateRejected
@@ -262,6 +263,8 @@ def _blob_signal(
     signal = scan_sys_path_blob(data)
     if signal is None:
         raise ValueError(f"{commit}:{path} could not be parsed or decoded")
+    if signal is False and reaches_string_formatter(repo, commit, path, data):
+        signal = True
     added = changed[path] == "ADD"
     old = None if added else read_git_bytes(repo, "cat-file", "blob", f"{base}:{path}")
     try:
