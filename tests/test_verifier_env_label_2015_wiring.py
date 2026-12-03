@@ -76,3 +76,13 @@ def test_broken_base_is_uncomparable_before_candidate_labeling(project, state):
     assert code == 2
     assert out["status"] == "UNCOMPARABLE"
     assert "candidate run unusable" not in out["reason"]
+
+
+def test_recorded_failure_suppresses_the_label_even_with_a_collection_error() -> None:
+    from cairnwork.reasons import candidate_unusable_label
+
+    failed = {"tests/test_f.py::test_f": "failed"}
+    assert candidate_unusable_label("cand", "base", 1, False, ["tests/x.py"], failed, 1) == ""
+    assert candidate_unusable_label("cand", "base", 1, False, ["tests/x.py"], {}, 0) == (
+        "candidate run unusable (collection error)"
+    )
