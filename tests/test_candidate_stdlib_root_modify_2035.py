@@ -68,3 +68,35 @@ def test_modified_stdlib_member_used_as_bare_import_stays_allowed(tmp_path):
 def test_unrelated_modified_stdlib_member_stays_allowed(tmp_path):
     base = {"pkg/__init__.py": "", "pkg/json.py": "VALUE = 1\n"}
     assert _gate(tmp_path, base, {"pkg/json.py": "VALUE = 2\n"}) == ""
+
+
+_LAUNCHERS = {
+    "ini-string": {"pytest.ini": "[pytest]\naddopts = -q --doctest-modules\n"},
+    "toml-list": {"pyproject.toml": '[tool.pytest.ini_options]\naddopts = ["--doctest-modules"]\n'},
+    "doctest-glob-key": {"pytest.ini": "[pytest]\ndoctest_glob = *.rst\n"},
+}
+
+
+@pytest.mark.parametrize("launcher", sorted(_LAUNCHERS))
+@pytest.mark.parametrize(
+    "member",
+    [
+        pytest.param("pkg/json.py", id="module"),
+        pytest.param("pkg/json/__init__.py", id="package-marker"),
+        pytest.param("pkg/sub/json.py", id="nested"),
+    ],
+)
+def test_modified_stdlib_member_under_launcher_is_refused(tmp_path, launcher, member):
+    base = {
+        **_LAUNCHERS[launcher],
+        "pkg/__init__.py": "",
+        "pkg/sub/__init__.py": "",
+        member: "VALUE = 1\n",
+    }
+    assert "CANDIDATE_SYS_PATH_MUTATION" in _gate(tmp_path, base, {member: "VALUE = 2\n"})
+
+
+def test_modified_stdlib_member_with_launcher_added_in_same_candidate_is_refused(tmp_path):
+    base = {"pkg/__init__.py": "", "pkg/json.py": "VALUE = 1\n"}
+    change = {"pytest.ini": "[pytest]\naddopts = --doctest-modules\n", "pkg/json.py": "VALUE = 2\n"}
+    assert "CANDIDATE_SYS_PATH_MUTATION" in _gate(tmp_path, base, change)
