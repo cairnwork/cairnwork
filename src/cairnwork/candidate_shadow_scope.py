@@ -147,7 +147,7 @@ def tree_is_quiet(
 
 
 def _nested_pytest_reads_root_config(repo: Path, candidate: str, entries: list) -> bool:
-    """Whether a pytest test source launches nested pytest in a tree with root config."""
+    """Whether any Python source launches pytest in a tree with pytest configuration."""
     configs = {
         "pytest.ini",
         ".pytest.ini",
@@ -158,17 +158,13 @@ def _nested_pytest_reads_root_config(repo: Path, candidate: str, entries: list) 
         "tox.ini",
     }
     paths = {entry[3] for entry in entries}
-    if not configs & paths:
+    config_paths = {path for path in paths if path.rsplit("/", 1)[-1].casefold() in configs}
+    if not config_paths:
         return False
     try:
         return any(
-            _test_source(path) and has_nested_pytest(_blob(repo, candidate, path)) for path in paths
+            path.endswith(".py") and has_nested_pytest(_blob(repo, candidate, path))
+            for path in paths
         )
     except (GitCommandError, OSError, ValueError, UnicodeError):
         return True
-
-
-def _test_source(path: str) -> bool:
-    """Whether a Python path has a pytest test-module spelling."""
-    name = path.rsplit("/", 1)[-1]
-    return path.endswith(".py") and (name.startswith("test_") or name.endswith("_test.py"))
