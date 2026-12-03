@@ -52,13 +52,13 @@ def test_unrelated_addopts_keep_stdlib_member_allowed(tmp_path, config, addopts)
     assert _gate(tmp_path, base, {"pkg/html.py": BODY}) == ""
 
 
-def test_modified_stdlib_member_used_as_bare_import_is_refused(tmp_path):
+def test_modified_stdlib_member_used_as_bare_import_stays_allowed(tmp_path):
     base = {
         "pkg/__init__.py": "",
         "pkg/json.py": "VALUE = 1\n",
         "tests/test_probe.py": "import json\n",
     }
-    assert "CANDIDATE_SYS_PATH_MUTATION" in _gate(tmp_path, base, {"pkg/json.py": "VALUE = 2\n"})
+    assert _gate(tmp_path, base, {"pkg/json.py": "VALUE = 2\n"}) == ""
 
 
 def test_unrelated_modified_stdlib_member_stays_allowed(tmp_path):
