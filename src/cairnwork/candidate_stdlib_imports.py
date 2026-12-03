@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import ast
+import posixpath
+import re
 from collections.abc import Iterable
 
 from cairnwork.candidate_shadow import _parse_imports, _read_source_blobs, _source_batches
@@ -40,7 +42,7 @@ def imports_and_launchers(repo, commits: Iterable[str | None]) -> tuple[set[str]
 
 
 def _has_program_launcher(tree: ast.AST) -> bool:
-    """Conservatively recognize process, shell, and runpy launch calls in Python source."""
+    """Recognize Python launches; unrelated programs cannot expose a Python import root."""
     launchers = {
         "subprocess": {"run", "call", "check_call", "check_output", "Popen"},
         "os": {
@@ -74,10 +76,40 @@ def _has_program_launcher(tree: ast.AST) -> bool:
         if not isinstance(node, ast.Call):
             continue
         if isinstance(node.func, ast.Name):
-            if node.func.id in aliases and aliases[node.func.id][1] is not None:
-                return True
+            if node.func.id in aliases:
+                module, function = aliases[node.func.id]
+                if module == "runpy" or _call_launches_python(node, module, function):
+                    return True
         elif isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
             module = aliases.get(node.func.value.id)
             if module and module[1] is None and node.func.attr in launchers[module[0]]:
-                return True
+                if module[0] == "runpy" or _call_launches_python(node, *module):
+                    return True
     return False
+
+
+def _call_launches_python(call: ast.Call, module: str, function: str | None) -> bool:
+    """Explicit non-Python executables are irrelevant; unknown commands fail closed."""
+    if module == "os" and function in {"system", "popen"}:
+        arg = call.args[0] if call.args else None
+        if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+            command = arg.value.strip().split(None, 1)[0].strip("'\";")
+            return _is_python(command)
+        return True
+    arg = call.args[0] if call.args else None
+    if isinstance(arg, (ast.List, ast.Tuple)) and arg.elts:
+        first = arg.elts[0]
+        if isinstance(first, ast.Constant) and isinstance(first.value, str):
+            # Any Python launch may put a package directory on sys.path
+            # (script dir, cwd for -m/-c), so it stays fail-closed.
+            return _is_python(first.value)
+        return True
+    if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+        command = arg.value.strip().split(None, 1)[0].strip("'\";")
+        return _is_python(command)
+    return True
+
+
+def _is_python(command: str) -> bool:
+    name = posixpath.basename(command).casefold()
+    return bool(re.fullmatch(r"python(?:\d+(?:\.\d+)*)?", name))

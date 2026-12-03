@@ -6,12 +6,12 @@ path or import-machinery signal. A candidate that adds a file named like a stand
 already makes a search root has no such signal, yet at run time the added file wins over the real
 module. This check does not need a signal: it judges the added name and the directory alone.
 
-A newly added (or type-changed) name that equals a standard-library module or a pytest-family name
+A newly added name that equals a standard-library module or a pytest-family name
 is refused unless the directory is provably not a search root: it holds an ``__init__.py`` in the
 candidate tree, it is not named by a ``pythonpath`` setting, and no ``.pth`` / ``sitecustomize`` /
 ``usercustomize`` file or Python source with a path signal exists in the tree (a word in a comment
 is no signal, #1948). An added package member is also refused when candidate or test source imports
-its name bare, or when any source launches a program (a script launch puts its directory first).
+its name bare, or when a Python launch may put the member on the child's import path.
 The repository root (depth 0) and any directory without ``__init__.py`` always count as possible
 roots, because a test file, a ``conftest.py`` or ``python -m`` from it each make it one. A
 configuration file that cannot be read, is over the read cap, is not UTF-8 or does not parse counts
@@ -172,7 +172,12 @@ def refuse_stdlib_named_adds(
 
 
 def _name_is_imported(path: str, imported: set[str]) -> bool:
-    name = path.rsplit("/", 1)[-1].split(".", 1)[0]
+    parts = path.split("/")
+    leaf = parts[-1]
+    name = parts[-2] if leaf.casefold().split(".", 1)[0] == "__init__" and len(parts) > 1 else leaf
+    if name == "__pycache__" and len(parts) > 1:
+        name = parts[-1].split(".", 1)[0]
+    name = name.split(".", 1)[0]
     return "*" in imported or bool(set(_keys(name)) & imported)
 
 
@@ -199,8 +204,7 @@ def _fold(name: str) -> str:
 
 
 def _is_new(entry) -> bool:
-    """An added or modified path: a changed file whose name shadows a standard-library module is
-    judged like an added one, whichever import spelling reaches it (#1822)."""
+    """Added, modified, renamed, copied or type-changed paths may introduce an importable name."""
     return entry.change_type in ("ADD", "MODIFY")
 
 
@@ -211,6 +215,9 @@ def _import_dir(path: str) -> str | None:
     leaf = parts[-1]
     if not leaf.casefold().endswith(_MODULE_SUFFIXES):
         return None
+    if len(parts) > 1 and parts[-2].casefold() == "__pycache__":
+        name = leaf.split(".", 1)[0].casefold()
+        return "/".join(parts[:-2]) if name in _NAMES else None
     if leaf.split(".")[0].casefold() == "__init__":  # package marker, any loadable suffix
         if len(parts) < 2 or parts[-2].casefold() not in _NAMES:
             return None
