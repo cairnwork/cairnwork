@@ -101,9 +101,7 @@ def _has_doctest_addopts(addopts: object) -> bool:
         addopts = " ".join(addopts)
     elif not isinstance(addopts, str):
         return bool(addopts)
-    return bool(
-        re.search(r"--doctest-(?:glob|modules)(?![\w-])|\bdoctest_glob\s*=", addopts)
-    )
+    return bool(re.search(r"--doctest-(?:glob|modules)(?![\w-])|\bdoctest_glob\s*=", addopts))
 
 
 def _toml_pytest_options(text: str) -> list[dict]:
