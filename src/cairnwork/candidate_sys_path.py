@@ -48,18 +48,31 @@ from cairnwork.candidate_alias import (
     frozen_search_path_change,
     runtime_shadow_added,
 )
-from cairnwork.candidate_shadow import find_shadow_file
+from cairnwork.candidate_shadow import (
+    _is_test_file,
+    _module_name,
+    _parse_top_level_imports,
+    _read_source_blobs,
+    _source_batches,
+    _tree_entries,
+    find_shadow_file,
+)
 from cairnwork.candidate_statements import (
     SAFE_ATTRS,
     machinery_changed,
     rebound_safe_modules,
 )
-from cairnwork.candidate_stdlib_root import refuse_stdlib_named_adds
+from cairnwork.candidate_stdlib_root import (
+    _startup_or_path_signal,
+    _tree_paths,
+    refuse_stdlib_named_adds,
+)
 from cairnwork.changeset import ChangeSetError, read_change_set
 from cairnwork.git_read_cap import read_git_bytes
 from cairnwork.gitcmd import GitCommandError
 from cairnwork.sys_path_names import DYNAMIC_ATTRS, DYNAMIC_NAMES
 from cairnwork.sys_path_scan import scan_sys_path_blob
+from cairnwork.test_commit_paths import _keys
 from cairnwork.workspace import CandidateRejected
 
 _OID = re.compile(r"^[0-9a-f]{40}$")
@@ -205,6 +218,15 @@ def refuse_new_sys_path_mutation(
                     )
         # a new standard-library-named file needs no signal to shadow (#1829); checked last so
         # the signal rules above keep their own messages
+        adds = [p for p, kind in changed.items() if kind == "ADD"]
+        if adds and _tree_has_path_writer(repo, candidate):
+            shadow = _shadow_of_test_import(repo, candidate, test_commit, adds)
+            if shadow:
+                raise CandidateRejected(
+                    "CANDIDATE_SYS_PATH_MUTATION",
+                    f"{shadow!r}: the tree already writes the import path and this added "
+                    "module is named like a module the tests import",
+                )
         refuse_stdlib_named_adds(repo, candidate, changes.entries, own, import_paths, test_commit)
     except CandidateRejected:
         raise
@@ -218,6 +240,41 @@ def refuse_new_sys_path_mutation(
         # A failed scan cannot establish verifier integrity, so it must not lead to VERIFIED.
         detail = f"cannot scan candidate import paths: {exc!r}"
         raise CandidateRejected("UNREADABLE_CHANGE", detail) from exc
+
+
+def _tree_has_path_writer(repo: Path, candidate: str) -> bool:
+    """Whether the candidate tree may write the import path; unreadable means it may."""
+    try:
+        return _startup_or_path_signal(repo, _tree_paths(repo, candidate))
+    except (GitCommandError, OSError, ValueError, UnicodeError, MemoryError, RecursionError):
+        return True
+
+
+def _shadow_of_test_import(
+    repo: Path, candidate: str, test_commit: str | None, added_paths: list[str]
+) -> str | None:
+    """Find an added nested module whose top-level name is imported by the tests."""
+    commits = tuple(dict.fromkeys(filter(None, (candidate, test_commit))))
+    paths: dict[str, str] = {}
+    for commit in commits:
+        for _, _, oid, path in _tree_entries(repo, commit):
+            if path.casefold().endswith(".py") and _is_test_file(path):
+                paths.setdefault(oid, path)
+    imported: set[str] = set()
+    for batch in _source_batches(repo, list(paths)):
+        for oid, raw in _read_source_blobs(repo, batch).items():
+            try:
+                imported.update(
+                    key for name in _parse_top_level_imports(raw, paths[oid]) for key in _keys(name)
+                )
+            except (SyntaxError, ValueError, UnicodeError, MemoryError, RecursionError):
+                continue
+    for path in added_paths:
+        module = _module_name(path)
+        depth = path.count("/") - path.casefold().endswith("__init__.py")
+        if module is not None and depth >= 1 and set(_keys(module)) & imported:
+            return path
+    return None
 
 
 def _same_name_modules(paths: Iterable[str]) -> frozenset[str]:
