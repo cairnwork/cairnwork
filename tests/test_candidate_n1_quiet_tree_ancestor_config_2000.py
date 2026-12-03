@@ -76,13 +76,12 @@ def test_unrelated_ancestor_file_keeps_quiet_tree(tmp_path: Path, distance: int)
     try:
         assert _tree_verdict_at(repo, None) == "ACCEPTED"
     finally:
-        shutil.rmtree(repo.parents[3], ignore_errors=True)
+        shutil.rmtree(repo.parents[2], ignore_errors=True)
 
 
 def _repo_path(tmp_path: Path, distance: int) -> Path:
-    # macOS's pytest temp root can itself have config; use its unique name under /private/tmp.
-    stable_root = Path("/private/tmp") if Path("/private/tmp").is_dir() else tmp_path
-    return stable_root / tmp_path.name / "one" / "two" / "repo"
+    # Keep the synthetic ancestor tree inside this test's private temp directory.
+    return tmp_path / "one" / "two" / "repo"
 
 
 def _assert_refused_at(
@@ -96,7 +95,7 @@ def _assert_refused_at(
     try:
         assert _tree_verdict_at(repo, None).startswith("REFUSED")
     finally:
-        shutil.rmtree(repo.parents[3], ignore_errors=True)
+        shutil.rmtree(repo.parents[2], ignore_errors=True)
 
 
 def _tree_verdict_at(repo: Path, _: tuple[str, str] | None) -> str:

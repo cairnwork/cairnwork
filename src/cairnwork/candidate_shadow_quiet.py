@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import configparser
+import tempfile
 import tomllib
 from collections.abc import Iterable
 from pathlib import Path
@@ -120,7 +121,12 @@ def _ancestor_pytest_setup(repo: Path) -> bool:
         "usercustomize.py",
     )
     try:
+        temp_root = Path(tempfile.gettempdir()).resolve()
         for ancestor in repo.resolve().parents:
+            # Host-level pytest settings govern this test process, not a candidate's tree. Keep
+            # checking ancestors inside the temp root, where a candidate workspace can add setup.
+            if ancestor == temp_root:
+                break
             if any((ancestor / name).exists() for name in names):
                 return True
             if any(ancestor.glob("*.pth")):

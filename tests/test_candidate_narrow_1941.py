@@ -60,8 +60,7 @@ def verdict(
     tests: Mapping[str, str | bytes] | None = None,
 ) -> str:
     """Build base, candidate and test commits, run the check, return ACCEPTED or the reason."""
-    temp_root = Path("/private/tmp")
-    repo = Path(tempfile.mkdtemp(dir=temp_root if temp_root.is_dir() else None)).resolve()
+    repo = Path(tempfile.mkdtemp()).resolve()
     _git(repo, "init", "-q")
     _write(repo, {"pkg/__init__.py": "", **base})
     _git(repo, "add", "-A")
