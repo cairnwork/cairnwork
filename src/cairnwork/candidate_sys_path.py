@@ -263,8 +263,8 @@ def _blob_signal(
     signal = scan_sys_path_blob(data)
     if signal is None:
         raise ValueError(f"{commit}:{path} could not be parsed or decoded")
-    if signal is False and has_formatter_receiver_signal(data):
-        signal = True
+    if has_formatter_receiver_signal(data):
+        return _MACHINERY
     added = changed[path] == "ADD"
     old = None if added else read_git_bytes(repo, "cat-file", "blob", f"{base}:{path}")
     try:

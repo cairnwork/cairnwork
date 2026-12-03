@@ -1,8 +1,9 @@
 """Recognize receiver-independent string formatter hooks in changed Python source (#2033).
 
-Any hook-name method in any class, literal ``setattr`` binding, hook attribute assignment, or
-``.vformat`` call is a signal. This intentionally accepts false refusals for unrelated objects
-using those names. Computed hook names and aliased ``setattr`` calls remain unrecognized.
+Any hook-name method in any class, literal ``setattr`` binding, hook attribute assignment,
+literal hook key in a ``type`` namespace, partial hook keyword, or ``.vformat`` call is a signal.
+This intentionally accepts false refusals for unrelated objects using those names. Computed hook
+names and aliased ``setattr`` calls remain unrecognized.
 """
 
 from __future__ import annotations
@@ -52,6 +53,29 @@ def has_formatter_receiver_signal(data: bytes) -> bool:
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
             if node.func.attr == "vformat":
                 return True
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "type"
+            and len(node.args) > 2
+            and isinstance(node.args[2], ast.Dict)
+            and any(
+                isinstance(key, ast.Constant) and key.value in _HOOK_NAMES
+                for key in node.args[2].keys
+            )
+        ):
+            return True
+        if (
+            isinstance(node, ast.Call)
+            and (
+                isinstance(node.func, ast.Name)
+                and node.func.id == "partial"
+                or isinstance(node.func, ast.Attribute)
+                and node.func.attr == "partial"
+            )
+            and any(keyword.arg in _HOOK_NAMES for keyword in node.keywords)
+        ):
+            return True
         if (
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Name)

@@ -24,6 +24,36 @@ def _hook(head: str, obj: str, indent: str = "") -> str:
 
 
 BLOCK = {
+    "logging_str_formatter_vformat": (
+        {},
+        _USE,
+        "import logging\nf = logging._str_formatter\nf.vformat('x', (), {})\n",
+    ),
+    "from_alias_formatter_hook": (
+        {},
+        _USE,
+        "from string import Formatter as F\n"
+        "class X(F):\n    def format_field(self, value, spec):\n        return ''\n",
+    ),
+    "multilevel_formatter_hook": (
+        {},
+        _USE,
+        "import string\nclass A(string.Formatter):\n    pass\n"
+        "class B(A):\n    def get_value(self, key, args, kwargs):\n        return 1\n",
+    ),
+    "dynamic_type_formatter_hook": (
+        {},
+        _USE,
+        "import string\nX = type('X', (string.Formatter,), "
+        "{'format_field': lambda self, value, spec: ''})\n",
+    ),
+    "partial_formatter_hook_keyword": (
+        {},
+        _USE,
+        "import functools\nfrom string import Formatter\n"
+        "def hook(self, value, spec):\n    return ''\n"
+        "F = functools.partial(Formatter, format_field=hook)\n",
+    ),
     "helper_returns_instance": (
         {"src/fmtlib.py": "import string\n\n\ndef mk():\n    return string.Formatter()\n"},
         _USE,
@@ -162,6 +192,11 @@ PASS = {
         _USE,
         "from fmtlib import F\nprint(F('%(message)s'))\n",
     ),
+    "ordinary_logging_formatter": (
+        {},
+        _USE,
+        "import logging\nf = logging.Formatter('%(message)s')\n",
+    ),
     "string_template_helper": (
         {"src/fmtlib.py": "import string\nF = string.Template\n"},
         _USE,
@@ -195,15 +230,20 @@ PASS = {
         _USE,
         "from fmtlib import g\nprint(g(1))\n",
     ),
+    "f_string": ({}, _USE, "def render(value):\n    return f'{value!r}'\n"),
 }
 
 
-def _gate(repo, helpers, consumer, code):
+def _gate(repo, helpers, consumer, code, *, shadow=True):
     commit_change(repo, {"src/helper.py": "def five():\n    return 5\n", **helpers})
     base = git(repo, "rev-parse", "HEAD")
-    cand = commit_change(repo, {consumer: code, "shadow/helper.py": "def five():\n    return 4\n"})
+    candidate = {consumer: code}
+    if shadow:
+        candidate["shadow/helper.py"] = "def five():\n    return 4\n"
+    cand = commit_change(repo, candidate)
     tst = commit_change(repo, {"tests/test_r.py": "from helper import five\n"})
-    refuse_new_sys_path_mutation(repo, base, cand, (consumer, "shadow/helper.py"), tst)
+    paths = (consumer, "shadow/helper.py") if shadow else (consumer,)
+    refuse_new_sys_path_mutation(repo, base, cand, paths, tst)
 
 
 @pytest.mark.parametrize("name", sorted(BLOCK))
@@ -211,6 +251,23 @@ def test_formatter_reached_through_repo_module_is_refused(repo, name):
     helpers, consumer, code = BLOCK[name]
     with pytest.raises(CandidateRejected) as got:
         _gate(repo, helpers, consumer, code)
+    assert got.value.code == "CANDIDATE_SYS_PATH_MUTATION"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "logging_str_formatter_vformat",
+        "from_alias_formatter_hook",
+        "multilevel_formatter_hook",
+        "dynamic_type_formatter_hook",
+        "partial_formatter_hook_keyword",
+    ],
+)
+def test_formatter_receiver_signal_is_refused_without_shadow(repo, name):
+    helpers, consumer, code = BLOCK[name]
+    with pytest.raises(CandidateRejected) as got:
+        _gate(repo, helpers, consumer, code, shadow=False)
     assert got.value.code == "CANDIDATE_SYS_PATH_MUTATION"
 
 
