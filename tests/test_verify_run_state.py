@@ -125,7 +125,8 @@ def test_a_cleanup_failure_does_not_overwrite_the_real_reason(project, state, mo
     out = in_process(project, state, base, cand)
     assert out["status"] == "FAILED" and out["verified"] is False
     assert out["reason"] == (  # the real reason, with the #2015 unusable-run label
-        "CORE_FAILED_VERIFICATION [v: candidate run unusable (collection error); pytest exit code 2]"
+        "CORE_FAILED_VERIFICATION [v: candidate run unusable (collection error); "
+        "pytest exit code 2]"
     )
     assert any("cleanup failed" in line for line in out["logs"])
 
