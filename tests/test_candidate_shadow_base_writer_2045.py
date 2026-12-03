@@ -1,12 +1,8 @@
 # ruff: noqa: E501
-"""#2045 draft: a base path writer reached from a signal-free changed file plus an added shadow."""
-
-import sys
+"""#2045: a base path writer reached from a signal-free changed file plus an added shadow."""
 
 import pytest
-
-sys.path.insert(0, "/Users/james/workspace/wt/cw2036-main/tests")
-from test_candidate_stdlib_root_1829 import BODY, _gate  # noqa: E402
+from test_candidate_stdlib_root_1829 import BODY, _gate
 
 BLOCK = "CANDIDATE_SYS_PATH_MUTATION"
 TEST = "import requests\nimport helperlib\n\n\ndef test_x():\n    assert requests.get(1) == helperlib.run(2)\n"
