@@ -308,7 +308,7 @@ def judge_candidate(
 
 def _candidate_runs(task, ctx, judged, specs, result):
     first = run_verifiers if task.blackbox is None else partial(after_candidate_ran, run_verifiers)
-    return busy_once_more(first, ctx, judged, specs, f"{result.attempt_id}-v")
+    return busy_once_more(first, ctx, judged, specs, f"{result.attempt_id}-v", label_candidate=True)
 
 
 def _refuse_candidate_sys_path(task, result) -> None:

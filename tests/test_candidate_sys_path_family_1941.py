@@ -49,25 +49,26 @@ def verdict(
     tests: dict[str, str] | None = None,
 ) -> str:
     """Build base, candidate and test commits, run the check, return ACCEPTED or the reason."""
-    repo = Path(tempfile.mkdtemp()).resolve()
-    _git(repo, "init", "-q")
-    _write(repo, {"pkg/__init__.py": "", **base})
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-q", "-m", "base")
-    base_sha = _git(repo, "rev-parse", "HEAD")
-    _write(repo, cand)
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-q", "-m", "cand")
-    cand_sha = _git(repo, "rev-parse", "HEAD")
-    _write(repo, tests or {"tests/test_n.py": TEST_N})
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-q", "-m", "tests")
-    test_sha = _git(repo, "rev-parse", "HEAD")
-    try:
-        refuse_new_sys_path_mutation(repo, base_sha, cand_sha, allowed, test_sha)
-    except CandidateRejected as exc:
-        return f"REFUSED {exc}"
-    return "ACCEPTED"
+    with tempfile.TemporaryDirectory() as temp_dir:
+        repo = Path(temp_dir).resolve()
+        _git(repo, "init", "-q")
+        _write(repo, {"pkg/__init__.py": "", **base})
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "-m", "base")
+        base_sha = _git(repo, "rev-parse", "HEAD")
+        _write(repo, cand)
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "-m", "cand")
+        cand_sha = _git(repo, "rev-parse", "HEAD")
+        _write(repo, tests or {"tests/test_n.py": TEST_N})
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "-m", "tests")
+        test_sha = _git(repo, "rev-parse", "HEAD")
+        try:
+            refuse_new_sys_path_mutation(repo, base_sha, cand_sha, allowed, test_sha)
+        except CandidateRejected as exc:
+            return f"REFUSED {exc}"
+        return "ACCEPTED"
 
 
 def _util(klass: str, body: str) -> str:

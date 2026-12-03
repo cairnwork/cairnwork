@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 from conftest import commit_change, git
 
-from cairnwork import verifiers
+from cairnwork import verifier_failure_summary
 from cairnwork.verifier_failure_summary import (
     assertion_summary,
     format_failure,
@@ -186,7 +186,7 @@ class TestEndToEnd:
     def _pair(self, repo, tmp_path, monkeypatch, test_commit, targets):
         head = git(repo, "rev-parse", "HEAD")
         after = self._run(repo, tmp_path, head, test_commit, targets, False)
-        monkeypatch.setattr(verifiers, "with_failure_detail", lambda why, *rest: why)
+        monkeypatch.setattr(verifier_failure_summary, "with_failure_detail", lambda why, *rest: why)
         before = self._run(repo, tmp_path, head, test_commit, targets, True)
         fields = lambda r: (  # noqa: E731
             r.observation.passed, r.observation.verifier_id, r.returncode, r.ran,

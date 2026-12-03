@@ -137,8 +137,9 @@ def test_a_hidden_commit_that_deletes_the_package_marker_keeps_the_member_a_shad
     """The test commit removes ``mypkg/__init__.py`` and adds ``import mypkg`` inside the package:
     pytest then puts ``mypkg/`` on the path and the member is the top-level ``mypkg``."""
 
-    repo, base, cand, _same, path = _run("mypkg", "mypkg", {}, {}, NOTE_FIXED)
-    (repo / "mypkg" / "__init__.py").unlink()
-    test_sha = _commit(repo, {"mypkg/test_inside.py": "import mypkg\n"})
-    assert candidate_shadow.find_shadow_file(repo, cand, test_sha, {path: "MODIFY"}, base) == path
-    assert candidate_shadow.find_shadow_file(repo, cand, cand, {path: "MODIFY"}, base) is None
+    with _run("mypkg", "mypkg", {}, {}, NOTE_FIXED) as (repo, base, cand, _same, path):
+        (repo / "mypkg" / "__init__.py").unlink()
+        test_sha = _commit(repo, {"mypkg/test_inside.py": "import mypkg\n"})
+        found = candidate_shadow.find_shadow_file(repo, cand, test_sha, {path: "MODIFY"}, base)
+        assert found == path
+        assert candidate_shadow.find_shadow_file(repo, cand, cand, {path: "MODIFY"}, base) is None

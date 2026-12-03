@@ -6,27 +6,27 @@ is not a redirect: a comment or an unchanged ``import subprocess`` already in th
 directory on ``sys.path``. A module in a regular package can only replace another module when
 something puts its directory first on the search path, so the exemption there needs the change set
 itself to add, remove or move no statement that names a path word, to call no helper that does,
-and to touch no file other than Python source: a text or markdown file may be read by a path
-write the change set does not touch.
+and to touch no file other than Python source. The quiet-tree floor follows the verifier's pinned
+read surface: only files Python/pytest can load and retained base pytest settings affect it. If a
+test source launches allowed nested pytest, root pytest configuration is readable from the
+checkout and the quiet-tree exemption does not apply.
 Anything unreadable, unparseable or of another change type counts as a possible redirect.
 """
 
 from __future__ import annotations
 
 import ast
-import configparser
-import re
-import tomllib
 import warnings
 from collections.abc import Iterable
 from pathlib import Path
 
-from cairnwork.candidate_shadow_allow import outside_allow_list
+from cairnwork.candidate_shadow_allow import has_nested_pytest, outside_allow_list
+from cairnwork.candidate_shadow_member import _name_key
+from cairnwork.candidate_shadow_quiet import strict_tree_signal
 from cairnwork.candidate_shadow_redirect import redirects_search_path_syntax
 from cairnwork.candidate_statements import machinery_changed
 from cairnwork.git_read_cap import read_git_bytes
 from cairnwork.gitcmd import GitCommandError
-from cairnwork.pytest_config_files import _CANDIDATES
 from cairnwork.sys_path_names import PATH_WORDS
 
 _WORDS = tuple(word.encode() for word in PATH_WORDS)
@@ -39,11 +39,7 @@ _REDIRECT = tuple(
         "pytest_plugins", "environ", "putenv", "setenv",
     )
 )  # fmt: skip
-_CONFIGS = frozenset(name for name, _, _ in _CANDIDATES) | {"tox.ini", "setup.cfg"}
-_STARTUP = frozenset({"sitecustomize.py", "usercustomize.py"})
 _SYMLINK = 0o120000
-_KEYS = ("pythonpath", "python_paths")
-_OVERRIDE = re.compile(r"(^|\s)(-o|--override-ini)", re.IGNORECASE)
 
 
 def tree_has_redirect(
@@ -85,7 +81,7 @@ def inherited_signals_only(
         return False
     try:
         for path, kind in changed.items():
-            low = path.casefold()
+            low = _name_key(path)
             if not low.endswith(".py"):
                 return False
             if kind not in {"ADD", "MODIFY", "DELETE"}:
@@ -130,82 +126,45 @@ def tree_is_quiet(
     changed: dict[str, str],
     entries: Iterable[tuple[int, str, str, str]],
     redirected: bool,
+    test_commit: str | None = None,
 ) -> bool:
-    """True when nothing in the whole tree (the candidate's and the test commit's), or in the change
-    set, can route a package directory onto the search path: the only case where a member named
-    like its package is not a shadow. A symlink that Python or pytest would read is a signal (its
-    blob is only the target path, so the file it runs is never seen)."""
+    """Apply the verifier-read-surface floor for the member-edit exemption.
+
+    The tree must contain no symlinks, Python redirects, startup hooks, or packaging metadata Python
+    may discover. Every conftest is included in the Python redirect scan. The verifier's retained
+    base settings must have no pythonpath and a safe import mode. Other non-Python files are outside
+    its pinned read surface; its private ini and checkout confcutdir exclude ancestor setup files.
+    A nested pytest launch reads root configuration from the checkout, so that surface is not quiet.
+    """
     entries = list(entries)
     return not (
         redirected
-        or any(e[0] == _SYMLINK and _read_by_python(e[3]) for e in entries)
-        or has_import_setup(repo, [(e[3], e[2]) for e in entries])
+        or any(e[0] == _SYMLINK for e in entries)
+        or strict_tree_signal(repo, base_commit, entries)
         or not inherited_signals_only(repo, base_commit, candidate, changed)
+        or _nested_pytest_reads_root_config(repo, test_commit or candidate, entries)
     )
 
 
-def _read_by_python(path: str) -> bool:
-    leaf = path.rsplit("/", 1)[-1].casefold()
-    return leaf.endswith((".py", ".pyw", ".pth")) or leaf in _CONFIGS or leaf in _STARTUP
-
-
-def has_import_setup(repo: Path, entries: Iterable[tuple[str, str]]) -> bool:
-    """True when the tree, from ``(path, blob id)`` pairs, sets up an import root outside Python
-    source or cannot be trusted not to: a ``.pth`` or startup file, an ``addopts`` override, any
-    pytest ``pythonpath`` setting, or a configuration that cannot be read or parsed."""
-    for path, oid in entries:
-        leaf = path.rsplit("/", 1)[-1].casefold()
-        if leaf.endswith(".pth") or leaf in _STARTUP:
-            return True
-        if leaf not in _CONFIGS:
-            continue
-        try:
-            text = read_git_bytes(repo, "cat-file", "blob", oid).decode("utf-8")
-            if _values(text, leaf.endswith(".toml")):
-                return True
-        except (
-            GitCommandError,
-            UnicodeError,
-            ValueError,
-            TypeError,
-            configparser.Error,
-            tomllib.TOMLDecodeError,
-        ):
-            return True
-    return False
-
-
-def _values(text: str, is_toml: bool) -> list[str]:
-    lowered = text.casefold()
-    if _OVERRIDE.search(text):
-        raise ValueError("addopts may override pythonpath")
-    out: list[str] = []
-    if is_toml:
-        _walk(tomllib.loads(text), out)
-    else:
-        parser = configparser.RawConfigParser()
-        parser.read_string(text)
-        for section in parser.sections():
-            for key in _KEYS:
-                out.extend(_words(parser.get(section, key, fallback="")))
-    if not out and ("pythonpath" in lowered or "python_paths" in lowered):
-        raise ValueError("pythonpath is named but not as plain words")  # tox setenv, env files
-    return out
-
-
-def _walk(node: object, out: list[str]) -> None:
-    if isinstance(node, dict):
-        for key, value in node.items():
-            if str(key).casefold() in _KEYS:
-                items = _words(value) if isinstance(value, str) else value
-                if not isinstance(items, list) or not all(isinstance(i, str) for i in items):
-                    raise TypeError("pythonpath has the wrong shape")
-                out.extend(items)
-            else:
-                _walk(value, out)
-
-
-def _words(value: str) -> list[str]:
-    if any(c in "'\"\\" or (c.isspace() and c not in " \t\r\n") for c in value):
-        raise ValueError("config value uses shell quoting")
-    return value.split()
+def _nested_pytest_reads_root_config(repo: Path, candidate: str, entries: list) -> bool:
+    """Whether any Python source launches pytest in a tree with pytest configuration."""
+    configs = {
+        "pytest.ini",
+        ".pytest.ini",
+        "pytest.toml",
+        ".pytest.toml",
+        "pyproject.toml",
+        "setup.cfg",
+        "tox.ini",
+    }
+    paths = {entry[3] for entry in entries}
+    config_paths = {path for path in paths if path.rsplit("/", 1)[-1].casefold() in configs}
+    if not config_paths:
+        return False
+    try:
+        return any(
+            path.endswith(".py") and has_nested_pytest(_blob(repo, candidate, path))
+            for path in paths
+        )
+    except (GitCommandError, OSError, ValueError, UnicodeError):
+        return True
