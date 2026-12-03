@@ -50,7 +50,6 @@ from cairnwork.candidate_alias import (
     frozen_search_path_change,
     runtime_shadow_added,
 )
-from cairnwork.candidate_docstring import changed_files_may_add_docstrings, tree_reads_docstrings
 from cairnwork.candidate_serialization_effects import has_side_effect_surface
 from cairnwork.candidate_shadow import find_shadow_file
 from cairnwork.candidate_statements import (
@@ -185,12 +184,7 @@ def refuse_new_sys_path_mutation(
         shadowed = _same_name_modules(e.path for e in changes.entries) | _rebound_elsewhere(
             repo, candidate, [e.path for e in changes.entries if e.change_type in _OWN_KINDS]
         )
-        trees = [candidate, *([test_commit] if test_commit else [])]
-        docs_read = (
-            bool(changed)
-            and changed_files_may_add_docstrings(repo, base, candidate, changed)
-            and tree_reads_docstrings(repo, trees)
-        )
+        docs_read = True  # main's strict reading of every docstring and string statement
         _refuse_serializer_side_effects(repo, candidate, changed)
         docs_token = _DOCS_READ.set(docs_read)
         try:
@@ -199,7 +193,8 @@ def refuse_new_sys_path_mutation(
                     repo, base, candidate, path, changed, shadowed
                 )
                 if signal:  # a base signal is no exemption: it may be a comment next to a redirect
-                    if signal == _MACHINERY:  # an in-process swap needs no file
+                    # an in-process swap needs no file (#303 SWAP, finders)
+                    if signal == _MACHINERY:
                         raise CandidateRejected(
                             "CANDIDATE_SYS_PATH_MUTATION",
                             f"{path!r}: edits the import machinery in-process "
