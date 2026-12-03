@@ -227,13 +227,10 @@ def refuse_new_sys_path_mutation(
 
 
 def _refuse_serializer_side_effects(repo: Path, commit: str, changed: dict[str, str]) -> None:
-    """Keep serializer narrowing from sheltering side effects in any changed Python file."""
+    """Keep serializer narrowing inside pure changed files and their package initializers."""
     try:
-        sources = [
-            read_git_bytes(repo, "cat-file", "blob", f"{commit}:{path}")
-            for path in changed
-            if path.endswith(".py")
-        ]
+        paths = _serializer_audit_paths(repo, commit, changed)
+        sources = [read_git_bytes(repo, "cat-file", "blob", f"{commit}:{path}") for path in paths]
         trees = [ast.parse(source) for source in sources]
     except (GitCommandError, SyntaxError, ValueError, UnicodeDecodeError) as exc:
         raise CandidateRejected("UNREADABLE_CHANGE", "candidate source is not parseable") from exc
@@ -246,8 +243,24 @@ def _refuse_serializer_side_effects(repo: Path, commit: str, changed: dict[str, 
         )
 
 
+def _serializer_audit_paths(repo: Path, commit: str, changed: dict[str, str]) -> list[str]:
+    """Changed Python files plus every existing package initializer above each one."""
+    paths = {path for path in changed if path.endswith(".py")}
+    tracked = set(
+        read_git_bytes(repo, "ls-tree", "-r", "-z", "--name-only", commit).decode().split("\0")
+    )
+    for path in tuple(paths):
+        parent = path.rpartition("/")[0]
+        while parent:
+            init = f"{parent}/__init__.py"
+            if init in tracked:
+                paths.add(init)
+            parent = parent.rpartition("/")[0]
+    return sorted(paths)
+
+
 def _has_serializer_side_effects(tree: ast.AST) -> bool:
-    return has_side_effect_surface(tree, lambda call: _pickle._valid_open(call, tree))
+    return has_side_effect_surface(tree)
 
 
 def _same_name_modules(paths: Iterable[str]) -> frozenset[str]:
