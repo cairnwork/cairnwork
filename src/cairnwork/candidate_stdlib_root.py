@@ -1,4 +1,4 @@
-"""Refuse a new standard-library-named file where it can be an import root (#1829).
+"""Refuse new standard-library-named files where they can become top-level imports (#1829).
 
 The path gate (candidate_sys_path.py) looks for a shadow module only when a changed file carries a
 path or import-machinery signal. A candidate that adds a file named like a standard-library module
@@ -6,18 +6,21 @@ path or import-machinery signal. A candidate that adds a file named like a stand
 already makes a search root has no such signal, yet at run time the added file wins over the real
 module. This check does not need a signal: it judges the added name and the directory alone.
 
-A newly added (or type-changed) name that equals a standard-library module or a pytest-family name
-is refused unless the directory is provably not a search root: it holds an ``__init__.py`` in the
+A newly added name (including a compiled ``__pycache__`` form) that equals a standard-library
+module or a pytest-family name is refused unless the directory is provably not a search root: it
+holds an ``__init__.py`` in the
 candidate tree, it is not named by a ``pythonpath`` setting, and no ``.pth`` / ``sitecustomize`` /
 ``usercustomize`` file or Python source with a path signal exists in the tree (a word in a comment
-is no signal, #1948). The repository root
-(depth 0) and any directory without ``__init__.py`` always count as possible roots, because a test
-file, a ``conftest.py``, a script run in it or ``python -m`` from it each make it one. A
+is no signal, #1948). An added package member is also refused when source that can resolve it as a
+top-level import imports its name bare, when pytest collection can execute unscanned source formats,
+or when a Python launch may put the member on the child's import path.
+The repository root (depth 0) and any directory without ``__init__.py`` always count as possible
+roots, because a test file, a ``conftest.py`` or ``python -m`` from it each make it one. A
 configuration file that cannot be read, is over the read cap, is not UTF-8 or does not parse counts
 as "may name any directory" (only more refusals).
 Residuals (#1829), left to a run-time module-origin check: a directory with ``__init__.py`` that
-the verifier command or the environment outside the repository (``PYTHONPATH``, ``--import-mode``
-flags, a script launched in that directory) makes a root; names outside the fixed list below.
+the verifier command or the environment outside the repository (``PYTHONPATH``, ``--import-mode``)
+makes a root; names outside the fixed list below.
 Accepted false refusals: a bare directory that is never a root (documentation or example
 directories, a namespace-package layout) and a directory a ``.pth`` file adds after the standard
 library, which cannot shadow a standard-library name.
@@ -34,14 +37,17 @@ from collections.abc import Iterable
 
 from cairnwork.candidate_path_write import writes_import_path
 from cairnwork.candidate_shadow import _ALWAYS_SHADOW, _read_source_blobs, _source_batches
+from cairnwork.candidate_stdlib_imports import imports_and_launchers, pytest_unknown_launcher
 from cairnwork.candidate_symlink_roots import with_symlink_aliases
 from cairnwork.git_read_cap import read_git_bytes
 from cairnwork.gitcmd import GitCommandError
 from cairnwork.pytest_config_files import _CANDIDATES
+from cairnwork.stdlib_names import STDLIB_NAMES
+from cairnwork.test_commit_paths import _keys
 from cairnwork.workspace import CandidateRejected
 
-# Fixed union of standard-library top-level names (CPython 3.14 plus modules removed in 3.12 and
-# 3.13), so the verdict does not depend on the interpreter that runs the gate.
+# Fixed standard-library names plus the shared CPython names from 3.10–3.13 and the gate
+# interpreter, so this gate never misses names known to those runtimes.
 _STDLIB = frozenset(
     (
         "__future__ _abc _aix_support _android_support _apple_support _ast _ast_unparse "
@@ -82,6 +88,7 @@ _STDLIB = frozenset(
         "zipapp zipfile zipimport zlib zoneinfo "
     ).split()
 )
+_STDLIB |= STDLIB_NAMES
 # conftest is not a real module: adding one replaces nothing, so it is judged by the old rules
 _NAMES = frozenset(n.casefold() for n in _STDLIB | (_ALWAYS_SHADOW - {"conftest"}))
 _MODULE_SUFFIXES = (".py", ".pyc", ".pyo", ".so", ".pyd")
@@ -92,7 +99,12 @@ _STARTUP = frozenset({"sitecustomize.py", "usercustomize.py"})
 
 
 def refuse_stdlib_named_adds(
-    repo, candidate: str, entries: Iterable, own: set[str], import_paths: Iterable[str] = ()
+    repo,
+    candidate: str,
+    entries: Iterable,
+    own: set[str],
+    import_paths: Iterable[str] = (),
+    test_commit: str | None = None,
 ) -> None:
     """Raise CANDIDATE_SYS_PATH_MUTATION for a new own file named like a standard-library module
     whose directory may be an import root. ``entries`` are the change-set entries; only paths in
@@ -112,6 +124,8 @@ def refuse_stdlib_named_adds(
     if not named and not unmarked:
         return
     tree: dict[str, str] = {}
+    imported: dict[str, set[str]] = {}
+    launcher = False
     try:
         tree = _tree_paths(repo, candidate)
         roots = _pythonpath_dirs(repo, candidate, tree)  # None: may name any directory
@@ -124,6 +138,8 @@ def refuse_stdlib_named_adds(
             roots |= previous_roots
             roots = with_symlink_aliases(repo, candidate, roots, entries)  # #1996
         loose = roots is None or _startup_or_path_signal(repo, tree)
+        imported, launcher = imports_and_launchers(repo, (candidate, test_commit))
+        launcher |= pytest_unknown_launcher(repo, candidate, tree)
     except (GitCommandError, OSError, ValueError, UnicodeError, MemoryError, RecursionError):
         roots, loose = None, True
         if unmarked:  # an unreadable tree cannot show the marker's neighbours: refuse
@@ -146,13 +162,40 @@ def refuse_stdlib_named_adds(
             or _fold(directory) == "src"
             or loose
             or _fold(directory) in (roots or ())
+            or "/__pycache__/" in f"/{path.casefold()}/"
             or (posixpath.join(directory, "__init__.py") not in tree)
+            or (
+                any(e.path == path and e.change_type == "ADD" for e in entries)
+                and (launcher or _name_is_imported(path, imported, tree))
+            )
         ):
             raise CandidateRejected(
                 "CANDIDATE_SYS_PATH_MUTATION",
                 f"{path!r}: adds a file named like a standard-library module where it can be an "
                 "import root, so it could replace the real module at run time",
             )
+
+
+def _name_is_imported(path: str, imported: dict[str, set[str]], tree: dict[str, str]) -> bool:
+    parts = path.split("/")
+    leaf = parts[-1]
+    name = parts[-2] if leaf.casefold().split(".", 1)[0] == "__init__" and len(parts) > 1 else leaf
+    if name == "__pycache__" and len(parts) > 1:
+        return False
+    name = name.split(".", 1)[0]
+    wanted = set(_keys(name))
+    directory = "/".join(parts[:-1])
+    for source, names in imported.items():
+        source_dir = source.rpartition("/")[0]
+        # A bare import in a regular package module cannot resolve a sibling as top-level.
+        # Nor can one of its sub-packages: nothing puts the package directory itself in front.
+        if (source_dir == directory or source_dir.startswith(directory + "/")) and posixpath.join(
+            directory, "__init__.py"
+        ) in tree:
+            continue
+        if "*" in names or wanted & names:
+            return True
+    return False
 
 
 def _is_marker(path: str) -> bool:
@@ -178,8 +221,7 @@ def _fold(name: str) -> str:
 
 
 def _is_new(entry) -> bool:
-    """An added or modified path: a changed file whose name shadows a standard-library module is
-    judged like an added one, whichever import spelling reaches it (#1822)."""
+    """Added, modified, renamed, copied or type-changed paths may introduce an importable name."""
     return entry.change_type in ("ADD", "MODIFY")
 
 
@@ -190,6 +232,9 @@ def _import_dir(path: str) -> str | None:
     leaf = parts[-1]
     if not leaf.casefold().endswith(_MODULE_SUFFIXES):
         return None
+    if len(parts) > 1 and parts[-2].casefold() == "__pycache__":
+        name = leaf.split(".", 1)[0].casefold()
+        return "/".join(parts[:-2]) if name in _NAMES else None
     if leaf.split(".")[0].casefold() == "__init__":  # package marker, any loadable suffix
         if len(parts) < 2 or parts[-2].casefold() not in _NAMES:
             return None

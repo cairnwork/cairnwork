@@ -107,7 +107,13 @@ def test_gate_wires_added_nested_module_names_to_compile_scan(module: str, monke
         f"pkg/{module}.py": "VALUE = 1\n",
     }
 
-    assert _gate(_BASE, candidate) == "ACCEPTED"
+    verdict = _gate(_BASE, candidate)
+    # stdlib-named package member plus a bare `import re` is refused (PR table row 2, #2022)
+    if module == "re":
+        assert verdict.startswith("REFUSED")
+        assert "standard-library" in verdict
+    else:
+        assert verdict == "ACCEPTED"
     assert seen["conftest.py"] == frozenset({module})
 
 

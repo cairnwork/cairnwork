@@ -26,9 +26,9 @@ from __future__ import annotations
 
 import ast
 import re
-import sys
 import warnings
 
+from cairnwork.stdlib_names import STDLIB_NAMES
 from cairnwork.sys_path_names import SAFE_SYS
 
 ALLOWED = frozenset({"__future__", "sys", "subprocess", "pytest", "types", "typing", "dataclasses"})
@@ -79,7 +79,7 @@ _PLAIN = frozenset(
      "join", "format", "lower", "upper", "append"}
 )  # fmt: skip
 _MARKS = frozenset({"parametrize", "usefixtures", "filterwarnings", "skip"})
-_STDLIB = frozenset(sys.stdlib_module_names) | frozenset(sys.builtin_module_names)
+_STDLIB = STDLIB_NAMES
 
 
 def _alias_name_allowed(alias: ast.alias) -> bool:
