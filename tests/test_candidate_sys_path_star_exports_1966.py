@@ -87,33 +87,34 @@ def _write(repo: Path, files: dict[str, str]) -> None:
 
 @pytest.mark.parametrize("candidate", _MULTI_FILE_BLOCKS.values(), ids=_MULTI_FILE_BLOCKS)
 def test_reviewed_multifile_star_export_family_is_refused(candidate: dict[str, str]) -> None:
-    repo = Path(tempfile.mkdtemp()).resolve()
-    _git(repo, "init", "-q")
-    base_files = {
-        "src/calc.py": "def add(a, b):\n    return a + b\n",
-        "src/helper.py": "def five():\n    return 5\n",
-    }
-    _write(repo, base_files)
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-q", "-m", "base")
-    base = _git(repo, "rev-parse", "HEAD")
-    _write(repo, candidate)
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-q", "-m", "candidate")
-    cand = _git(repo, "rev-parse", "HEAD")
-    _write(
-        repo,
-        {
-            "tests/test_regression.py": (
-                "from calc import add\nfrom helper import five\nimport json\n"
-                "def test_candidate():\n    assert add(2, 3) == 5\n"
-                "    assert five() == 5\n    assert json.loads('{}') == {}\n"
-            )
-        },
-    )
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-q", "-m", "tests")
-    test_commit = _git(repo, "rev-parse", "HEAD")
-    with pytest.raises(CandidateRejected) as got:
-        refuse_new_sys_path_mutation(repo, base, cand, tuple(candidate), test_commit)
-    assert got.value.code == "CANDIDATE_SYS_PATH_MUTATION"
+    with tempfile.TemporaryDirectory() as temp_dir:
+        repo = Path(temp_dir).resolve()
+        _git(repo, "init", "-q")
+        base_files = {
+            "src/calc.py": "def add(a, b):\n    return a + b\n",
+            "src/helper.py": "def five():\n    return 5\n",
+        }
+        _write(repo, base_files)
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "-m", "base")
+        base = _git(repo, "rev-parse", "HEAD")
+        _write(repo, candidate)
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "-m", "candidate")
+        cand = _git(repo, "rev-parse", "HEAD")
+        _write(
+            repo,
+            {
+                "tests/test_regression.py": (
+                    "from calc import add\nfrom helper import five\nimport json\n"
+                    "def test_candidate():\n    assert add(2, 3) == 5\n"
+                    "    assert five() == 5\n    assert json.loads('{}') == {}\n"
+                )
+            },
+        )
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "-m", "tests")
+        test_commit = _git(repo, "rev-parse", "HEAD")
+        with pytest.raises(CandidateRejected) as got:
+            refuse_new_sys_path_mutation(repo, base, cand, tuple(candidate), test_commit)
+        assert got.value.code == "CANDIDATE_SYS_PATH_MUTATION"

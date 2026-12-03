@@ -90,7 +90,7 @@ from cairnwork.verifier_exec import (  # low-level run primitives, split out for
     _write_new,
     opaque_clone_id,
 )
-from cairnwork.verifier_failure_summary import failure_reason, with_failure_detail
+from cairnwork.verifier_failure_summary import failure_reason, labelled_why
 from cairnwork.verifier_run import VerifierRun
 from cairnwork.verifier_spec import (  # re-exported for existing importers
     VerifierRejected,
@@ -126,6 +126,7 @@ def run_verifiers(
     timeout: int = DEFAULT_TIMEOUT_SECONDS,
     note: str = "",
     deny: bool = False,
+    label_candidate: bool = False,
 ) -> tuple[VerifierRun, ...]:
     """Run each spec on a fresh checkout of candidate_commit; a failing test is not an error.
 
@@ -145,15 +146,16 @@ def run_verifiers(
         require_plain_dirs(ctx.repo, candidate_commit, settings.pythonpath)
     account = ctx.account
     keep = bool(ctx.attempt_id) and run_id == f"{ctx.attempt_id}-v"  # the Core run's own id
+    rest = (candidate_commit, timeout, settings, note, deny, keep, label_candidate)
     if account is not None:
         python = verifier_interpreter(ctx)
         ctx = replace(ctx, run_root=account.run_root)
         # a prelude refusal is AccountUnusableBeforeRun (#803)
         with locked_prelude(account, python, lock_wait_seconds(len(specs), timeout), ctx.repo):
-            batch = _Batch(ctx, python, candidate_commit, timeout, settings, note, deny, keep)
+            batch = _Batch(ctx, python, *rest)
             return _run_all(batch, specs, run_id)
     python = verifier_interpreter(ctx)
-    batch = _Batch(ctx, python, candidate_commit, timeout, settings, note, deny, keep)
+    batch = _Batch(ctx, python, *rest)
     return _run_all(batch, specs, run_id)
 
 
@@ -171,6 +173,7 @@ class _Batch:
     note: str
     deny: bool = False
     keep_log: bool = False  # the Core run's: recovery keeps its verify log (EVIDENCE_MARK)
+    label_candidate: bool = False  # #2015: candidate runs only (pipeline_judge._candidate_runs)
 
 
 def _run_all(batch: _Batch, specs, run_id) -> tuple[VerifierRun, ...]:
@@ -358,7 +361,7 @@ def _run_one_in(batch: _Batch, spec, checkout, plugins, ini_text, private, chann
             verdict, profile, ran, timed_out, mutated, survivors, too_big, returncode, forged,
             not_run, bool(ctx.test_commit), denial,
         )  # fmt: skip
-        why = with_failure_detail(reason, ctx, spec, verdict, log_path)
+        why = labelled_why(batch, reason, spec, verdict, log_path, returncode, timed_out)
     digest = _record_digest(
         candidate_commit=candidate_commit,
         verifier_id=spec.verifier_id,
