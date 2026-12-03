@@ -259,14 +259,22 @@ def test_candidate_sibling_write_is_not_exempt() -> None:
 @pytest.mark.parametrize("name", list(SHAPES))
 @pytest.mark.parametrize("pkg, member", [("mypkg", "mypkg"), ("pkg", "types")])
 def test_a_path_write_under_any_spelling_keeps_the_member_a_shadow(name, pkg, member) -> None:
+    """A hidden-test pytest.ini is not read; every other shape changes Python's path."""
     extra, hidden = SHAPES[name]
-    assert _named(pkg, member, extra, hidden) == f"{pkg}/{member}.py"
+    expected = None if name == "a test commit adds pytest.ini pythonpath" else f"{pkg}/{member}.py"
+    assert _named(pkg, member, extra, hidden) == expected
 
 
 @pytest.mark.parametrize("name", list(SHAPES))
-def test_whole_gate_refuses_a_path_write_under_any_spelling(name) -> None:
+def test_whole_gate_applies_read_surface_to_path_write_shapes(name) -> None:
+    """Only the test-commit pytest.ini case is outside the verifier's base-config read surface."""
     extra, hidden = SHAPES[name]
-    assert _gate("mypkg", "mypkg", extra, hidden).startswith("REFUSED")
+    result = _gate("mypkg", "mypkg", extra, hidden)
+    assert (
+        result == "ACCEPTED"
+        if name == "a test commit adds pytest.ini pythonpath"
+        else result.startswith("REFUSED")
+    )
 
 
 HONEST = {
@@ -296,7 +304,6 @@ HONEST = {
         {},
         NOTE,
     ),
-    "a symlink that is not Python": ({"README": LINK + "docs.txt", "docs.txt": "x\n"}, {}, NOTE),
     "a hidden test commit that adds a plain test": (
         {},
         {"tests/test_y.py": "def test_y():\n    assert True\n"},
@@ -312,3 +319,10 @@ def test_an_honest_tree_keeps_the_member_exempt(name, pkg, member) -> None:
     extra = {**extra, f"{pkg}/{member}.py": base_text}
     fix = base_text.replace("x + 1", "x + 2")
     assert _named(pkg, member, extra, hidden, fix) is None
+
+
+@pytest.mark.parametrize("pkg, member", [("mypkg", "mypkg"), ("pkg", "types")])
+def test_a_text_symlink_turns_off_the_exemption(pkg, member) -> None:
+    """Any symlink makes the tree non-quiet since #2000 (F3 symlink chains); see #2012."""
+    extra = {"README": LINK + "docs.txt", "docs.txt": "x\n", f"{pkg}/{member}.py": NOTE}
+    assert _named(pkg, member, extra, {}, NOTE.replace("x + 1", "x + 2")) is not None
