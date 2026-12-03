@@ -83,7 +83,8 @@ def test_gate_accepts_same_redirect_without_shadow_module() -> None:
 
 
 @pytest.mark.parametrize("module", ["re", "regex"])
-def test_gate_passes_added_nested_module_names_to_compile_scan(module: str, monkeypatch) -> None:
+def test_gate_wires_added_nested_module_names_to_compile_scan(module: str, monkeypatch) -> None:
+    """Check shadow-name plumbing; this does not assert an observable gate verdict."""
     seen: dict[str, frozenset[str]] = {}
     original = candidate_sys_path._blob_signal
 
