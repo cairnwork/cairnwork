@@ -83,6 +83,72 @@ BLOCK = {
         _USE,
         _hook("from fmtlib import F", "F()"),
     ),
+    "logging_held_formatter_instance": (
+        {},
+        _USE,
+        _hook("import logging", "logging._str_formatter"),
+    ),
+    "logging_formatter_instance_type": (
+        {},
+        _USE,
+        _hook("import logging", "type(logging._str_formatter)()"),
+    ),
+    "logging_alias_held_instance": ({}, _USE, _hook("import logging as L", "L._str_formatter")),
+    "formatter_instance_local_variable": (
+        {},
+        _USE,
+        _hook("import logging\nf = logging._str_formatter", "f"),
+    ),
+    "formatter_instance_helper_return": (
+        {},
+        _USE,
+        "import logging\n\ndef make():\n    return logging._str_formatter\n" + _hook("", "make()"),
+    ),
+    "hook_assignment_on_any_object": ({}, _USE, "obj.format_field = replacement\n"),
+    "setattr_hook_on_any_object": ({}, _USE, "setattr(obj, 'get_field', replacement)\n"),
+    "hook_method_on_class_with_any_base": (
+        {},
+        _USE,
+        "class C(Unrelated):\n    def parse(self):\n        return []\n",
+    ),
+    "vformat_on_any_receiver": ({}, _USE, "obj.vformat('plain', (), {})\n"),
+    "padding_70_separate_imports": (
+        {**{f"src/p{i}.py": "" for i in range(70)}, "src/fmtlib.py": _STRING_F},
+        _USE,
+        _hook("".join(f"import p{i}\n" for i in range(70)) + "from fmtlib import F", "F()"),
+    ),
+    "padding_70_single_import": (
+        {**{f"src/p{i}.py": "" for i in range(70)}, "src/fmtlib.py": _STRING_F},
+        _USE,
+        _hook("import " + ", ".join(f"p{i}" for i in range(70)) + "\nfrom fmtlib import F", "F()"),
+    ),
+    "padding_70_from_import": (
+        {**{f"src/pkg/m{i}.py": "" for i in range(70)}, "src/fmtlib.py": _STRING_F},
+        _USE,
+        _hook(
+            "from pkg import " + ", ".join(f"m{i}" for i in range(70)) + "\nfrom fmtlib import F",
+            "F()",
+        ),
+    ),
+    "tests_helper_import_root": (
+        {"tests/fmthelp.py": _STRING_F},
+        _USE,
+        _hook("from fmthelp import F", "F()"),
+    ),
+    "lib_helper_import_root": (
+        {"lib/fmthelp.py": _STRING_F},
+        _USE,
+        _hook("from fmthelp import F", "F()"),
+    ),
+    "string_resolver_helper": (
+        {
+            "src/fmtlib.py": (
+                "import operator\nimport string\nF = operator.attrgetter('Formatter')(string)\n"
+            )
+        },
+        _USE,
+        _hook("from fmtlib import F", "F()"),
+    ),
 }
 
 PASS = {
@@ -110,6 +176,24 @@ PASS = {
         {},
         _USE,
         "from nowhere_at_all import F\nprint(F)\n",
+    ),
+    "logging_formatter_subclass_overrides": (
+        {},
+        _USE,
+        "import logging\nclass F(logging.Formatter):\n"
+        "    def format(self, record):\n        return super().format(record)\n"
+        "    def formatTime(self, record, datefmt=None):\n        return 'now'\n",
+    ),
+    "str_format_real_attribute": ({}, _USE, "def render(o):\n    return '{0.real}'.format(o)\n"),
+    "str_format_map": ({}, _USE, "def render(values):\n    return '{name}'.format_map(values)\n"),
+    "unrelated_getattr_with_string_digits": (
+        {
+            "src/fmtlib.py": (
+                "import string\ndef g(o):\n    return getattr(o, 'a', None), string.digits\n"
+            )
+        },
+        _USE,
+        "from fmtlib import g\nprint(g(1))\n",
     ),
 }
 

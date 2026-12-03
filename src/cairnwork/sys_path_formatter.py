@@ -1,14 +1,16 @@
-"""Recognize imports of the stdlib string formatter in a parsed source file."""
+"""Recognize receiver-independent string formatter hooks in changed Python source (#2033).
+
+Any hook-name method in any class, literal ``setattr`` binding, hook attribute assignment, or
+``.vformat`` call is a signal. This intentionally accepts false refusals for unrelated objects
+using those names. Computed hook names and aliased ``setattr`` calls remain unrecognized.
+"""
 
 from __future__ import annotations
 
 import ast
-from pathlib import Path
-
-from cairnwork.git_read_cap import read_git_bytes
-from cairnwork.gitcmd import GitCommandError, run_git
 
 FORMATTER_WORDS = frozenset({"Formatter", "_string", "string"})
+_HOOK_NAMES = frozenset({"format_field", "convert_field", "get_value", "get_field", "parse"})
 
 
 def uses_string_formatter(nodes: list[ast.AST]) -> bool:
@@ -40,83 +42,34 @@ def uses_string_formatter(nodes: list[ast.AST]) -> bool:
     )
 
 
-def _dynamic_string_lookup(nodes: list[ast.AST]) -> bool:
-    """Whether a module imports string and also looks names up dynamically (getattr and kin)."""
-    imports_string = any(
-        isinstance(n, ast.Import) and any(a.name == "string" for a in n.names) for n in nodes
-    )
-    return imports_string and any(
-        (isinstance(n, ast.Name) and n.id in {"getattr", "vars", "__import__"})
-        or (isinstance(n, ast.Attribute) and n.attr == "__dict__")
-        for n in nodes
-    )
-
-
-_MAX_MODULES = 64
-_ROOTS = ("", "src/")
-
-
-def _candidates(tree: ast.AST, path: str, files: frozenset[str]) -> list[str]:
-    """Repo files the imports in one parsed module can name (a superset; only real files)."""
-    here = str(Path(path).parent)
-    here = "" if here == "." else here + "/"
-    found: list[str] = []
-
-    def emit(prefix: str, parts: list[str]) -> None:
-        for i in range(1, len(parts) + 1):
-            base = prefix + "/".join(parts[:i])
-            found.extend(f for f in (base + ".py", base + "/__init__.py") if f in files)
-
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                for root in (*_ROOTS, here):
-                    emit(root, alias.name.split("."))
-        elif isinstance(node, ast.ImportFrom):
-            mod = node.module.split(".") if node.module else []
-            if node.level:
-                pkg = here.rstrip("/").split("/") if here else []
-                up = node.level - 1
-                if up > len(pkg):
-                    continue
-                prefix = "/".join(pkg[: len(pkg) - up])
-                roots = [prefix + "/" if prefix else ""]
-            else:
-                roots = [*_ROOTS, here]
-            for root in roots:
-                if mod:
-                    emit(root, mod)
-                else:
-                    found.extend(f for f in (root + "__init__.py",) if f in files)
-                for alias in node.names:
-                    if alias.name != "*":
-                        emit(root, [*mod, alias.name])
-    return found
-
-
-def reaches_string_formatter(repo: Path, commit: str, path: str, data: bytes) -> bool:
-    """Whether the file, or a repo module it imports (transitively), uses the stdlib formatter."""
+def has_formatter_receiver_signal(data: bytes) -> bool:
+    """Match hook binding or ``vformat`` use without needing to identify the receiver."""
     try:
         tree = ast.parse(data)
-        listing = run_git(repo, "ls-tree", "-r", "--name-only", "-z", commit)
-    except (SyntaxError, ValueError, RecursionError, MemoryError, GitCommandError):
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
         return False
-    files = frozenset(listing.split("\0"))
-    seen = {path}
-    queue = [(path, tree)]
-    while queue and len(seen) <= _MAX_MODULES:
-        cur, cur_tree = queue.pop(0)
-        for mod in _candidates(cur_tree, cur, files):
-            if mod in seen or len(seen) > _MAX_MODULES:
-                continue
-            seen.add(mod)
-            try:
-                blob = read_git_bytes(repo, "cat-file", "blob", f"{commit}:{mod}")
-                sub = ast.parse(blob)
-                nodes = list(ast.walk(sub))
-                if uses_string_formatter(nodes) or _dynamic_string_lookup(nodes):
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            if node.func.attr == "vformat":
+                return True
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "setattr"
+        ):
+            if len(node.args) > 1 and isinstance(node.args[1], ast.Constant):
+                if node.args[1].value in _HOOK_NAMES:
                     return True
-            except (GitCommandError, ValueError, SyntaxError, RecursionError, MemoryError):
-                continue
-            queue.append((mod, sub))
+        if (
+            isinstance(node, ast.Attribute)
+            and isinstance(node.ctx, ast.Store)
+            and node.attr in _HOOK_NAMES
+        ):
+            return True
+        if isinstance(node, ast.ClassDef) and any(
+            isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and member.name in _HOOK_NAMES
+            for member in node.body
+        ):
+            return True
     return False
