@@ -120,6 +120,53 @@ def outside_allow_list(
         return True
 
 
+def has_nested_pytest(source: bytes) -> bool:
+    """Whether an allowed subprocess call starts pytest in a child Python process."""
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return False
+    modules = {
+        alias.name.split(".")[0]
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import)
+        for alias in node.names
+    }
+    launchers = {
+        alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module == "subprocess"
+        for alias in node.names
+        if alias.name in _LAUNCH and alias.asname is None
+    }
+    if "subprocess" not in modules and not launchers:
+        return False
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        module_launch = (
+            isinstance(func, ast.Attribute)
+            and isinstance(func.value, ast.Name)
+            and func.value.id == "subprocess"
+            and func.attr in _LAUNCH
+        )
+        direct_launch = isinstance(func, ast.Name) and func.id in launchers
+        if not (module_launch or direct_launch):
+            continue
+        if _listed_command(node):
+            if not isinstance(node.args[0], (ast.List, ast.Tuple)):
+                return True  # cannot read the argv: keep the rule (conservative)
+            words: list[str] = []
+            for elt in node.args[0].elts:
+                if not (isinstance(elt, ast.Constant) and isinstance(elt.value, str)):
+                    return True  # non-literal argv element: keep the rule (conservative)
+                words.append(elt.value)
+            if words[1:3] == ["-m", "pytest"]:
+                return True
+    return False
+
+
 class _Check:
     def __init__(
         self,

@@ -7,7 +7,9 @@ directory on ``sys.path``. A module in a regular package can only replace anothe
 something puts its directory first on the search path, so the exemption there needs the change set
 itself to add, remove or move no statement that names a path word, to call no helper that does,
 and to touch no file other than Python source. The quiet-tree floor follows the verifier's pinned
-read surface: only files Python/pytest can load and retained base pytest settings affect it.
+read surface: only files Python/pytest can load and retained base pytest settings affect it. If a
+test source launches allowed nested pytest, root pytest configuration is readable from the
+checkout and the quiet-tree exemption does not apply.
 Anything unreadable, unparseable or of another change type counts as a possible redirect.
 """
 
@@ -18,7 +20,7 @@ import warnings
 from collections.abc import Iterable
 from pathlib import Path
 
-from cairnwork.candidate_shadow_allow import outside_allow_list
+from cairnwork.candidate_shadow_allow import has_nested_pytest, outside_allow_list
 from cairnwork.candidate_shadow_member import _name_key
 from cairnwork.candidate_shadow_quiet import strict_tree_signal
 from cairnwork.candidate_shadow_redirect import redirects_search_path_syntax
@@ -124,6 +126,7 @@ def tree_is_quiet(
     changed: dict[str, str],
     entries: Iterable[tuple[int, str, str, str]],
     redirected: bool,
+    test_commit: str | None = None,
 ) -> bool:
     """Apply the verifier-read-surface floor for the member-edit exemption.
 
@@ -131,6 +134,7 @@ def tree_is_quiet(
     may discover. Every conftest is included in the Python redirect scan. The verifier's retained
     base settings must have no pythonpath and a safe import mode. Other non-Python files are outside
     its pinned read surface; its private ini and checkout confcutdir exclude ancestor setup files.
+    A nested pytest launch reads root configuration from the checkout, so that surface is not quiet.
     """
     entries = list(entries)
     return not (
@@ -138,4 +142,33 @@ def tree_is_quiet(
         or any(e[0] == _SYMLINK for e in entries)
         or strict_tree_signal(repo, base_commit, entries)
         or not inherited_signals_only(repo, base_commit, candidate, changed)
+        or _nested_pytest_reads_root_config(repo, test_commit or candidate, entries)
     )
+
+
+def _nested_pytest_reads_root_config(repo: Path, candidate: str, entries: list) -> bool:
+    """Whether a pytest test source launches nested pytest in a tree with root config."""
+    configs = {
+        "pytest.ini",
+        ".pytest.ini",
+        "pytest.toml",
+        ".pytest.toml",
+        "pyproject.toml",
+        "setup.cfg",
+        "tox.ini",
+    }
+    paths = {entry[3] for entry in entries}
+    if not configs & paths:
+        return False
+    try:
+        return any(
+            _test_source(path) and has_nested_pytest(_blob(repo, candidate, path)) for path in paths
+        )
+    except (GitCommandError, OSError, ValueError, UnicodeError):
+        return True
+
+
+def _test_source(path: str) -> bool:
+    """Whether a Python path has a pytest test-module spelling."""
+    name = path.rsplit("/", 1)[-1]
+    return path.endswith(".py") and (name.startswith("test_") or name.endswith("_test.py"))

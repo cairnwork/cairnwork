@@ -62,7 +62,9 @@ def find_shadow_file(
     }
     init_dirs -= broken_init_dirs([[e[3] for e in tree] for tree in trees.values()])
     directories, entries = tree_layout(trees)
-    quiet = tree_is_quiet(repo, base_commit, candidate, changed, chain(*trees.values()), redirected)
+    quiet = tree_is_quiet(
+        repo, base_commit, candidate, changed, chain(*trees.values()), redirected, commits[-1]
+    )
     for path in sorted(changed):
         if _is_shadow(
             path,
