@@ -82,6 +82,16 @@ _MARKS = frozenset({"parametrize", "usefixtures", "filterwarnings", "skip"})
 _STDLIB = frozenset(sys.stdlib_module_names) | frozenset(sys.builtin_module_names)
 
 
+def _alias_name_allowed(alias: ast.alias) -> bool:
+    """Whether an import binds its original name, including an explicit same-name alias."""
+    return alias.asname in {None, alias.name}
+
+
+def _launcher_names(aliases: list[ast.alias]) -> set[str]:
+    """Names bound to allowed subprocess launchers, including same-name aliases."""
+    return {alias.name for alias in aliases if alias.name in _LAUNCH and _alias_name_allowed(alias)}
+
+
 def local_names(paths: list[str]) -> frozenset[str]:
     """Every directory name and module stem of the tree: what ``import <name>`` can mean there."""
     names: set[str] = set()
@@ -120,6 +130,52 @@ def outside_allow_list(
         return True
 
 
+def has_nested_pytest(source: bytes) -> bool:
+    """Whether an allowed subprocess call starts pytest in a child Python process."""
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return False
+    modules = {
+        alias.name.split(".")[0]
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import)
+        for alias in node.names
+    }
+    launchers = {
+        name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module == "subprocess"
+        for name in _launcher_names(node.names)
+    }
+    if "subprocess" not in modules and not launchers:
+        return False
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        module_launch = (
+            isinstance(func, ast.Attribute)
+            and isinstance(func.value, ast.Name)
+            and func.value.id == "subprocess"
+            and func.attr in _LAUNCH
+        )
+        direct_launch = isinstance(func, ast.Name) and func.id in launchers
+        if not (module_launch or direct_launch):
+            continue
+        if _listed_command(node):
+            if not isinstance(node.args[0], (ast.List, ast.Tuple)):
+                return True  # cannot read the argv: keep the rule (conservative)
+            words: list[str] = []
+            for elt in node.args[0].elts:
+                if not (isinstance(elt, ast.Constant) and isinstance(elt.value, str)):
+                    return True  # non-literal argv element: keep the rule (conservative)
+                words.append(elt.value)
+            if words[1:3] == ["-m", "pytest"]:
+                return True
+    return False
+
+
 class _Check:
     def __init__(
         self,
@@ -152,7 +208,7 @@ class _Check:
         if isinstance(node, ast.Import):
             for alias in node.names:
                 top = alias.name.split(".")[0]
-                if top not in self.ok_modules or alias.asname not in {None, alias.name}:
+                if top not in self.ok_modules or not _alias_name_allowed(alias):
                     return True
                 if top in self.inert and top not in ALLOWED:
                     self.inert_used.add(top)
@@ -179,9 +235,7 @@ class _Check:
                 for name in names
             ):
                 return True
-            if top not in self.ok_modules or any(
-                a.asname not in {None, a.name} for a in node.names
-            ):
+            if top not in self.ok_modules or any(not _alias_name_allowed(a) for a in node.names):
                 return True
             if top in self.inert and top not in ALLOWED:
                 return True  # ``from string import x`` may mean the stdlib module
@@ -191,7 +245,7 @@ class _Check:
             if top in _CLOSED and not all(_closed_ok(top, name) for name in names):
                 return True
             if top == "subprocess":
-                self.launchers |= names & _LAUNCH
+                self.launchers |= _launcher_names(node.names)
         return False
 
     def _flag(self, node: ast.AST) -> bool:
