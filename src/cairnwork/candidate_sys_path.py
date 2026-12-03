@@ -163,6 +163,7 @@ def refuse_new_sys_path_mutation(
     candidate: str,
     allowed: tuple[str, ...] | list[str],
     test_commit: str | None = None,
+    import_paths: tuple[str, ...] | list[str] = (),
 ) -> None:
     """Refuse a changed own Python file with a source-visible import-system signal when a file the
     candidate added or modified can shadow an imported module. Only ``allowed`` files are read for
@@ -211,7 +212,7 @@ def refuse_new_sys_path_mutation(
                     )
         # a new standard-library-named file needs no signal to shadow (#1829); checked last so
         # the signal rules above keep their own messages
-        refuse_stdlib_named_adds(repo, candidate, changes.entries, own)
+        refuse_stdlib_named_adds(repo, candidate, changes.entries, own, import_paths)
     except CandidateRejected:
         raise
     except (
