@@ -47,6 +47,10 @@ tracked symlink), since Python may import code there the scan never reads;
 or when it has more than ``MAX_FILES`` Python files or ``MAX_BYTES`` of them, or git fails. Every
 one of these answers seals nothing, the stricter outcome: each directory counts as an import root,
 as before #382.
+
+A module-level bare ``import inspect`` / ``import types`` read only through ``SAFE_ATTRS`` is
+exempt only when every Python file of the commit is readable and none has a star import (a star
+import would hand the name to another file, #1966); the function-local exemption is unconditional.
 """
 
 from __future__ import annotations
@@ -110,7 +114,42 @@ def may_edit_sys_path(repo: Path, commit: str) -> bool:
         _leaves(path, target, links) for path, target in zip(links, blobs[len(oids) :], strict=True)
     ):
         return True
-    return any(may_edit_sys_path_blob(data) for data in blobs[: len(oids)])
+    module_level_ok = not _has_star_import(blobs[: len(oids)])
+    return any(
+        scan_sys_path_blob(data, module_level_ok=module_level_ok) is not False
+        for data in blobs[: len(oids)]
+    )
+
+
+def tree_has_star_import(repo: Path, commit: str) -> bool:
+    """Whether commit has a star import or cannot be trusted to have none."""
+    found = _python_blobs(repo, commit)
+    if found is None:
+        return True
+    oids, links = found
+    blobs = _read_blobs(repo, [*oids, *links.values()])
+    if blobs is None:
+        return True
+    if any(
+        _leaves(path, target, links) for path, target in zip(links, blobs[len(oids) :], strict=True)
+    ):
+        return True
+    return _has_star_import(blobs[: len(oids)])
+
+
+def _has_star_import(blobs: list[bytes]) -> bool:
+    """Treat any parse failure as a possible star import."""
+    for data in blobs:
+        try:
+            tree = ast.parse(data)
+        except (SyntaxError, ValueError, RecursionError, MemoryError):
+            return True
+        if any(
+            isinstance(node, ast.ImportFrom) and any(alias.name == "*" for alias in node.names)
+            for node in ast.walk(tree)
+        ):
+            return True
+    return False
 
 
 def _python_blobs(repo: Path, commit: str) -> tuple[list[str], dict[str, str]] | None:
@@ -206,12 +245,12 @@ def _mentions(data: bytes) -> bool:
     return _scan_blob(data) is not False
 
 
-def scan_sys_path_blob(data: bytes) -> bool | None:
+def scan_sys_path_blob(data: bytes, *, module_level_ok: bool = False) -> bool | None:
     """Return a signal, or None when encoding/parsing prevents a trustworthy scan."""
-    return _scan_blob(data)
+    return _scan_blob(data, module_level_ok=module_level_ok)
 
 
-def _scan_blob(data: bytes) -> bool | None:
+def _scan_blob(data: bytes, *, module_level_ok: bool = False) -> bool | None:
     """Scan one source blob; None distinguishes unreadable input from a detected signal."""
     if any(word in data for word in _WORDS):
         return True
@@ -225,7 +264,7 @@ def _scan_blob(data: bytes) -> bool | None:
             tree = ast.parse(data)
     except (SyntaxError, ValueError, RecursionError, MemoryError):
         return None  # callers fail closed when changed input cannot be parsed
-    return _uses_import_system(tree)
+    return _uses_import_system(tree, module_level_ok=module_level_ok)
 
 
 def _plain_encoding(data: bytes) -> bool:
@@ -238,11 +277,12 @@ def _plain_encoding(data: bytes) -> bool:
         return False
 
 
-def _uses_import_system(tree: ast.AST) -> bool:
+def _uses_import_system(tree: ast.AST, *, module_level_ok: bool = False) -> bool:
     nodes = list(ast.walk(tree))
     sys_names, os_names, modules, roots = {"sys"}, set(_OS_MODULES), set(), set()
     from_modules = set()  # names a ``from`` import binds that are spelled like a module
-    runners, plain = Runners(), benign_imports(tree)  # entry points; function-local inspect
+    plain = benign_imports(tree, module_level_ok=True) if module_level_ok else benign_imports(tree)
+    runners = Runners()
     for node in nodes:
         if id(node) not in plain and _dynamic(node):
             return True

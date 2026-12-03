@@ -24,12 +24,26 @@ import ast
 
 SAFE_ATTRS: dict[str, frozenset[str]] = {
     "inspect": frozenset(
-        {"signature", "isclass", "isfunction", "ismethod", "iscoroutinefunction", "Parameter",
-         "getdoc", "cleandoc"}
+        {
+            "signature",  # Signature inspection is the intended narrow read.
+            "isclass",  # Type predicates do not expose import state.
+            "isfunction",  # Function predicates do not expose import state.
+            "ismethod",  # Method predicates do not expose import state.
+            "iscoroutinefunction",  # Coroutine predicates do not expose import state.
+            "Parameter",  # Parameter metadata construction is the intended narrow read.
+            "getdoc",  # Documentation lookup is the intended narrow read.
+            "cleandoc",  # Documentation cleanup is the intended narrow read.
+        }
     ),
     "types": frozenset(
-        {"SimpleNamespace", "MethodType", "GeneratorType", "NoneType", "GenericAlias",
-         "MappingProxyType"}
+        {
+            "SimpleNamespace",  # Lightweight namespace construction is the intended narrow read.
+            "MethodType",  # Method wrapper construction is the intended narrow read.
+            "GeneratorType",  # The generator type constant is metadata.
+            "NoneType",  # The None type constant is metadata.
+            "GenericAlias",  # Generic alias construction is the intended narrow read.
+            "MappingProxyType",  # Read-only mapping wrapper construction is a narrow read.
+        }
     ),
 }  # fmt: skip
 
@@ -108,16 +122,32 @@ def _function_imports(root: ast.AST) -> set[int]:
     return found
 
 
-def benign_imports(tree: ast.AST) -> set[int]:
+def _module_imports(root: ast.AST) -> set[int]:
+    """ids of imports in module scope, excluding class and function bodies."""
+    found: set[int] = set()
+    stack: list[tuple[ast.AST, bool]] = [(root, False)]
+    while stack:
+        node, nested = stack.pop()
+        if isinstance(node, ast.Import) and not nested:
+            found.add(id(node))
+        nested |= isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+        stack.extend((child, nested) for child in ast.iter_child_nodes(node))
+    return found
+
+
+def benign_imports(tree: ast.AST, *, module_level_ok: bool = False) -> set[int]:
     """ids of the bare ``import inspect`` / ``import types`` nodes that only read SAFE_ATTRS."""
     nodes = list(ast.walk(tree))  # iterative: a deeply nested source cannot recurse
     in_function = _function_imports(tree)
+    in_module = _module_imports(tree) if module_level_ok else set()
     candidates = {
         a.name: id(n)
         for n in nodes
         if isinstance(n, ast.Import) and len(n.names) == 1
         for a in n.names
-        if a.asname is None and a.name in SAFE_ATTRS and id(n) in in_function
+        if a.asname is None
+        and a.name in SAFE_ATTRS
+        and (id(n) in in_function or id(n) in in_module)
     }
     bad: set[str] = set()
     ok_loads: set[int] = set()  # Name loads that are the receiver of a safe attribute read

@@ -38,6 +38,7 @@ Write-side residuals (#1178): subprocess/shell/archive writes, ``open`` reached 
 from __future__ import annotations
 
 import ast
+import functools
 import re
 import subprocess
 from collections.abc import Iterable
@@ -59,7 +60,7 @@ from cairnwork.changeset import ChangeSetError, read_change_set
 from cairnwork.git_read_cap import read_git_bytes
 from cairnwork.gitcmd import GitCommandError
 from cairnwork.sys_path_names import DYNAMIC_ATTRS, DYNAMIC_NAMES
-from cairnwork.sys_path_scan import scan_sys_path_blob
+from cairnwork.sys_path_scan import scan_sys_path_blob, tree_has_star_import
 from cairnwork.workspace import CandidateRejected
 
 _OID = re.compile(r"^[0-9a-f]{40}$")
@@ -247,6 +248,12 @@ def _rebound_elsewhere(repo: Path, commit: str, paths: list[str]) -> frozenset[s
     return found
 
 
+@functools.lru_cache(maxsize=8)
+def _star_free_tree(repo: Path, commit: str) -> bool:
+    """Whether no Python file of the (content-addressed) commit has a star import (#1966)."""
+    return not tree_has_star_import(repo, commit)
+
+
 def _blob_signal(
     repo: Path,
     base: str,
@@ -259,7 +266,7 @@ def _blob_signal(
     needs a shadow file) or _MACHINERY (an added or removed statement reaches machinery).
     Unreadable or unparseable candidate source fails closed."""
     data = read_git_bytes(repo, "cat-file", "blob", f"{commit}:{path}")
-    signal = scan_sys_path_blob(data)
+    signal = scan_sys_path_blob(data, module_level_ok=_star_free_tree(repo, commit))
     if signal is None:
         raise ValueError(f"{commit}:{path} could not be parsed or decoded")
     added = changed[path] == "ADD"
