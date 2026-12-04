@@ -173,7 +173,8 @@ BAD |= {
     "setup-py-in-def": {"setup.py": "def unused():\n    setup(install_requires=['fake-dep'])\n"},
 }
 BAD |= {"ini": {"tox.ini": "[tox]\nenvlist = {a,b}\n"}, "toml": {"tox.toml": "env_list = 1"}}
-BAD |= {"tool": {"pyproject.toml": "[tool.tox]\nenv_list = 1"}, "cfg": {"setup.cfg": "[tox:tox]\n"}}
+BAD |= {"tool": {"pyproject.toml": "[tool.tox]\nenv_list = 1"}}
+BAD |= {"cfg": {"setup.cfg": "[tox:tox]\nenvlist = {a,b}\n"}}
 PIP = "https://x/zz_mod-1.0-py3-none-any.whl|git+https://x/y.git#egg=zz_mod"
 PIP += "|-e git+https://x/y.git#egg=zz_mod|--editable=git+https://x/y.git#egg=zz_mod"
 PIP += "|file:///x/zz_mod-1.0-py3-none-any.whl|zz_mod-1.0-py3-none-any.whl|--pre --x"
