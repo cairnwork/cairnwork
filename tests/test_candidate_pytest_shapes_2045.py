@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+import cairnwork
 from cairnwork.candidate_pytest_shapes import (
     env_writes,
     import_aliases,
@@ -145,3 +146,18 @@ def test_aliases_undo_import_renames() -> None:
     source = "import importlib as il\nfrom unittest.mock import patch as p\nimport os.path\n"
     aliases = import_aliases(ast.parse(source))
     assert aliases == {"il": "importlib", "p": "unittest.mock.patch", "os": "os"}
+
+
+def test_only_the_new_readers_import_the_helper() -> None:
+    """A helper only: no verdict module imports it, so merging it moves no verdict."""
+    readers = (
+        "candidate_pytest_shapes",
+        "candidate_added_roots",
+        "candidate_added_writers",
+        "candidate_added_names",
+        "candidate_added_provided",
+    )
+    py = Path(cairnwork.__file__).parent.rglob("*.py")
+    name = "candidate_pytest_shapes"
+    users = [p.name for p in py if p.stem not in readers and name in p.read_text()]
+    assert users == []
