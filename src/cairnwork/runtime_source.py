@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import ast
 import os
+import stat
 import sys
 from dataclasses import dataclass, replace
 
@@ -50,18 +51,37 @@ def attach_imports(record: CollectedRecord, checkout) -> CollectedRecord:
     out = []
     for name, file in record.loaded_finish:
         pkg = name if os.path.basename(file) == "__init__.py" else name.rpartition(".")[0]
-        out.append((file, tuple(sorted(_imports(file, pkg)))))
+        out.append((file, tuple(sorted(_imports(file, pkg, record.root)))))
     return replace(record, imports=tuple(out))
 
 
-def _imports(path: str, pkg: str) -> set[str]:
+UNREADABLE = "!"  # marker: a loaded checkout file that is not a regular file inside the root
+
+
+def _read_source(path: str, root: str) -> bytes | None:
+    """The bytes of a regular file under ``root``, read the way collected_names reads records:
+    no FIFO blocking (O_NONBLOCK), no symlink (O_NOFOLLOW), and a size cap. None otherwise."""
+    real, base = os.path.abspath(path), os.path.abspath(root)
+    if os.path.commonpath([real, base]) != base:
+        return None
     try:
-        with open(path, "rb") as handle:
-            data = handle.read(_MAX_SOURCE + 1)
-        if len(data) > _MAX_SOURCE:
-            return set()
+        fd = os.open(real, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    except OSError:
+        return None
+    with os.fdopen(fd, "rb") as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            return None
+        data = handle.read(_MAX_SOURCE + 1)
+    return data if len(data) <= _MAX_SOURCE else None
+
+
+def _imports(path: str, pkg: str, root: str) -> set[str]:
+    data = _read_source(path, root)
+    if data is None:
+        return {UNREADABLE}  # fail closed: judge treats the file as changed and unreached
+    try:
         tree = ast.parse(data)
-    except (OSError, SyntaxError, ValueError, RecursionError, MemoryError):
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
         return set()
     names: set[str] = set()
     for node in ast.walk(tree):
@@ -189,9 +209,11 @@ def judge(record: CollectedRecord | None, changed, seeds) -> Finding:
     mods = {**_modules(root, changed), **files}
     imports = dict(record.imports)
     dynamic = [i for imps in imports.values() for i in imps if i[0] in "@~"]
+    unreadable = {rel(f) for f, imps in record.imports if UNREADABLE in imps}
     refs = {t for i in dynamic for t in _targets(i, mods, root)}
     changed_set = set(changed)
-    changed_loaded = {rel(f) for f in [*files.values(), *refs] if rel(f) in changed_set}
+    loaded = [*files.values(), *refs]
+    changed_loaded = {f for f in {rel(x) for x in loaded} | unreadable if f in changed_set}
     if not changed_loaded:
         return Finding()
     wanted = tuple(s.rstrip("/") for s in seeds if s)

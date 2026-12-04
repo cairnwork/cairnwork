@@ -4,16 +4,25 @@ Each case lays a base tree, the candidate's files and the hidden test over it, r
 collect-only pytest with the recorder, and asks ``runtime_source.judge`` about it. ``changed`` is
 every file the candidate or the test commit writes (the pipeline's base..judged diff)."""
 
+import contextlib
 import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
 
 from cairnwork.collected_names import collected_record
 from cairnwork.runtime_reach import resolve_record
-from cairnwork.runtime_source import Finding, attach_imports, judge, recording
+from cairnwork.runtime_source import (
+    UNREADABLE,
+    Finding,
+    _imports,
+    attach_imports,
+    judge,
+    recording,
+)
 from cairnwork.verifier_spec import VerifierSpec
 
 SRC = str(Path(__file__).resolve().parents[1] / "src")
@@ -339,3 +348,43 @@ def test_startup_files_in_checkout_are_not_loaded(tmp_path: Path) -> None:
 # lazy *static* import executed after collection are not in the recorder's snapshot. Dynamic
 # loads (import_module, __import__, open/exec of a .py) are seen by the static scan wherever
 # they are written, which is why the lazy static case is only a documented limit.
+
+
+def _read_in_thread(path, root):
+    """Run _imports on a worker thread: a read that blocks fails the test instead of hanging."""
+    box: dict = {}
+    worker = threading.Thread(target=lambda: box.update(out=_imports(path, "", root)), daemon=True)
+    worker.start()
+    worker.join(10)
+    if worker.is_alive():  # unblock the worker so the test process can exit
+        with contextlib.suppress(OSError):
+            os.close(os.open(path, os.O_WRONLY | os.O_NONBLOCK))
+        worker.join(10)
+    return box.get("out"), not worker.is_alive()
+
+
+def test_fifo_in_place_of_a_loaded_module_is_not_read(tmp_path: Path) -> None:
+    """Proof of the FIFO shape the probe hit: a loaded checkout file swapped for a FIFO after
+    collection must give no imports and must not block the parent process."""
+    fifo = tmp_path / "mod.py"
+    os.mkfifo(fifo)
+    out, finished = _read_in_thread(str(fifo), str(tmp_path))
+    assert finished and out == {UNREADABLE}
+
+
+def test_loaded_path_outside_the_checkout_is_not_read(tmp_path: Path) -> None:
+    outside = tmp_path.parent / (tmp_path.name + "-outside.py")
+    outside.write_text("import calc\n", encoding="utf-8")
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    assert _imports(str(outside), "", str(checkout)) == {UNREADABLE}
+
+
+def test_symlink_to_a_file_outside_is_not_followed(tmp_path: Path) -> None:
+    outside = tmp_path / "outside.py"
+    outside.write_text("import calc\n", encoding="utf-8")
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    link = checkout / "mod.py"
+    os.symlink(outside, link)
+    assert _imports(str(link), "", str(checkout)) == {UNREADABLE}
