@@ -11,6 +11,8 @@ from tests.test_candidate_stdlib_root_1829 import _git
 T = "import app.core\n\n\ndef test_x():\n    assert app.core\n"
 PD = '[project]\nname = "p"\ndependencies = ["zz-mod"]\n'
 GIT, R, B = ["git"], "requirements.txt", {"base.txt": "zz-mod\n", "pins.txt": ""}
+MORE = "--trusted-host x\n--only-binary :all:\n--no-binary=:none:\n--prefer-binary\n"
+MORE += "--use-feature=truststore\n--require-hashes\n--no-index\n--find-links ./w\nzz-mod\n"
 OPTS = "-e .\n.[test]\n--index-url https://x/simple\n--extra-index-url https://y\n-i https://z\n"
 
 
@@ -63,6 +65,9 @@ DECLARED = {
     "case-pyproject": {"PYPROJECT.TOML": '[project]\ndependencies = ["zz-mod"]\n'},
     "options-and-local-paths": {R: OPTS + "-f ./wheels\n--no-binary zz-mod\n--pre\nzz-mod\n"},
     "name-at-url": {R: "zz-mod @ https://x/a.whl\n"},
+    "name-at-vcs": {R: "zz-mod @ git+https://x/y.git\n"},
+    "parenthesized": {R: "zz-mod (>=1.0)\n"},
+    "more-options": {R: MORE},
     "hash-continued": {R: "zz-mod==1 \\\n    --hash=sha256:ab\n"},
     "dynamic-version": {"pyproject.toml": PD + 'dynamic = ["version"]\n'},
 }
@@ -105,6 +110,7 @@ def test_the_project_own_name_is_not_a_dependency(tmp_path):
 LOCK = '[[package]]\nname = "product"\n[[package]]\nname = "other-thing"\n'
 
 
+CHAIN = {f"{i}.txt": f"-r {i + 1}.txt\n" for i in range(1, 256)} | {"256.txt": "zz-mod\n"}
 INCLUDED = {
     "r-next-to-it": {"requirements-dev.txt": "-r ci/base.txt\n", "ci/base.txt": "zz-mod\n"},
     "r-relative-up": {"requirements/dev.txt": "--requirement=../ci/b.txt\n", "ci/b.txt": "zz-mod"},
@@ -113,18 +119,24 @@ INCLUDED = {
     "c-then-r": {R: "-c pins.txt -r base.txt\n", **B},
     "long-c-then-r": {R: "--constraint pins.txt --requirement base.txt\n", **B},
     "r-then-c": {R: "-r base.txt -c pins.txt\n", **B},
+    "c-holds-r": {**B, R: "-c pins.txt\n", "pins.txt": "-r base.txt\n"},
+    "constraint-holds-r": {**B, R: "--constraint=pins.txt\n", "pins.txt": "-rbase.txt\n"},
+    "c-c-r": {**B, R: "-c a.txt\n", "a.txt": "-c pins.txt\n", "pins.txt": "-r base.txt\n"},
+    "r-comment": {R: "-r base.txt  # comment\n", **B},
+    "256-includes": {R: "-r 1.txt\n", **CHAIN},
 }
 
 
 @pytest.mark.parametrize("files", list(INCLUDED.values()), ids=list(INCLUDED))
 def test_a_requirements_include_inside_the_tree_is_followed(tmp_path, files):
-    """``-r`` names count; a ``-c`` constraints file installs nothing, so its names do not."""
+    """``-r`` names count, also from inside a ``-c`` file; a ``-c`` file's own names do not."""
     got = provided_names(*_commit(tmp_path, files))
     assert got.declared == {"zz_mod"} and not got.open
 
 
 DEEP = "[" * 100000 + "]" * 100000
-BAD = {"bad-toml": {"pyproject.toml": "[project\n"}, "later": {"setup.py": "", "uv.lock": ""}}
+BAD = {"bad-toml": {"pyproject.toml": "[project\n"}}
+BAD |= {n: {n: ""} for n in ("setup.py", "Pipfile", "Pipfile.lock", "uv.lock", "poetry.lock")}
 BAD |= {
     "r-missing": {"requirements.txt": "zz-mod\n-r base.txt\n"},
     "r-url": {"requirements.txt": "-r https://example.com/r.txt\n"},
@@ -145,6 +157,9 @@ BAD |= {
     "local-path": {"requirements.txt": "./v/pkg\n"},
     "vcs-url": {"requirements.txt": "git+https://example.com/o/r\n"},
     "factor-outside-tox": {"requirements.txt": "py311: zz-mod\n"},
+    "e-up-from-subdir": {"requirements/dev.txt": "-e ..\n", "pyproject.toml": PD},
+    "requirements-dir-link": {"requirements": ("link", "deps"), "deps/prod.txt": "zz-mod\n"},
+    "257-includes": {R: "-r 0.txt\n", "0.txt": "-r 1.txt\n", **CHAIN},
 }
 BAD |= {"ini": {"tox.ini": "[tox]\nenvlist = {a,b}\n"}, "toml": {"tox.toml": "env_list = 1"}}
 BAD |= {"tool": {"pyproject.toml": "[tool.tox]\nenv_list = 1"}, "cfg": {"setup.cfg": "[tox:tox]\n"}}
@@ -153,6 +168,10 @@ PIP += "|-e git+https://x/y.git#egg=zz_mod|--editable=git+https://x/y.git#egg=zz
 PIP += "|file:///x/zz_mod-1.0-py3-none-any.whl|zz_mod-1.0-py3-none-any.whl|--pre --x"
 PIP += "|--requirem=base.txt|--requireme base.txt|--no-such-option zz-mod"
 BAD |= {line: {R: line + "\n", **B} for line in PIP.split("|")}  # pip installs these, or may
+WHL, TGZ, PKG = "zz_mod-1.0-py3-none-any.whl", "zz_mod-1.0.tar.gz", '[project]\nname = "vend"\n'
+PATHS = f"vend@1/pkg|vend@1/|vend@1/pkg[x]|my vend/pkg|my\tvend/pkg|{WHL}[x]|{TGZ}[x]"
+V = {f"{d}/pkg/pyproject.toml": PKG for d in ("vend@1", "my vend", "my\tvend")} | {WHL: "", TGZ: ""}
+BAD |= {line: {R: line + "\n", **V} for line in PATHS.split("|")} | {"bare": {R: f"{WHL}[x]\n"}}
 BAD |= {
     "archive-path": {R: "./vendor/zz_mod-1.0.tar.gz\n", "vendor/zz_mod-1.0.tar.gz": "x"},
     "dynamic-optional": {"pyproject.toml": PD + 'dynamic = ["optional-dependencies"]\n'},
