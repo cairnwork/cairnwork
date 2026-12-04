@@ -86,7 +86,6 @@ MUST_BLOCK = [
     pytest.param(
         {"tests/test_chdir.txt": ">>> import os\n>>> os.chdir('shadow')\n"},
         id="B18-chdir",
-        marks=pytest.mark.xfail(strict=True, reason="pre-existing os.chdir gap, tracked in #2053"),
     ),
     pytest.param(
         {"tests/test_p.txt": ">>> import sys\x0c; sys.path.insert(0, 'shadow')\n"},

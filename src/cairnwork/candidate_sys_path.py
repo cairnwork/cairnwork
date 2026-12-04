@@ -17,7 +17,9 @@ false refusals:
 a new or changed call to same-file code reaching import machinery; an added module some file
 imports, or a changed one sharing a module name, next to a redirect; an added or changed
 write or path edit paired with an existing opposite signal in one file, and a changed statement
-that uses a sys alias on the import tables. Any ``.write()``/``.writelines()`` call counts as a
+that uses a sys alias on the import tables. A chdir whose target is a name
+(``monkeypatch.chdir(tmp_path)``) next to a shadowable changed file is refused too, since the
+target cannot be evaluated here. Any ``.write()``/``.writelines()`` call counts as a
 file write, so an in-memory ``io.StringIO().write()`` next to a path edit is refused too: a
 receiver-trust exemption was tried on #1176 and could be bypassed by rebinding io (#1178).
 Two broad rules are intentional (#1189). Any ``.write()``/``.writelines()`` call counts as a
@@ -38,8 +40,10 @@ Write-side residuals (#1178): subprocess/shell/archive writes, ``open`` reached 
 from __future__ import annotations
 
 import ast
+import doctest
 import re
 import subprocess
+import unicodedata
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -48,6 +52,7 @@ from cairnwork.candidate_alias import (
     frozen_search_path_change,
     runtime_shadow_added,
 )
+from cairnwork.candidate_doc_store import doc_store_signal
 from cairnwork.candidate_shadow import find_shadow_file
 from cairnwork.candidate_statements import (
     SAFE_ATTRS,
@@ -66,6 +71,10 @@ from cairnwork.workspace import CandidateRejected
 _OID = re.compile(r"^[0-9a-f]{40}$")
 _OWN_KINDS = frozenset({"ADD", "MODIFY"})
 _REDIRECT, _MACHINERY, _RUNTIME = "redirect", "machinery", "runtime-shadow"
+# A working-directory change moves the empty sys.path entry, so it is a path redirect (#2053):
+# os.chdir, os.fchdir, contextlib.chdir, monkeypatch.chdir, ``from os import chdir``. Like any
+# redirect it is refused only when a changed file can shadow an imported module.
+_CHDIR_WORDS = ("chdir", "as_cwd")
 # Fail closed: a signalling file counts as a pure redirect only if no new or changed statement
 # names one of these (unparsed source, so string-built machinery names still fall here).
 # Same-file calls are followed only into import machinery, not dynamic access (#1111 review).
@@ -280,6 +289,51 @@ def _path_signal(
     return signal
 
 
+def _chdir_uses(data: bytes) -> int:
+    """Count code names and doctest strings that can change the working directory.
+
+    AST constants hold evaluated strings; a doctest prompt string is scanned through its
+    examples as code, and a computed ``__doc__``/``__test__`` store is a signal (#2072, #2053)."""
+    text = data.decode("utf-8", "replace")
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return 1  # an unscannable source is a signal, even when it has no chdir spelling
+    total = 0
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name):
+            total += _word_count(node.id)
+        elif isinstance(node, ast.Attribute):
+            total += _word_count(node.attr)
+        elif isinstance(node, ast.alias):
+            total += _word_count(node.name)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes)):
+            value = node.value
+            if isinstance(value, bytes):
+                value = value.decode("utf-8", "replace")
+            if ">>>" in value:
+                total += _word_count(value) + _doctest_uses(value)
+    if doc_store_signal(tree):
+        return total or 1
+    return total
+
+
+def _doctest_uses(value: str) -> int:
+    """Signals in a string's doctest examples, scanned as code as the ``.txt`` path does."""
+    try:
+        examples = doctest.DocTestParser().get_examples(value)
+        source = "".join(example.source for example in examples).encode("utf-8", "replace")
+        return 1 if scan_sys_path_blob(source) is not False else _chdir_uses(source)
+    except (ValueError, RecursionError, MemoryError):
+        return 1
+
+
+def _word_count(text: str) -> int:
+    # NFKC folds fullwidth and math-letter identifiers to their Python spelling (#2053).
+    folded = unicodedata.normalize("NFKC", text)
+    return sum(folded.count(word) for word in _CHDIR_WORDS)
+
+
 def _blob_signal(
     repo: Path,
     base: str,
@@ -312,6 +366,8 @@ def _blob_signal(
         raise
     if alias:
         return _MACHINERY
+    if not signal and _chdir_uses(data):  # base blob is no exemption (r3)
+        signal = True
     if not signal:  # a frozen file stays frozen even when the candidate text loses its signal
         return _RUNTIME if frozen_search_path_change(old, data) else ""
     if machinery_changed(
