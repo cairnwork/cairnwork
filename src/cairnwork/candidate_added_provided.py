@@ -33,6 +33,11 @@ _SETUP_DEPS = {"install_requires", "extras_require", "tests_require"}
 _SETUPTOOLS = {"setuptools", "distutils.core"}
 _RUNS = re.compile(r"(subprocess|pip|runpy)(\..*)?|os\.(system|popen|exec\w*|\w*spawn\w*)")
 _PY = re.compile(r"(c?py|pypy|graalpy|jython)[\d.]*t?")  # a tox python factor
+_HOST = re.compile(  # ``sys.platform`` or ISA strings tox adds to the factors
+    r"linux|darwin|win32|cygwin|msys|aix|sunos\d*|(free|open|net)bsd\d*|emscripten|wasi|ios"
+    r"|android|arm64|aarch64|x86(_64)?|amd64|i[3-6]86|armv\w+|ppc64\w*|s390x|riscv64",
+    re.IGNORECASE,
+)
 # tox keys other than deps that install (or a base to inherit from); pipenv's own tables
 _INSTALLS = {"base", "pylock", "install_command", "commands_pre", "extra_setup_commands"}
 _PIPENV = {"source", "requires", "pipenv", "scripts", "_meta"}
@@ -215,6 +220,7 @@ def _tox_ini(read: _Read, parser: configparser.RawConfigParser, top: str, here: 
     base = parser.get("testenv", "deps", fallback="")
     names = parser.get(top, "envlist", fallback=parser.get(top, "env_list", fallback="py"))
     sections = [name[8:] for name in parser.sections() if name.startswith("testenv:")]
+    read.open |= any(c in name for name in sections for c in "{,")  # tox expands these names
     for env in _selected(read, names.replace(",", " ").split(), sections):
         for section in {"testenv", f"testenv:{env}"} & set(parser.sections()):
             _installs(read, dict(parser.items(section)))
@@ -234,13 +240,12 @@ def _selected(read: _Read, names: list, defined: list) -> list:
 def _matches(condition: str, env: str, names: set[str]) -> bool:
     """tox factor conditions: ``a,b`` either, ``a-b`` both, ``!a`` not ``a``. tox adds the
     platform and ISA (``darwin``, ``arm64``) to an environment's factors, so a factor that is
-    neither a python nor in an environment name may hold either way: the line counts."""
+    neither a python nor in an environment name, or a platform, may hold either way: it counts."""
 
     def holds(f: str) -> bool:
         bare = f.removeprefix("!")
-        return (
-            bare not in names and not _PY.fullmatch(bare) or (bare in env.split("-")) != (f != bare)
-        )
+        escape = bare not in names and not _PY.fullmatch(bare) or _HOST.fullmatch(bare)
+        return bool(escape) or (bare in env.split("-")) != (f != bare)
 
     return any(all(holds(f) for f in alt.split("-")) for alt in condition.split(","))
 
