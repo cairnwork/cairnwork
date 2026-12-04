@@ -41,10 +41,13 @@ class Provided:
     open: bool
 
 
-def provided_names(repo, commit: str) -> Provided:
+def provided_names(repo, commit: str, *, tox_envs: tuple[str, ...] | None = ()) -> Provided:
     """Declared requirements as import names (PEP 503), minus the project's own name. Anything not
-    read or resolved in the tree, a symlink, a local path or dynamic dependencies: ``open``."""
+    read or resolved in the tree, a symlink, a local path or dynamic dependencies: ``open``.
+    ``tox_envs``: what the gate runs with ``tox -e`` (``()`` a bare tox, ``None`` not known); tox
+    deps of an environment outside them are open."""
     read = _Read(repo, {})
+    read.envs = None if tox_envs is None else {e for arg in tox_envs for e in arg.split(",")}
     try:
         read.files, links = _files(repo, commit)
     except _UNREADABLE:
@@ -75,6 +78,7 @@ class _Read:
     def __init__(self, repo, files: dict[str, str]) -> None:
         self.repo, self.files, self.seen = repo, files, set[tuple[str, str]]()
         self.deps, self.own, self.open = set[str](), set[object](), False
+        self.envs: set[str] | None = set()
 
     def file(self, reader, path: str) -> None:
         try:  # strict UTF-8 (a UTF-8 byte order mark is dropped, as pip does)
@@ -206,8 +210,10 @@ def _tox_ini(read: _Read, parser: configparser.RawConfigParser, top: str, here: 
 
 def _selected(read: _Read, names: list) -> list:
     """The environments a bare ``tox`` runs (``env_list``, else ``py``): another environment
-    installs nothing until someone names it. A generated name (``py3{10,11}``) is open."""
-    read.open |= any("{" in name for name in names)
+    installs nothing until someone names it. A generated name (``py3{10,11}``), or a gate
+    environment that is not one of them or not known, is open."""
+    read.open |= any("{" in name for name in names) or read.envs is None
+    read.open |= not (read.envs or set()) <= set(names)
     return [name for name in names if "{" not in name]
 
 
