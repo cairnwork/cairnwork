@@ -96,6 +96,9 @@ WIDE = [
     "    s = sys\n    s.path.insert(0, 'vendor')\n",
     "    g(sys)\n",
     "    f = site.addsitedir\n    f('vendor')\n",
+    "    sys.path.insert(-1, 'vendor')\n",
+    "    sys.path.insert(0, '..')\n",
+    "    g(sys.path)\n",
 ]
 
 
@@ -120,6 +123,9 @@ QUIET = [
     "    env = {**os.environ, 'LANG': 'C'}\n",
     "    importlib.import_module(name)\n",
     "    monkeypatch.setattr(sys, 'argv', [])\n    getattr(sys, 'version_info')\n",
+    "    sys.path.sort()\n    sys.path.reverse()\n    sys.path.clear()\n    sys.path.index('x')\n",
+    "    for p in sys.path:\n        print(p)\n    x = sys.path[:]\n    assert sys.path[0]\n",
+    "    print(f'{sys.path}')\n    y = [*sys.path]\n    sys.exit(0)\n",
 ]
 
 
@@ -172,3 +178,130 @@ def test_test_commit_sources_join_the_roots(tmp_path: Path, path: str) -> None:
     _, head = _repo(tmp_path, _w("    sys.path.insert(0, 'vendor')\n", path))
     assert "vendor" not in import_roots(repo, base).explicit
     assert "vendor" in import_roots(repo, base, test_commit=head).explicit
+
+
+def _blocked(roots: ImportRoots, *real: str) -> bool:
+    return roots.wide or any(r in roots.explicit for r in real)
+
+
+def _reasons(roots: ImportRoots, word: str) -> bool:
+    return roots.wide and any(word in r for r in roots.reasons)
+
+
+_PJ = "os.path.join(os.path.dirname(__file__), 'link', '..', 'vendor')"
+_PP = "str(Path(__file__).parent / 'link' / '..' / 'vendor')"
+_J = f"import os, sys\nsys.path.insert(0, {_PJ})\n"
+_P = f"import sys\nfrom pathlib import Path\nsys.path.insert(0, {_PP})\n"
+
+
+@pytest.mark.parametrize(
+    ("body", "link", "target"),
+    [
+        ("import sys\nsys.path.insert(0, 'link/../vendor')\n", "link", "out/sub"),
+        (_J, "tests/link", "../out/sub"),
+        (_P, "tests/link", "../out/sub"),
+    ],
+)
+def test_dotdot_after_a_component_does_not_collapse_through_a_link(
+    tmp_path: Path, body: str, link: str, target: str
+) -> None:
+    files: Files = {"tests/conftest.py": body, link: ("link", target)}
+    roots = _roots(tmp_path, {**files, "out/vendor/m.py": "", "out/sub/x.py": ""})
+    assert _blocked(roots, "out/vendor")
+
+
+def test_a_symlinked_source_is_not_read_as_its_link_text(tmp_path: Path) -> None:
+    body = "import os, sys\nsys.path.insert(0, os.path.join(os.path.dirname(__file__), 'lib'))\n"
+    files: Files = {"tests/shared/c.py": body, "tests/conftest.py": ("link", "shared/c.py")}
+    assert _blocked(_roots(tmp_path, files), "tests/lib")
+
+
+SYS_HOPS = [
+    "import sys\nsys.__dict__['path'].insert(0, 'vendor')\n",
+    "import sys\nsys.__getattribute__('path').insert(0, 'vendor')\n",
+    "import sys\nsys.__setattr__('path', ['vendor'])\n",
+    "import os\nos.sys.path.insert(0, 'vendor')\n",
+    "import os\nos.path.os.sys.path.insert(0, 'vendor')\n",
+    "import posixpath\nposixpath.os.sys.path.insert(0, 'vendor')\n",
+    "from os import sys\nsys.path.insert(0, 'vendor')\n",
+    "from os import sys as s\ns.path.insert(0, 'vendor')\n",
+    "from posixpath import os as o\no.sys.path.insert(0, 'vendor')\n",
+    "import os\ngetattr(os, 'sys').path.insert(0, 'vendor')\n",
+    "import sys\nsys.modules['sys'].path.insert(0, 'vendor')\n",
+    "from foo import bar as sys\nsys.path.insert(0, 'vendor')\n",
+]
+
+
+@pytest.mark.parametrize("body", SYS_HOPS)
+def test_sys_reached_without_its_name_is_blocked(tmp_path: Path, body: str) -> None:
+    assert _blocked(_roots(tmp_path, {"tests/conftest.py": body}), "vendor")
+
+
+@pytest.mark.parametrize(
+    ("support", "conftest"),
+    [
+        ("import sys as s\n", "from tests.support import s\ns.path.insert(0, 'vendor')\n"),
+        ("import sys\n", "from helper import sys as q\nq.path.insert(0, 'vendor')\n"),
+    ],
+)
+def test_sys_handed_over_by_another_module_is_blocked(
+    tmp_path: Path, support: str, conftest: str
+) -> None:
+    files = {"tests/support.py": support, "tests/helper.py": support, "tests/conftest.py": conftest}
+    assert _blocked(_roots(tmp_path, files), "vendor")
+
+
+MUST_PASS = [
+    "import os\nos.environ.get('PYTHONPATH', os.getcwd())\nos.getenv('PYTHONPATH', d)\n",
+    "import os\nos.environ.get('PYTEST_ADDOPTS', str(1))\nos.environ['HOME'] = 'x'\n",
+    "import sys\n",
+    "import sys\nsys.exit(0)\nprint(sys.platform, sys.version_info)\n",
+    "from os import path\nfrom os import getcwd\n",
+    "import xsys\nimport xsite\n",
+    "import sys as s\nprint(s.path)\n",
+    "import sys\nfrom helper import thing\nprint(len(sys.path), 'x' in sys.path)\n",
+]
+
+
+@pytest.mark.parametrize("body", MUST_PASS)
+def test_honest_reads_stay_quiet(tmp_path: Path, body: str) -> None:
+    roots = _roots(tmp_path, {"tests/conftest.py": body})
+    assert not roots.wide and roots.reasons == ()
+
+
+@pytest.mark.parametrize(
+    ("body", "first", "second"),
+    [
+        ("    site.addsitedir('a')\n    sys.path.insert(0, 'b')\n", "b", "a"),
+        ("    sys.path.append('b')\n    site.addsitedir('a')\n", "b", "a"),
+        ("    sys.path[:0] = ['a', 'b']\n", "a", "b"),
+    ],
+)
+def test_writers_keep_their_order(tmp_path: Path, body: str, first: str, second: str) -> None:
+    order = _roots(tmp_path, _w("    import site\n" + body, "conftest.py")).order
+    assert order.index(first) < order.index(second)
+
+
+def test_an_insert_past_the_front_entries_is_not_placed_before_config_roots(
+    tmp_path: Path,
+) -> None:
+    files = {"pytest.ini": "[pytest]\npythonpath = src\n", **_w("    sys.path.insert(3, 'x')\n")}
+    roots = _roots(tmp_path, files)
+    assert roots.wide or roots.order.index("x") > roots.order.index("src")
+
+
+def test_addsitedir_taken_as_a_value_says_so(tmp_path: Path) -> None:
+    body = "    import site\n    f = site.addsitedir\n    f('vendor')\n"
+    assert _reasons(_roots(tmp_path, _w(body)), "addsitedir")
+
+
+REBOUND = [
+    "sys = Fake()\nsys.path.insert(0, 'vendor')\n",
+    "def sys():\n    pass\n\n\nsys.path.insert(0, 'vendor')\n",
+    "import site\n\n\ndef site():\n    pass\n\n\nsite.addsitedir('vendor')\n",
+]
+
+
+@pytest.mark.parametrize("body", REBOUND)
+def test_a_rebound_sys_or_site_name_widens(tmp_path: Path, body: str) -> None:
+    assert _reasons(_roots(tmp_path, {"tests/conftest.py": body}), "rebound")
