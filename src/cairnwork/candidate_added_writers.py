@@ -147,7 +147,7 @@ class _Source:
     def _moves(self, node: ast.Call) -> bool:
         """A call that runs a child (or this process) in another working directory."""
         name = qualname(node.func, self.aliases) or ""
-        if name in ("os.chdir", "os.fchdir"):
+        if name in ("os.chdir", "os.fchdir") or name.endswith(".chdir"):
             return True
         popen = name == "subprocess.Popen" and len(node.args) > 9
         return popen or any(k.arg in ("cwd", None) for k in node.keywords)
