@@ -247,7 +247,11 @@ def test_sys_reached_without_its_name_is_blocked(tmp_path: Path, body: str) -> N
 def test_sys_handed_over_by_another_module_is_blocked(
     tmp_path: Path, support: str, conftest: str
 ) -> None:
-    files = {"tests/support.py": support, "tests/helper.py": support, "tests/conftest.py": conftest}
+    files: Files = {
+        "tests/support.py": support,
+        "tests/helper.py": support,
+        "tests/conftest.py": conftest,
+    }
     assert _blocked(_roots(tmp_path, files), "vendor")
 
 
