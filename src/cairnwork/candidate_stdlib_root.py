@@ -38,6 +38,7 @@ from collections.abc import Iterable
 from cairnwork.candidate_path_write import writes_import_path
 from cairnwork.candidate_shadow import _ALWAYS_SHADOW, _read_source_blobs, _source_batches
 from cairnwork.candidate_stdlib_imports import imports_and_launchers, pytest_unknown_launcher
+from cairnwork.candidate_stdlib_links import link_views
 from cairnwork.candidate_symlink_roots import with_symlink_aliases
 from cairnwork.git_read_cap import read_git_bytes
 from cairnwork.gitcmd import GitCommandError
@@ -108,19 +109,17 @@ def refuse_stdlib_named_adds(
 ) -> None:
     """Raise CANDIDATE_SYS_PATH_MUTATION for a new own file named like a standard-library module
     whose directory may be an import root. ``entries`` are the change-set entries; only paths in
-    ``own`` (the allowed files) are judged."""
+    ``own`` (the allowed files) are judged; submodules and link targets too (#2049)."""
     entries = list(entries)
-    named = [
-        (e.path, d)
-        for e in entries
-        if e.path in own and _is_new(e) and (d := _import_dir(e.path)) is not None
-    ]
+    cands = [(e.path, e.change_type, True) for e in entries if e.path in own and _is_new(e)]
+    cands += [(p, c, False) for p, c in link_views(repo, candidate, entries, own, _NAMES)]  # #2049
     # deleting a package marker turns its directory into a possible root (#1869)
     unmarked = [
         e.path.rpartition("/")[0]
         for e in entries
         if e.change_type == "DELETE" and _is_marker(e.path)
     ]
+    named = _named(cands, None)
     if not named and not unmarked:
         return
     tree: dict[str, str] = {}
@@ -128,6 +127,7 @@ def refuse_stdlib_named_adds(
     launcher = False
     try:
         tree = _tree_paths(repo, candidate)
+        named = _named(cands, tree)
         roots = _pythonpath_dirs(repo, candidate, tree)  # None: may name any directory
         if roots is not None:
             roots |= frozenset(_fold(posixpath.normpath(path)) for path in import_paths if path)
@@ -156,7 +156,7 @@ def refuse_stdlib_named_adds(
                 f"package marker, so the existing {exposed!r}, named like a standard-library "
                 "module, can become an import root and replace the real module at run time",
             )
-    for path, directory in named:
+    for path, ctype, directory in named:
         if (
             directory == ""
             or _fold(directory) == "src"
@@ -164,17 +164,34 @@ def refuse_stdlib_named_adds(
             or _fold(directory) in (roots or ())
             or "/__pycache__/" in f"/{path.casefold()}/"
             or (posixpath.join(directory, "__init__.py") not in tree)
-            or (
-                any(e.path == path and e.change_type == "ADD" for e in entries)
-                and (launcher or _name_is_imported(path, imported, tree))
-            )
-            or (launcher and any(e.path == path and e.change_type == "MODIFY" for e in entries))
+            or (ctype == "ADD" and (launcher or _name_is_imported(path, imported, tree)))
+            or (launcher and ctype == "MODIFY")
         ):
             raise CandidateRejected(
                 "CANDIDATE_SYS_PATH_MUTATION",
                 f"{path!r}: adds a file named like a standard-library module where it can be an "
                 "import root, so it could replace the real module at run time",
             )
+
+
+def _named(cands: list, tree: dict[str, str] | None) -> list[tuple[str, str, str]]:
+    """The candidates named like a standard-library module, with their import directory."""
+    found = [(p, c, _named_dir(p, tree if d else None)) for p, c, d in cands]
+    return [item for item in found if item[2] is not None]
+
+
+def _named_dir(path: str, tree: dict[str, str] | None) -> str | None:
+    """The directory a stdlib-named file is a top-level import in: its own name (#1829), or the
+    directory above a stdlib-named package it lies in (#2049; no tree: every such package)."""
+    found = _import_dir(path)
+    if found is not None:
+        return found
+    parts = path.split("/")[:-1]
+    for i, part in enumerate(parts):
+        marker = "/".join(parts[: i + 1]) + "/__init__.py"
+        if part.casefold() in _NAMES and (tree is None or marker in tree):
+            return "/".join(parts[:i])
+    return None
 
 
 def _name_is_imported(path: str, imported: dict[str, set[str]], tree: dict[str, str]) -> bool:
