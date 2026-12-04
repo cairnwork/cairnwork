@@ -1,5 +1,6 @@
 """#2045 step 2b: import names the tree declares as requirements (D4), read from git only."""
 
+import subprocess
 from importlib import metadata
 
 import pytest
@@ -9,6 +10,8 @@ from tests.test_candidate_stdlib_root_1829 import _git
 
 T = "import app.core\n\n\ndef test_x():\n    assert app.core\n"
 PD = '[project]\nname = "p"\ndependencies = ["zz-mod"]\n'
+GIT, R, B = ["git"], "requirements.txt", {"base.txt": "zz-mod\n", "pins.txt": ""}
+OPTS = "-e .\n.[test]\n--index-url https://x/simple\n--extra-index-url https://y\n-i https://z\n"
 
 
 def _commit(tmp_path, files):
@@ -63,7 +66,10 @@ DECLARED = {
     "case-requirements": {"Requirements.txt": "zz-mod\n"},
     "under-requirements-dir": {"requirements/pyproject.toml": PD},
     "case-pyproject": {"PYPROJECT.TOML": '[project]\ndependencies = ["zz-mod"]\n'},
-    "options-and-local-paths": {"requirements.txt": "-e .\n.[test]\n--index-url x\n\nzz-mod\n"},
+    "options-and-local-paths": {R: OPTS + "-f ./wheels\n--no-binary zz-mod\n--pre\nzz-mod\n"},
+    "name-at-url": {R: "zz-mod @ https://x/a.whl\n"},
+    "hash-continued": {R: "zz-mod==1 \\\n    --hash=sha256:ab\n"},
+    "dynamic-version": {"pyproject.toml": PD + 'dynamic = ["version"]\n'},
 }
 
 
@@ -89,6 +95,8 @@ EXACT = {
     "not-a-requirements-file": ({"requirements-notes.md": "zz-mod\n"}, set()),
     "main-guard": ({"setup.py": "if __name__ == '__main__':\n setup(tests_require=['b'])"}, {"b"}),
     "setup-py-assigned": ({"setup.py": "d = setup(install_requires=['b'])\n"}, {"b"}),
+    "c-names-not-added": ({R: "-c pins.txt\nother\n", "pins.txt": "zz-mod==1\n"}, {"other"}),
+    "only-first-r": ({R: "-r a.txt -r b.txt\n", "a.txt": "", "b.txt": "zz-mod\n"}, set()),
 }
 
 
@@ -112,6 +120,9 @@ INCLUDED = {
     "r-relative-up": {"requirements/dev.txt": "--requirement=../ci/b.txt\n", "ci/b.txt": "zz-mod"},
     "nested-cycle": {"requirements.txt": "-ra.txt", "a.txt": "-rb.txt", "b.txt": "zz-mod\n-ra.txt"},
     "c-pins-only": {"requirements.txt": "zz-mod\n-c pins.txt\n", "pins.txt": "other-pin==1\n"},
+    "c-then-r": {R: "-c pins.txt -r base.txt\n", **B},
+    "long-c-then-r": {R: "--constraint pins.txt --requirement base.txt\n", **B},
+    "r-then-c": {R: "-r base.txt -c pins.txt\n", **B},
 }
 
 
@@ -158,6 +169,16 @@ BAD |= {
 }
 BAD |= {"ini": {"tox.ini": "[tox]\nenvlist = {a,b}\n"}, "toml": {"tox.toml": "env_list = 1"}}
 BAD |= {"tool": {"pyproject.toml": "[tool.tox]\nenv_list = 1"}, "cfg": {"setup.cfg": "[tox:tox]\n"}}
+PIP = "https://x/zz_mod-1.0-py3-none-any.whl|git+https://x/y.git#egg=zz_mod"
+PIP += "|-e git+https://x/y.git#egg=zz_mod|--editable=git+https://x/y.git#egg=zz_mod"
+PIP += "|file:///x/zz_mod-1.0-py3-none-any.whl|zz_mod-1.0-py3-none-any.whl|--pre --x"
+PIP += "|--requirem=base.txt|--requireme base.txt|--no-such-option zz-mod"
+BAD |= {line: {R: line + "\n", **B} for line in PIP.split("|")}  # pip installs these, or may
+BAD |= {
+    "archive-path": {R: "./vendor/zz_mod-1.0.tar.gz\n", "vendor/zz_mod-1.0.tar.gz": "x"},
+    "setup-py-str-no-hyphen": {"setup.py": S + "install_requires='zzmod')\n"},
+    "dynamic-optional": {"pyproject.toml": PD + 'dynamic = ["optional-dependencies"]\n'},
+}
 
 
 @pytest.mark.parametrize("files", list(BAD.values()), ids=list(BAD))
@@ -172,9 +193,22 @@ def test_an_open_result_keeps_the_names_already_read(tmp_path):
 
 def test_a_commit_or_blob_git_cannot_read_is_open_never_raised(tmp_path):
     repo, commit = _commit(tmp_path, {"requirements.txt": "zz-mod\n"})
+    assert provided_names(repo, "HEAD").open  # a commit id, never a revision or an option
     blob = _git(repo, "rev-parse", f"{commit}:requirements.txt")
     (repo / ".git" / "objects" / blob[:2] / blob[2:]).unlink()
     assert provided_names(repo, commit).open and provided_names(repo, "0" * 40).open
+
+
+def test_paths_that_are_not_utf8_are_read_never_raised(tmp_path):
+    """Two paths that differ only in bytes UTF-8 cannot decode stay two files."""
+    repo, _ = _commit(tmp_path, {"a.txt": "a\n", "b.txt": "b\n"})
+    for byte, name in ((b"\xfe", "a"), (b"\xff", "b")):
+        oid = _git(repo, "rev-parse", f"HEAD:{name}.txt").encode()
+        info = b"100644," + oid + b",requirements-" + byte + b".txt"
+        subprocess.run([*GIT, "-C", repo, "update-index", "--add", "--cacheinfo", info], check=True)
+    _git(repo, "commit", "-qm", "d")
+    got = provided_names(repo, _git(repo, "rev-parse", "HEAD"))
+    assert got == Provided(frozenset({"a", "b"}), False)
 
 
 def test_AC5_the_gate_host_installed_packages_do_not_change_the_result(tmp_path, monkeypatch):
