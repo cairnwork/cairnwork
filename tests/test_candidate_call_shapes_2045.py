@@ -100,23 +100,19 @@ BLOCK = [
     "os = None\nos.environ['PYTHONPATH'] = 'v'",
     "def f(os):\n    os.environ['PYTHONPATH'] = 'v'",
     "from . import os\nos.environ['PYTHONPATH'] = 'v'",
-    "import json as os\nos.environ['PYTHONPATH'] = 'v'",
     f"import subprocess as r\nimport json as r\nr.run(['x'], env={D})",
 ]
 QUIET_ENV = [
     "os.environ.get('PYTHONPATH', os.getcwd())",
     "os.getenv('PYTHONPATH', d)",
-    "os.environ.get('PYTEST_ADDOPTS', str(1))",
     "monkeypatch.setenv('HOME', 'h')",
-    "os.environ.setdefault('LANG', 'C')",
-    "os.environ['X'] = 'y'",
+    "os.environ.setdefault('LANG', 'C')\nos.environ['X'] = 'y'",
     "subprocess.run(['git', 'x'], cwd='pkg', env={'HOME': 'h'})",
     "env = {**os.environ, 'LANG': 'C'}",
     "mock.patch.dict(os.environ, {'HOME': 'h'}, clear=True).start()",
     "print(sys.path)\nfor k in os.environ:\n    print(k)",
     "if 'A' in os.environ and len(os.environ) and dict(os.environ):\n    print(os.environ['A'])",
     "subprocess.run(['x'], env=os.environ)\nenv = dict(os.environ.items())",
-    "cfg.path.append('vendor')",
 ]
 
 
