@@ -103,7 +103,7 @@ def verdict_reason(verified: bool, verdict, recorded) -> str:
     shown = recorded or verdict
     if shown.reason:
         return shown.reason
-    fault = fault_type(getattr(shown, "response", None))  # #2042: label only, verdict unchanged
+    fault = fault_type(getattr(shown, "response", None), shown.http_status)  # #2042: label only
     if fault:
         return f"CORE_FAULT: {fault} (service fault, not evidence about your change; not retried)"
     return "CORE_NOT_VERIFIED" if verdict.status == "VERIFIED" else f"CORE_{verdict.status}"

@@ -32,10 +32,19 @@ def fault_response(error_type: str) -> dict[str, Any]:
     return {"error": {"code": CORE_ERROR, "type": error_type, "class": CORE_FAULT}}
 
 
-def fault_type(response: Any) -> str | None:
-    """The error type when ``response`` records a Core fault, else None (verdict-neutral label)."""
+def fault_type(response: Any, http_status: int) -> str | None:
+    """The error type when the notary recorded a Core fault, else None (verdict-neutral label).
+
+    Only a row the notary wrote (http 0, code CORE_ERROR, class CORE_FAULT) counts: a reply Core
+    sent can carry the same class key and must not be relabelled as a service fault (#2042).
+    """
     error = response.get("error") if isinstance(response, dict) else None
-    if isinstance(error, dict) and error.get("class") == CORE_FAULT:
+    if (
+        http_status == 0
+        and isinstance(error, dict)
+        and error.get("code") == CORE_ERROR
+        and error.get("class") == CORE_FAULT
+    ):
         return str(error.get("type"))
     return None
 

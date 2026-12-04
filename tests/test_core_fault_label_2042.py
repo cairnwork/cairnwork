@@ -67,6 +67,30 @@ def test_core_fault_never_verifies_is_labelled_and_not_recalled(repo, tmp_path, 
     assert len(calls) == 1  # nothing in the judging path re-calls Core
 
 
+def test_a_core_reply_carrying_the_fault_class_is_not_labelled(repo, tmp_path):
+    replies = [
+        (500, {"error": {"code": "INTERNAL", "class": "CORE_FAULT", "type": "Boom"}}),
+        (422, {"error": {"code": "IDENTITY_MISMATCH", "class": "CORE_FAULT", "type": "x"}}),
+        (422, {"error": {"code": "CORE_ERROR", "class": "CORE_FAULT", "type": "RuntimeError"}}),
+        (200, {"error": {"class": "CORE_FAULT", "type": None}}),
+        (200, {"error": {"class": "CORE_FAULT", "type": "::error::x"}}),
+        (
+            200,
+            {
+                "verification": {"status": "FAILED_VERIFICATION", "integrity": "VALID"},
+                "error": {"class": "CORE_FAULT", "type": "x"},
+            },
+        ),
+    ]
+    for index, reply in enumerate(replies):
+        notary = Notary(tmp_path / f"n{index}.sqlite", core_verify=lambda _r, reply=reply: reply)
+        verdict, recorded = _notarize(notary, repo, attempt=f"c{index}")
+        reason = verdict_reason(False, verdict, recorded)
+        assert not verdict.verified
+        assert "CORE_FAULT" not in reason, (reply, reason)
+        assert verdict.http_status == reply[0], reply
+
+
 @pytest.mark.parametrize(
     "reply",
     [
@@ -119,9 +143,7 @@ def test_p2p_candidate_run_passes_the_unusable_label_flag(monkeypatch):
     assert seen["label_candidate"] is True and seen["timeout"] == 7 and seen["note"] == "note"
 
 
-def test_deferred_collected_candidate_run_passes_the_label_flag_and_a_fault_stays_none(
-    monkeypatch,
-):
+def test_the_collect_run_does_not_pass_the_candidate_label(monkeypatch):
     seen = {}
 
     def fake(ctx, commit, specs, run_id, **kwargs):
@@ -130,4 +152,4 @@ def test_deferred_collected_candidate_run_passes_the_label_flag_and_a_fault_stay
 
     monkeypatch.setattr(deferred_collected, "run_verifiers", fake)
     assert deferred_collected._collect(object(), "c", ("tests/a.py",), "rid") is None
-    assert seen == {"label_candidate": True}
+    assert "label_candidate" not in seen  # #2015: collect runs on test/base commits, not candidates

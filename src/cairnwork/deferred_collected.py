@@ -137,7 +137,7 @@ def _collect(ctx, commit: str, files: tuple[str, ...], run_id: str) -> Collected
     """The collected ids on ``commit``, or None when the run cannot be read (any fault)."""
     try:
         spec = VerifierSpec("collected-974", files, collect_only=True, announce=False)  # #1671
-        runs = run_verifiers(ctx, commit, (spec,), run_id, label_candidate=True)
+        runs = run_verifiers(ctx, commit, (spec,), run_id)
     except Exception:  # noqa: BLE001 - a fault leaves the static rule alone
         _why()[run_id] = "collect-fault"
         return None
