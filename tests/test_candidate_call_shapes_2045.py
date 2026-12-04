@@ -121,7 +121,7 @@ NAMED = [  # a named PYTHONPATH write; nothing it writes is unseen
     f"subprocess.check_output(['x'], env={D})",
     f"subprocess.run(['x'], env={D})",
     f"os.environ.update({D})",
-    "import posix\nposix.environ[b'PYTHONPATH'] = b'v'",  # the same environ under other module names
+    "import posix\nposix.environ[b'PYTHONPATH'] = b'v'",  # the same environ, other module names
     "from posix import environ\nenviron[b'PYTHONPATH'] = b'v'",
     "import tempfile\ntempfile._os.environ['PYTHONPATH'] = 'v'",
     f"asyncio.get_event_loop().subprocess_exec(object, 'x', env={D})",
@@ -181,7 +181,7 @@ UNSEEN = [  # a write the reader cannot follow: a (None, None) pair
     "code = \"os.environ['PYTHONPATH'] = 'v'\"\nexec(code)",
     "exec(open('x.py').read())",
     "def t(monkeypatch):\n    monkeypatch.context().__enter__().setenv('PYTHONPATH', 'v')",
-    "import pytest\ndef t(request):\n    request.getfixturevalue('monkeypatch').setenv('PYTHONPATH', 'v')",
+    "def t(request):\n    request.getfixturevalue('monkeypatch').setenv('PYTHONPATH', 'v')",
     "def tox_testenv_create(venv, action):\n    venv.envconfig.setenv['PYTHONPATH'] = 'v'",
     "def tox_before_run_commands(tox_env):\n    tox_env.conf['set_env']['PYTHONPATH'] = 'v'",
 ]
