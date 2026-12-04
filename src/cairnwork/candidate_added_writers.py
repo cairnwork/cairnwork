@@ -4,7 +4,12 @@ A ``sys.path`` / ``site.addsitedir`` writer names one root when its argument is 
 module can evaluate: literals, ``+``, ``os.path.join`` / ``os.sep.join``, ``Path(...)`` and ``/``,
 ``__file__`` with ``dirname`` / ``.parent``, and ``str`` / ``abspath`` / ``resolve`` around them.
 Anything else widens (no full evaluation is tried), as do ``sys`` or ``sys.path`` used as a value
-or a store target, and a root outside the repository. Inserts keep their run order."""
+or a store target, and a root outside the repository. Inserts keep their run order.
+``PYTHONPATH`` / ``PYTEST_ADDOPTS`` really written to a process environment (the shared
+``env_writes``, plus ``|=`` / ``patch.dict`` on ``os.environ``) are read the same way, and an
+unseen key widens, as do ``os.environ`` bound to a name and a ``path`` list imported from another
+module. Reads such as ``os.environ.get("PYTHONPATH", default)``, plain dicts and calls that
+only name a key are data."""
 
 from __future__ import annotations
 
@@ -12,7 +17,13 @@ import ast
 import posixpath
 from typing import Protocol
 
-from cairnwork.candidate_call_shapes import import_aliases, qualname
+from cairnwork.candidate_call_shapes import (
+    _ENVIRON,
+    _mapping,
+    env_writes,
+    import_aliases,
+    qualname,
+)
 from cairnwork.candidate_shadow import _read_source_blobs, _source_batches
 
 _FILE = "/@"  # stands for the repository root while a ``__file__`` path is evaluated
@@ -32,6 +43,8 @@ class Sink(Protocol):
     def widen(self, why: str) -> None: ...
 
     def root(self, lane: int, path: str) -> None: ...
+
+    def env(self, key: str, value: str) -> None: ...
 
 
 def scan_sources(repo, sources: dict[str, list[str]], sink: Sink) -> None:
@@ -64,15 +77,18 @@ class _Source:
         parents = {id(c): n for n in ast.walk(tree) for c in ast.iter_child_nodes(n)}
         nodes = [n for n in ast.walk(tree) if isinstance(n, ast.stmt | ast.expr)]
         for node in sorted(nodes, key=lambda n: (n.lineno, n.col_offset)):
+            for key, value in [*env_writes(node, self.aliases), *self._environ(node, parents)]:
+                self._env(key, value)
             if isinstance(node, ast.Call):
                 self._call(node)
             elif isinstance(node, _ASSIGNS):
                 targets = node.targets if isinstance(node, ast.Assign) else [node.target]
                 for t in targets:
-                    if self._is_path(t) or (
-                        isinstance(t, ast.Subscript) and self._is_path(t.value)
-                    ):
+                    t = t.value if isinstance(t, ast.Subscript) else t
+                    if self._is_path(t):
                         self._items(node.value, 2 if isinstance(node, ast.AugAssign) else 0)
+                    elif self._foreign(t):
+                        self.acc.widen(f"a path list from another module is set in {self.path}")
             if self._is_path(node) and self._taken(node, parents):
                 self.acc.widen(f"sys.path is taken as a value in {self.path}")
             elif isinstance(node, ast.Name) and self._is_sys(node, parents.get(id(node))):
@@ -91,6 +107,36 @@ class _Source:
             and qualname(node, self.aliases) == "sys.path"
         )
 
+    def _foreign(self, node: ast.AST) -> bool:
+        """A ``path`` reached through a name imported from another module (``from m import s``)."""
+        name, root = qualname(node, self.aliases) or "", node
+        while isinstance(root, ast.Attribute):
+            root = root.value
+        return (
+            name.endswith(".path")
+            and name != "sys.path"
+            and getattr(root, "id", "") in self.aliases
+        )
+
+    def _environ(self, node: ast.AST, parents: dict[int, ast.AST]) -> list:
+        """``os.environ`` written past ``env_writes``: ``|=``, ``dict.update`` / ``patch.dict`` on
+        it (also named by the string ``"os.environ"``); bound to a name, it widens."""
+
+        def env(n: ast.AST) -> bool:
+            named = isinstance(n, ast.Constant) and n.value == "os.environ"
+            return named or qualname(n, self.aliases) in _ENVIRON
+
+        if isinstance(node, ast.AugAssign) and env(node.target):
+            return _mapping(node.value, self.aliases)
+        if isinstance(node, ast.Call) and node.args and env(node.args[0]):
+            name = qualname(node.func, self.aliases) or ""
+            if name in ("dict.update", "dict.__ior__") or name.endswith("patch.dict"):
+                pairs = [p for a in node.args[1:] for p in _mapping(a, self.aliases)]
+                return pairs + [(k.arg, k.value) for k in node.keywords]
+        up = parents.get(id(node))
+        bound = isinstance(up, ast.Assign | ast.AnnAssign | ast.NamedExpr) and up.value is node
+        return [(None, None)] if bound and env(node) else []
+
     def _is_sys(self, node: ast.Name, parent: ast.AST | None) -> bool:
         """``sys`` itself passed on or bound; ``setattr(sys, "argv", ...)``-like calls are reads."""
         if self.aliases.get(node.id, node.id) != "sys" or isinstance(parent, ast.Attribute):
@@ -105,6 +151,8 @@ class _Source:
         if qualname(func, self.aliases) == "site.addsitedir":
             for arg in args:
                 self._place(arg, 2, None)
+        if isinstance(func, ast.Attribute) and func.attr in _WRITERS and self._foreign(func.value):
+            self.acc.widen(f"a path list from another module is written in {self.path}")
         if not (isinstance(func, ast.Attribute) and self._is_path(func.value)):
             return
         if func.attr == "insert" and len(args) == 2:
@@ -126,6 +174,19 @@ class _Source:
             return
         for i, item in enumerate(value.elts):
             self._place(item, lane, i if lane == 0 else None)
+
+    def _env(self, key: str | None, value: ast.AST | None) -> None:
+        if key is not None and key not in ("PYTHONPATH", "PYTEST_ADDOPTS"):
+            return
+        text = None if value is None else self._value(value)
+        if key is None or text is None:
+            self.acc.widen(f"an environment write cannot be read in {self.path}")
+        elif key == "PYTEST_ADDOPTS":
+            self.acc.env(key, text)
+        else:
+            for part in text.replace(";", ":").split(":"):
+                for root in self._roots(part):
+                    self.acc.root(1, root)
 
     def _place(self, node: ast.AST, lane: int, at: int | None) -> None:
         text = self._value(node)
