@@ -166,3 +166,37 @@ def test_platform_negations_test_commands_setuptools_and_pipfile_categories_are_
     tmp_path, files, names
 ):
     assert provided_names(*_commit(tmp_path, files)) == Provided(frozenset(names), False)
+
+
+ENV = "[tox]\nenvlist = {}\n[testenv:{}]\ndeps = c\n" + P
+GEN = ("py{311,312}", "py{311}", "py{311-312}", "py311,py312")
+OPEN = {g: {"tox.ini": TOX + f"[testenv:{g}]\ndeps = zz-mod\n"} for g in GEN}
+GT = "envlist = py311\n[testenv:py{311,312}]\ndeps = zz-mod\n"
+OPEN |= {"x": {"tox.ini": "[tox]\nenvlist = a-x\n[testenv:{a,b}-x]\ndeps = zz-mod\n"}}
+OPEN |= {"cfg": {"setup.cfg": "[tox:tox]\n" + GT}}
+OPEN |= {"legacy": {"pyproject.toml": f'[tool.tox]\nlegacy_tox_ini = """\n[tox]\n{GT}"""\n'}}
+
+
+@pytest.mark.parametrize("files", list(OPEN.values()), ids=list(OPEN))
+def test_a_section_name_tox_expands_is_open(tmp_path, files):
+    """``[testenv:py{311,312}]`` or ``[testenv:py311,py312]`` also applies to ``py311``."""
+    assert provided_names(*_commit(tmp_path, files)).open
+
+
+ARCH = {f: ENV.format("a", f, f) for f in ("darwin", "arm64", "x86_64", "linux", "win32")}
+ARCH |= {"b-darwin": ENV.format("a, b", "b-darwin", "darwin")}
+ARCH |= {"py311-linux": ENV.format("a", "py311-linux", "linux")}
+ARCH = {k: {"tox.ini": v} for k, v in ARCH.items()}
+TOML = 'env_list = ["a"]\n[env.{}]\ndeps = ["c"]\n[env_run_base]\ndeps = ["darwin: zz-mod"]\n'
+ARCH |= {f"toml-{e}": {"tox.toml": TOML.format(e)} for e in ("darwin", "b-darwin")}
+
+
+@pytest.mark.parametrize("files", list(ARCH.values()), ids=list(ARCH))
+def test_a_platform_factor_counts_even_when_an_environment_is_named_after_it(tmp_path, files):
+    got = provided_names(*_commit(tmp_path, files))
+    assert "zz_mod" in got.declared or got.open
+
+
+def test_a_factor_of_an_environment_a_bare_tox_does_not_run_does_not_count(tmp_path):
+    files = {"tox.ini": ENV.format("b", "a", "a")}
+    assert provided_names(*_commit(tmp_path, files)) == Provided(frozenset(), False)
