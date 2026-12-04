@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import ast
 import configparser
+import json
 import posixpath
 import re
 import tomllib
@@ -26,8 +28,7 @@ _OPTIONS |= dict.fromkeys(["--no-index", "--prefer-binary", "--pre", "--require-
 _LONG = {"--requirement": "-r", "--constraint": "-c", "--editable": "-e", "--index-url": "-i"}
 _LONG |= {"--find-links": "-f"}
 _UNRESOLVED = re.compile(r"://|[${]")
-# setup.py, lock files and tox: read by the stacked step (#2076), open here
-_LATER = {"setup.py", "pipfile", "pipfile.lock", "uv.lock", "poetry.lock", "tox.ini", "tox.toml"}
+_SETUP_DEPS = {"install_requires", "extras_require", "tests_require"}
 # What a git read or a malformed file raises (open instead), configparser.Error and deep nesting
 _UNREADABLE = (ValueError, TypeError, AttributeError, KeyError, SyntaxError, RecursionError)
 _UNREADABLE += (MemoryError, configparser.Error, GitCommandError, OSError)
@@ -50,7 +51,7 @@ def provided_names(repo, commit: str) -> Provided:
     for path in sorted(read.files.keys() | links):
         reader, leaf = _reader(path), posixpath.basename(path.casefold())
         link = path in links and (reader is not None or leaf.startswith("requirements"))
-        read.open |= leaf in _LATER or link  # a link's target (a file or directory) is not read
+        read.open |= leaf in {"tox.ini", "tox.toml"} or link  # tox: next step; links: not read
         if reader is not None and path not in links:
             read.file(reader, path)
     own = {_norm(o) for o in read.own if isinstance(o, str)}
@@ -193,4 +194,36 @@ def _setup_cfg(read: _Read, text: str, here: str) -> None:
     _requirements(read, "\n".join(values), here)
 
 
-_READERS = {"pyproject.toml": _pyproject, "setup.cfg": _setup_cfg}
+def _setup_py(read: _Read, text: str, here: str) -> None:
+    """The keywords of a call that runs at import (a module-level statement, or one under
+    ``if __name__ == "__main__"``), literal lists only. A requirement keyword in any other call
+    (a ``def`` setuptools never runs), a computed one, a string, or a ``**mapping`` is open."""
+    tree = ast.parse(text)
+    main = "__name__ == '__main__'"
+    ifs = [i for i in tree.body if isinstance(i, ast.If) and ast.unparse(i.test) == main]
+    guard = [s for i in ifs for s in i.body]
+    runs = {id(s.value) for s in tree.body + guard if isinstance(s, ast.Expr | ast.Assign)}
+    for node in ast.walk(tree):
+        for kw in node.keywords if isinstance(node, ast.Call) else ():
+            if kw.arg is None or kw.arg in _SETUP_DEPS and id(node) not in runs:
+                raise ValueError("setup keywords that may not run, or from **mapping")
+            if id(node) not in runs:
+                continue
+            if kw.arg == "name" and isinstance(name := getattr(kw.value, "value", None), str):
+                read.own.add(name)
+            elif kw.arg in _SETUP_DEPS:
+                value = ast.literal_eval(kw.value)
+                lists = value.values() if isinstance(value, dict) else [value]
+                read.deps.update(_req(spec) for specs in lists for spec in _as(specs, list | tuple))
+
+
+def _locks(read: _Read, text: str, here: str) -> None:
+    """Pipfile tables, uv.lock / poetry.lock packages and Pipfile.lock sections."""
+    doc = json.loads(text) if text.lstrip().startswith("{") else tomllib.loads(text)
+    read.deps.update(_req(package["name"]) for package in _as(doc.get("package", []), list))
+    tables = ("packages", "dev-packages", "default", "develop")
+    read.deps.update(name for key in tables for name in _as(doc.get(key, {}), dict))
+
+
+_READERS = {"pyproject.toml": _pyproject, "setup.cfg": _setup_cfg, "setup.py": _setup_py}
+_READERS |= dict.fromkeys(("pipfile", "pipfile.lock", "uv.lock", "poetry.lock"), _locks)
