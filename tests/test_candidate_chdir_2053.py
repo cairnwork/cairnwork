@@ -365,3 +365,31 @@ def test_r4_honest_tmp_path_chdir_passes(repo, files, base_extra):
 def test_r4_block(repo, text):
     with pytest.raises(CandidateRejected):
         _run(repo, {"tests/test_c.py": text})
+
+
+R5_BLOCK = [
+    pytest.param(
+        "def helper(monkeypatch, tmp_path):\n    monkeypatch.chdir(tmp_path)\n\n"
+        "def test_x(monkeypatch):\n    helper(monkeypatch, 'deep')\n",
+        id="helper-param-named-tmp-path",
+    ),
+    pytest.param(
+        "import os\n\ndef test_x(monkeypatch, tmp_path):\n"
+        "    real = getattr(os, 'chdir')\n"
+        "    monkeypatch.setattr(os, 'chdir', lambda _: real('deep'))\n"
+        "    os.chdir(tmp_path)\n",
+        id="rewrite-exempt-function",
+    ),
+    pytest.param(
+        "import os\n\ndef test_x(tmp_path):\n"
+        "    getattr(tmp_path / 'calc.py', 'write_text')('VALUE = 2')\n"
+        "    os.chdir(tmp_path)\n    import calc\n",
+        id="getattr-write",
+    ),
+]
+
+
+@pytest.mark.parametrize("text", R5_BLOCK)
+def test_r5_block(repo, text):
+    with pytest.raises(CandidateRejected):
+        _run(repo, {"tests/test_c.py": text})
