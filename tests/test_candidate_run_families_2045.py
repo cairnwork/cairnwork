@@ -23,8 +23,10 @@ B = [  # the command's first word is not a constant
 C = [  # python -c code that spells pytest, or -m <other> followed by -c
     "subprocess.run(['python', '-m', 'IPython', '-c', 'import pytest;pytest.main()'])",
     "subprocess.run(['python', '-c', \"__import__('py'+'test').main()\"])",
-    "subprocess.run(['python', '-c', \"import importlib; importlib.import_module('pyt'+'est').main()\"])",
-    "subprocess.run(['python', '-c', \"exec(bytes.fromhex('696d706f7274207079746573743b7079746573742e6d61696e2829').decode())\"])",
+    "subprocess.run(['python', '-c', \"import importlib; "
+    "importlib.import_module('pyt'+'est').main()\"])",
+    "subprocess.run(['python', '-c', \"exec(bytes.fromhex("
+    "'696d706f7274207079746573743b7079746573742e6d61696e2829').decode())\"])",
     "subprocess.run(['python', '-c', \"import os; os.system('py'+'test')\"])",
     "subprocess.run(['python', '-c', \"import subprocess as s; s.run(['p'+'ytest'])\"])",
 ]

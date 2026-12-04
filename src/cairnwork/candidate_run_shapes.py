@@ -12,13 +12,19 @@ from cairnwork.candidate_call_shapes import plain, qualname, through_rebound
 
 _SHELLS = frozenset({"os.system", "os.popen", "subprocess.getoutput", "subprocess.getstatusoutput"})
 _SHELLS |= {"asyncio.create_subprocess_shell"}
-_PYTEST_WORD = re.compile(r"(py\.test|pytest)(-?\d[\d.]*)?(\.exe)?")
-_PYTEST_MODULE = re.compile(r"(py\.test|_?pytest(\..*)?)")
-_HINT = re.compile(r"py\.?test")
+_PYTEST_WORD = re.compile(r"(py\.test|pytest)(-?\d[\d.]*)?(-script\.py|\.exe|\.bat|\.cmd)?", re.I)
+_PYTEST_MODULE = re.compile(r"(py\.test|_?pytest(\..*)?)", re.I)
+_HINT = re.compile(r"py\.?test", re.I)
+_DYNAMIC = re.compile(  # python -c code that imports, decodes or starts a program
+    r"__import__|importlib|runpy|exec\(|eval\(|compile\(|fromhex|b64decode|system\(|subprocess"
+    r"|Popen|spawn|\.run\("
+)
 _SHELL_NAMES = frozenset({"sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh"})
 _CLUSTER = re.compile(r"-[a-z]*c[a-z]*")  # sh -c, bash -lc
 _PYTHON = re.compile(r"(python|pypy)[\d.]*t?(\.exe)?")
-_INLINE = re.compile(r"\S*py\.?test\S*\s|python\S*\s.*py\.?test")  # a command line in one word
+_INLINE = re.compile(
+    r"\S*py\.?test\S*\s|python\S*\s.*py\.?test", re.I
+)  # a command line in one word
 _GLUED, _OP = re.compile(r"[;|&()<>$`\n]"), re.compile(r"[;|&<>]+")
 _WRAPPERS = frozenset(  # commands that take a whole command line as one word
     "su ssh timeout exec time env nice nohup poetry uv coverage sh bash sudo watch docker flock "
@@ -29,7 +35,16 @@ _ENV_INPUT = re.compile(r"(PYTHONPATH|PYTEST_\w+)=|--env-file|-C$")  # env that 
 _OBSCURE = re.compile(r"[*?\[$`{\\]")  # a glob or expansion can spell pytest
 _LOOP = frozenset({"subprocess_exec", "subprocess_shell"})  # asyncio loop methods
 _PYOPT = re.compile(r"-([BdEhiIOPqsSuvVxbR]*)([mcWX])(.*)")  # -m pytest, -mpytest, -Impytest, -IW x
-_MAINS = frozenset({"pytest.main", "pytest.cmdline.main", "_pytest.config.main"})
+_MAINS = frozenset(
+    {
+        "pytest.main",
+        "pytest.cmdline.main",
+        "_pytest.config.main",
+        "py.test.cmdline.main",
+        "_pytest.config._prepareconfig",
+        "_pytest.config.get_config",
+    }
+)
 _CONSOLE = frozenset({"pytest.console_main", "_pytest.config.console_main"})
 _ENTRY_POINTS = _MAINS | _CONSOLE
 _RUN_MODULES = frozenset({"pytest", "_pytest", "runpy", "subprocess", "os", "asyncio"})
@@ -47,8 +62,10 @@ def command_argv(node: ast.Call, aliases: dict[str, str]) -> list[str | None] | 
 def _command_argv(node: ast.Call, aliases: dict[str, str]) -> list[str | None] | None:
     name = qualname(node.func, aliases) or ""
     if launcher := _EXECS.fullmatch(name):
-        return _launched(launcher[1], launcher[2], node.args)
+        return _launched(launcher[1], launcher[2], node.args, aliases)
     if isinstance(f := node.func, ast.Attribute) and f.attr in _LOOP:  # (factory, *argv)
+        if len(node.args) > 1 and _unseen_head(node.args[1], aliases):
+            return [None]
         words = [_text(a) for a in node.args[1:]]
         return _split(words, f.attr.endswith("shell")) if words else [None]
     if name not in _RUNNERS | _SHELLS | {"pty.spawn"}:
@@ -77,6 +94,8 @@ def _command_argv(node: ast.Call, aliases: dict[str, str]) -> list[str | None] |
         if _text(exe) is None:
             return [None]
         texts[:1] = [_text(exe)]
+    if words and _unseen_head(words[0], aliases):
+        return [None]  # the program is not a constant: it may be pytest
     argv = _split(texts, shell)
     if not shell and (_inline(texts) or any(t and _INLINE.match(t.strip()) for t in texts[1:])):
         return [None]  # env -S 'pytest ..', su -c 'cd d && pytest ..': a command line in one word
@@ -85,11 +104,20 @@ def _command_argv(node: ast.Call, aliases: dict[str, str]) -> list[str | None] |
     return argv
 
 
-def _launched(kind: str, form: str, args: list[ast.expr]) -> list[str | None]:
+def _unseen_head(word: ast.expr, aliases: dict[str, str]) -> bool:
+    """A program word that is not a constant (``sys.executable`` aside): unknown, so unseen."""
+    return _text(word) is None and qualname(word, aliases) != "sys.executable"
+
+
+def _launched(
+    kind: str, form: str, args: list[ast.expr], aliases: dict[str, str]
+) -> list[str | None]:
     skip = 1 if kind == "spawn" else 0  # spawn*: the mode comes first
     if any(isinstance(a, ast.Starred) for a in args) or len(args) < skip + 2:
         return [None]
     path, rest = args[skip], args[skip + 1 :]
+    if _unseen_head(path, aliases):
+        return [None]
     if form.startswith("l"):  # execl* / spawnl*: one argument per word, the env last for *e
         words = rest[1:-1] if form.endswith("e") else rest[1:]
     elif isinstance(rest[0], ast.List | ast.Tuple):
@@ -149,11 +177,21 @@ def _python(rest: list[str | None]) -> list[str | None] | None:
             return None
         value = opt[3] or (rest[j + 1] if j + 1 < len(rest) else None)
         if opt[2] == "c":
-            return [None] if value is None or _HINT.search(value) else None
+            return (
+                [None] if value is None or _HINT.search(value) or _DYNAMIC.search(value) else None
+            )
         if value is None:
             return [None]
-        return rest[j + (1 if opt[3] else 2) :] if _PYTEST_MODULE.fullmatch(value) else None
+        if _PYTEST_MODULE.fullmatch(value):
+            return rest[j + (1 if opt[3] else 2) :]
+        # -m <other> -c CODE: the code after it is unseen
+        return [None] if any(_is_c_option(w) for w in rest[j + 1 :]) else None
     return None
+
+
+def _is_c_option(word: str | None) -> bool:
+    opt = _PYOPT.fullmatch(word or "")
+    return opt is not None and opt[2] == "c"
 
 
 def argv_pytest_args(words: list[str | None]) -> list[str | None] | None:
@@ -220,6 +258,13 @@ def _pytest_args(node: ast.Call, aliases: dict[str, str]) -> list[str | None] | 
     return argv if argv is None or argv == [None] else argv_pytest_args(argv)
 
 
+def _session_names(module: ast.AST) -> dict[str, str]:
+    """Each function's first parameter, read as a nox session (``self`` / ``cls`` excepted)."""
+    funcs = (f for f in ast.walk(module) if isinstance(f, ast.FunctionDef | ast.AsyncFunctionDef))
+    first = (f.args.args[0].arg for f in funcs if f.args.args)
+    return {name: "session" for name in first if name not in {"self", "cls"}}
+
+
 def _entry(name: str) -> bool:
     """A pytest entry point or a runner: taking it as a value hides the call."""
     return name in _ENTRY_POINTS | _RUNNERS | _SHELLS or bool(_EXECS.fullmatch(name))
@@ -229,7 +274,10 @@ def module_pytest_runs(module: ast.AST, aliases: dict[str, str]) -> list[list[st
     """The arguments of every pytest run ``module`` makes (see :func:`pytest_args`), plus one
     unseen run for each pytest entry point or runner taken instead of called (``m = pytest.main``,
     ``partial(subprocess.run, ..)``).
-    This is the single call a consumer should use; treat a ``None`` argument as unseen."""
+    This is the single call a consumer should use; treat a ``None`` argument as unseen.
+    The first parameter of each function is read as a nox session (``def s(s): s.run(..)``),
+    except ``self`` / ``cls``; an import with the same name wins."""
+    aliases = {**_session_names(module), **aliases}
     calls = (n for n in ast.walk(module) if isinstance(n, ast.Call))
     runs = [args for n in calls if (args := pytest_args(n, aliases)) is not None]
     parents = {c: p for p in ast.walk(module) for c in ast.iter_child_nodes(p)}
