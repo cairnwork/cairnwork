@@ -118,3 +118,69 @@ def test_the_argv_words_of_any_command_give_the_pytest_args() -> None:
     assert argv_pytest_args(["bash", "-lc", "cd d && pytest"]) == [None]
     assert argv_pytest_args(["python", "-mpytest", "-x"]) == ["-x"]
     assert argv_pytest_args(["python", "-m", "coverage", "run", "-m", "pytest", "-x"]) == ["-x"]
+
+
+PX, NONE, QX = [["-p", "x"]], [[None]], [["-q", None]]
+MISSED = [  # each was read as no run, or as a wrong exact argument, before
+    *(
+        (f"subprocess.run([sys.executable, '{o}', '-p', 'x'])", PX)
+        for o in ("-mpytest", "-Impytest")
+    ),
+    ("subprocess.run([sys.executable, '-m', 'pytest.__main__', '-p', 'x'])", PX),
+    ("subprocess.run([sys.executable, '-m', '_pytest', '-p', 'x'])", PX),
+    ("subprocess.run(['python', '-W', 'error', '-m', 'pytest.__main__', '-p', 'x'])", PX),
+    ("subprocess.run(['python', '-X', 'dev', '-mpytest', '-p', 'x'])", PX),
+    *((f"subprocess.run(['{p}', '-mpytest', '-p', 'x'])", PX) for p in ("python3.13t", "pypy3")),
+    ("subprocess.run(['python.exe', '-mpytest'])", [[]]),
+    *((f"os.system('pytest -p plugx{o}')", [["-p", None]]) for o in (";echo", "|tee log", "&")),
+    ("os.system('pytest -pplugx;true')", NONE),
+    ("subprocess.run('pytest -p plugx|cat', shell=True)", NONE),
+    ("pytest.main(['-q'], [Plug()])", QX),
+    ("pytest.cmdline.main(['-q'], [Plug()])", QX),
+    ("pytest.main(['-q'], plugins=[Plug()])", QX),
+    ("import _pytest.config\n_pytest.config.console_main()", NONE),
+    ("from _pytest.config import console_main as cm\ncm()", NONE),
+    ("import _pytest.config as c\nc.console_main()", NONE),
+    ("pty.spawn(['pytest', '-p', 'x'])", PX),
+    ("asyncio.get_event_loop().subprocess_exec(f, 'pytest', '-p', 'x')", PX),
+    ("asyncio.get_event_loop().subprocess_shell(f, 'pytest')", [[]]),
+    *(
+        (f"subprocess.run({w})", NONE)
+        for w in (
+            "['env', '-S', 'pytest -p x']",
+            "['su', '-c', 'pytest -p x']",
+            "['timeout', '5', 'pytest -p x']",
+            "['flock', 'f', '-c', 'pytest -p x']",
+            "['script', '-qc', 'pytest -p x', '/dev/null']",
+            "['watch', 'pytest -p x']",
+            "['sh', '-c', 'py\"\"test -p x']",
+            "['sh', '-c', 'p?test -p x']",
+            "['sh', '-c', 'x=py; ${x}test -p x']",
+        )
+    ),
+    *((f"os.system('{s}')", NONE) for s in ("pyte* -p x", "p[y]test -p x")),
+]
+PINS = [  # one per mutant of the reader that no test killed
+    ("pytest.main(args=['-p', 'x'])", PX),
+    ("subprocess.run(['python', '-m', mod])", NONE),
+    ("subprocess.run('pytest', shell=False)", [[]]),
+    ("subprocess.run(['x'], executable=None)", []),
+    ("subprocess.run('pytest \"unterminated', shell=True)", NONE),
+    ("functools.partial(pytest.main, ['-p', 'x'])", NONE),
+    ("list(map(pytest.main, [['-p', 'x']]))", NONE),
+    ("import subprocess as s\ns = object()\ns.run(['git', 'status'])", []),
+    ("session.run(*args)", NONE),
+    ("subprocess.run(['python', '-m', 3])", NONE),
+]
+KEPT = [  # controls: these must stay exactly as they were
+    ("subprocess.run(['sh', '-c', 'echo hi'])", []),
+    ("subprocess.run(['pytest'], executable='/x/y')", []),
+    ("os.system('pytest -p plugx > out')", [["-p", "plugx", ">", "out"]]),
+    ("os.system('(pytest -p x)')", NONE),
+    ("subprocess.run(['git', 'commit', '-m', 'fix pytest runner'])", []),
+]
+
+
+@pytest.mark.parametrize(("code", "expected"), [*MISSED, *PINS, *KEPT])
+def test_a_missed_launch_shape_is_read_or_unseen(code: str, expected: list) -> None:
+    assert _pytest(f"import functools, pty\n{_p(code)}") == expected
