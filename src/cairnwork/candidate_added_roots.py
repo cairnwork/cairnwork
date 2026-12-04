@@ -13,6 +13,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from cairnwork.candidate_added_writers import scan_sources
 from cairnwork.candidate_pytest_shapes import selected_pytest_configs
 from cairnwork.candidate_run_shapes import argv_pytest_args
 from cairnwork.candidate_stdlib_root import _STARTUP, _fold, _tree_paths
@@ -51,14 +52,22 @@ class _Acc:
     repo: Path
     tree: dict[str, str]
     commit: str
-    roots: list[str] = field(default_factory=list)
+    lanes: tuple[list[str], list[str], list[str]] = field(default_factory=lambda: ([], [], []))
     plugins: set[str] = field(default_factory=set)
     reasons: list[str] = field(default_factory=list)
     seen: set[str] = field(default_factory=set)
     cwds: set[str] = field(default_factory=set)  # tox changedir values, relative to the root
 
+    @property
+    def roots(self) -> list[str]:
+        return [r for lane in self.lanes for r in lane]
+
     def widen(self, why: str) -> None:
         self.reasons.append(why)
+
+    def root(self, lane: int, path: str) -> None:  # 0: inserted, 1: config / env, 2: appended
+        if (root := _inside(path)) is not None:
+            self.lanes[lane].append(root)
 
     def text(self, path: str) -> str:
         return read_git_bytes(self.repo, "cat-file", "blob", f"{self.commit}:{path}").decode()
@@ -75,9 +84,12 @@ def import_roots(
     A candidate-content read error widens; a bad commit or repo raises ``GitCommandError`` and
     non-str ``import_paths`` ``TypeError``. ``import_paths`` are the verifier's own roots (outside
     the repository: left out), placed after the config roots."""
-    accs = [_collect(repo, c) for c in (commit, test_commit) if c is not None]
+    accs = [_collect(repo, commit, frozenset())]
+    if test_commit is not None:
+        accs.append(_collect(repo, test_commit, frozenset(accs[0].tree.items())))
     given = [r for r in map(_inside, import_paths) if r is not None]
-    ordered = list(dict.fromkeys([*(r for acc in accs for r in acc.roots), *given]))
+    lanes = [[r for acc in accs for r in acc.lanes[i]] for i in range(3)]
+    ordered = list(dict.fromkeys([*lanes[0], *lanes[1], *given, *lanes[2]]))
     reasons = [why for acc in accs for why in acc.reasons]
     explicit = frozenset(ordered)
     try:  # each tree resolves its own roots; the verifier's roots are those of ``commit``
@@ -104,7 +116,7 @@ def _inside(path: str) -> str | None:
     return "" if path == "." else _fold(path)
 
 
-def _collect(repo: Path, commit: str) -> _Acc:
+def _collect(repo: Path, commit: str, known: frozenset[tuple[str, str]]) -> _Acc:
     """Reads the pytest configs pytest really picks (shared helper) and the root tox config."""
     acc = _Acc(repo, _tree_paths(repo, commit), commit)
     for path in acc.tree:
@@ -135,6 +147,13 @@ def _collect(repo: Path, commit: str) -> _Acc:
                 _tox(acc, leaf, text)
         except (*_ERRORS, *_PARSE):
             acc.widen(f"config {path} cannot be read")
+    sources: dict[str, list[str]] = {}
+    for path, oid in acc.tree.items():
+        if (
+            path.casefold().endswith(".py") and (path, oid) not in known
+        ):  # test_commit: changed only
+            sources.setdefault(oid, []).append(path)
+    scan_sources(repo, sources, acc)
     return acc
 
 
@@ -234,7 +253,7 @@ def _paths(acc: _Acc, here: str, parts: Iterable[str]) -> None:
         if root is None:
             acc.widen(f"pythonpath {part!r} leaves the repository")
         else:
-            acc.roots.append(root)
+            acc.lanes[1].append(root)
 
 
 def _env(acc: _Acc, key: str, value) -> None:
