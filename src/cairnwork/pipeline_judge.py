@@ -4,8 +4,7 @@
 runs the verifiers over the candidate and has Core notarise it. Both take everything they need as
 arguments (no module-level state) and are called by ``pipeline._attempt``; ``judge_candidate`` is
 also shared with ``verify_candidate``. They never call back into ``pipeline``, so there is no cycle.
-``judge_candidate`` also runs a task's blackbox checks (#303, blackbox.py) when it declares any,
-first (#311).
+Declared blackbox checks run first (#303/#311).
 """
 
 from __future__ import annotations
@@ -257,8 +256,7 @@ def judge_candidate(
         bb_run, strict = f"{result.attempt_id}-v", bool(task.require_protection)
         checks, log = judge_blackbox(task.blackbox, ctx, subject, bb_run, strict=strict)
         bb_logs = [str(log)] if log else []
-    first = run_verifiers if task.blackbox is None else partial(after_candidate_ran, run_verifiers)
-    runs = busy_once_more(first, ctx, judged, specs, f"{result.attempt_id}-v", label_candidate=True)
+    runs = _candidate_runs(task, ctx, judged, specs, result)  # #803: first account section
     verified_by = list(runs)  # the verifier runs alone, as the base run's check reads them
     if p2p is not None:
         p2p_runs, result.p2p = after_candidate_ran(run_plan, p2p, task, judged, result, ctx)
@@ -306,6 +304,11 @@ def judge_candidate(
     result.verified = bool(verdict.verified and recorded and recorded.verified)
     result.reason = verdict_reason(result.verified, verdict, recorded) + explain(runs, test_files)
     result.reason += "".join(f" [{check.reason}]" for check in checks) + gate_note
+
+
+def _candidate_runs(task, ctx, judged, specs, result):
+    first = run_verifiers if task.blackbox is None else partial(after_candidate_ran, run_verifiers)
+    return busy_once_more(first, ctx, judged, specs, f"{result.attempt_id}-v", label_candidate=True)
 
 
 def _refuse_candidate_sys_path(task, result) -> None:

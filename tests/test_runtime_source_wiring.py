@@ -3,6 +3,7 @@
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 
 import pytest
 
@@ -10,6 +11,7 @@ from cairnwork import pipeline_judge, runtime_source
 from cairnwork.collected_names import CollectedRecord
 from cairnwork.core_request import VerifierObservation
 from cairnwork.verifier_spec import VerifierSpec
+from cairnwork.verify_context import VerifyContext
 
 
 def _record(root: Path, *, shadow: bool, helper: bool) -> CollectedRecord:
@@ -36,7 +38,7 @@ def _record(root: Path, *, shadow: bool, helper: bool) -> CollectedRecord:
 
 
 def _judge(monkeypatch, tmp_path, *, plain_pass=True, record=None, record_why="", account=None,
-           specs=None):  # fmt: skip
+           specs=None, record_fault=""):  # fmt: skip
     calls = []
     observed = []
     specs = specs or (VerifierSpec("v", ("tests/test_r.py",)),)
@@ -59,12 +61,16 @@ def _judge(monkeypatch, tmp_path, *, plain_pass=True, record=None, record_why=""
         verified=False,
         reason="",
     )
-    ctx = SimpleNamespace(account=account)
+    ctx = cast(VerifyContext, SimpleNamespace(account=account))
 
     def run(_ctx, _judged, these, run_id, *, label_candidate):
         calls.append((run_id, tuple(these)))
         recorded = any(s.record_fixtures for s in these)
-        passed = True if recorded else plain_pass
+        if recorded and record_fault == "raise":
+            raise RuntimeError("recorder failed")
+        if recorded and record_fault == "short":
+            return ()
+        passed = record_fault != "fail" if recorded else plain_pass
         return tuple(
             SimpleNamespace(
                 spec=s,
@@ -155,3 +161,25 @@ def test_plain_failure_never_consults_recorder(monkeypatch, tmp_path):
     )
     assert not result.verified and len(calls) == 1
     assert len(observed) == 1 and not observed[0].passed
+
+
+@pytest.mark.parametrize(
+    ("record_fault", "detail"),
+    [
+        ("raise", "recorder failed"),
+        ("short", "run is incomplete"),
+        ("fail", "record is incomplete"),
+    ],
+)
+def test_recorder_fault_refuses_plain_pass(monkeypatch, tmp_path, record_fault, detail):
+    result, calls, observed = _judge(
+        monkeypatch,
+        tmp_path,
+        record=_record(tmp_path, shadow=False, helper=True),
+        record_fault=record_fault,
+    )
+    assert (
+        not result.verified
+        and result.reason == f"RUNTIME_RECORD_UNAVAILABLE: candidate runtime source {detail}"
+    )
+    assert len(calls) == 2 and not observed

@@ -15,8 +15,8 @@ Limits: owner runs only (the record is not taken for a verifier account, as for 
 The plain run alone supplies the verdict; a second, recorded run can only refuse a passing one.
 A missing, incomplete or void record refuses; an unreadable git diff leaves the verdict as it was.
 Only imports made by collection time are seen. A loaded source over 2 MiB is UNREADABLE and
-refused if changed and unreached. Honest edits to conftest fixtures, -p plugins or pytest_plugins
-modules may be refused when a standard-library-named module is loaded.
+refused if changed and unreached while a standard-library-named module is loaded. Honest edits to
+conftest fixtures, -p plugins or pytest_plugins modules may also be refused in that case.
 
 Residuals tracked in #2049: non-constant and indirect loaders (including import_module and
 runpy.run_path), dead static references (such as ``if False: import helper``) and same-process
