@@ -13,7 +13,9 @@ candidate tree, it is not named by a ``pythonpath`` setting, and no ``.pth`` / `
 ``usercustomize`` file or Python source with a path signal exists in the tree (a word in a comment
 is no signal, #1948). An added package member is also refused when source that can resolve it as a
 top-level import imports its name bare, when pytest collection can execute unscanned source formats,
-or when a Python launch may put the member on the child's import path.
+or when a Python launch may put the member on the child's import path. A standard-library-named
+module the change reaches only through a symlink is judged the same way
+(candidate_stdlib_alias.py, #2049).
 The repository root (depth 0) and any directory without ``__init__.py`` always count as possible
 roots, because a test file, a ``conftest.py`` or ``python -m`` from it each make it one. A
 configuration file that cannot be read, is over the read cap, is not UTF-8 or does not parse counts
@@ -37,6 +39,7 @@ from collections.abc import Iterable
 
 from cairnwork.candidate_path_write import writes_import_path
 from cairnwork.candidate_shadow import _ALWAYS_SHADOW, _read_source_blobs, _source_batches
+from cairnwork.candidate_stdlib_alias import stdlib_alias_changes
 from cairnwork.candidate_stdlib_imports import imports_and_launchers, pytest_unknown_launcher
 from cairnwork.candidate_symlink_roots import with_symlink_aliases
 from cairnwork.git_read_cap import read_git_bytes
@@ -121,7 +124,8 @@ def refuse_stdlib_named_adds(
         for e in entries
         if e.change_type == "DELETE" and _is_marker(e.path)
     ]
-    if not named and not unmarked:
+    moved = stdlib_alias_changes(repo, candidate, entries, own, _NAMES)  # #2049: via a symlink
+    if not named and not unmarked and not moved:
         return
     tree: dict[str, str] = {}
     imported: dict[str, set[str]] = {}
@@ -175,6 +179,8 @@ def refuse_stdlib_named_adds(
                 f"{path!r}: adds a file named like a standard-library module where it can be an "
                 "import root, so it could replace the real module at run time",
             )
+    if moved and (loose or launcher):
+        raise CandidateRejected("CANDIDATE_SYS_PATH_MUTATION", moved[0])
 
 
 def _name_is_imported(path: str, imported: dict[str, set[str]], tree: dict[str, str]) -> bool:
