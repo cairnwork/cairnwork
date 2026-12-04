@@ -35,7 +35,10 @@ DECLARED = {
     "pyproject-optional": {"pyproject.toml": '[project.optional-dependencies]\nx = ["zz-mod"]\n'},
     "dependency-groups": {"pyproject.toml": '[dependency-groups]\ndev = ["zz.mod"]\n'},
     "poetry": {"pyproject.toml": '[tool.poetry.group.dev.dependencies]\nzz_mod = "*"\n'},
-    "requirements": {"requirements-dev.txt": "# c\n-r base.txt\nzz_mod==1 ; python_version>'3'\n"},
+    "requirements": {
+        "requirements-dev.txt": "# c\n-r base.txt\nzz_mod==1 ; python_version>'3'\n",
+        "base.txt": "# nothing else\n",
+    },
     "setup-cfg": {"setup.cfg": "[options]\ninstall_requires =\n    zz-mod\n"},
     "setup-py": {
         "setup.py": "import s\ns.setup(name=N, long_description=r(), tests_require=['zz-mod'])"
@@ -43,7 +46,7 @@ DECLARED = {
     "pipfile": {"Pipfile": '[dev-packages]\nzz-mod = "*"\n'},
     "uv-lock": {"uv.lock": '[[package]]\nname = "zz-mod"\nversion = "1"\n'},
     "pipfile-lock": {"Pipfile.lock": '{"default": {"zz-mod": {}}, "develop": {}}'},
-    "tox-toml": {"tox.toml": '[env_run_base]\ndeps = ["-r r.txt", "zz-mod"]\n'},
+    "tox-toml": {"tox.toml": '[env_run_base]\ndeps = ["-r r.txt"]\n', "r.txt": "zz-mod\n"},
     "pyproject-tool-tox": {"pyproject.toml": '[tool.tox.env.py]\ndeps = ["zz-mod"]\n'},
     "pyproject-legacy-tox": {
         "pyproject.toml": '[tool.tox]\nlegacy_tox_ini = """\n[testenv]\ndeps = zz-mod\n"""\n'
@@ -68,12 +71,44 @@ def test_the_project_own_name_is_not_a_dependency(tmp_path):
 LOCK = '[[package]]\nname = "product"\n[[package]]\nname = "other-thing"\n'
 
 
+INCLUDED = {
+    "r-next-to-it": {"requirements-dev.txt": "-r ci/base.txt\n", "ci/base.txt": "zz-mod\n"},
+    "r-relative-up": {"requirements/dev.txt": "--requirement=../ci/b.txt\n", "ci/b.txt": "zz-mod"},
+    "tox-toxinidir": {
+        "tox.ini": "[testenv]\ndeps = -r{toxinidir}/ci/t.txt\n",
+        "ci/t.txt": "zz-mod",
+    },
+    "nested-cycle": {
+        "requirements.txt": "-ra.txt\n",
+        "a.txt": "-r b.txt\n",
+        "b.txt": "zz-mod\n-r a.txt",
+    },
+    "c-pins-only": {"requirements.txt": "zz-mod\n-c pins.txt\n", "pins.txt": "other-pin==1\n"},
+}
+
+
+@pytest.mark.parametrize("files", list(INCLUDED.values()), ids=list(INCLUDED))
+def test_a_requirements_include_inside_the_tree_is_followed(tmp_path, files):
+    """``-r`` names count; a ``-c`` constraints file installs nothing, so its names do not."""
+    got = provided_names(*_commit(tmp_path, files))
+    assert got.declared == {"zz_mod"} and not got.open
+
+
 BAD = {"bad-toml": {"pyproject.toml": "[project\n"}, "bad-json": {"Pipfile.lock": "{"}}
 BAD["setup-py-not-literal"] = {"setup.py": "import s\ns.setup(install_requires=read())\n"}
+BAD["setup-py-double-star"] = {"setup.py": 'setup(**{"install_requires": get_deps()})\n'}
+BAD |= {
+    "r-missing": {"requirements.txt": "zz-mod\n-r base.txt\n"},
+    "r-url": {"requirements.txt": "-r https://example.com/r.txt\n"},
+    "r-variable": {"requirements.txt": "-r ${REQ_FILE}\n"},
+    "r-outside-tree": {"requirements.txt": "-r ../outside.txt\n"},
+    "c-missing": {"requirements.txt": "-c pins.txt\n"},
+    "tox-r-missing": {"tox.ini": "[testenv]\ndeps = -r{toxinidir}/gone.txt\n"},
+}
 
 
 @pytest.mark.parametrize("files", list(BAD.values()), ids=list(BAD))
-def test_an_unreadable_dependency_file_is_open(tmp_path, files):
+def test_an_unreadable_file_or_unresolved_include_is_open(tmp_path, files):
     assert provided_names(*_commit(tmp_path, files)).open
 
 
