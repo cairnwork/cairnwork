@@ -187,7 +187,8 @@ def _pyproject(read: _Read, text: str, here: str) -> None:
     tables += [group.get("dependencies", {}) for group in poetry.get("group", {}).values()]
     names = (name for table in tables for name in _as(table, dict))
     read.deps.update(name for name in names if name.casefold() != "python")
-    _tox(read, doc.get("tool", {}).get("tox", {}), here)
+    if "tox" in (tool := doc.get("tool", {})):  # tox reads pyproject only with this table
+        _tox(read, tool["tox"], here)
 
 
 def _tox(read: _Read, tox: dict, here: str) -> None:
