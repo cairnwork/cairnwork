@@ -9,7 +9,8 @@ second name the change set never lists: the candidate edits ``pkg/impl.py`` and 
     visible module name that is standard-library-named (or lies in a package so named) and passes
     through a symlink in either tree must reach the same blob in both, or the change is reported.
     Code a name reached before and reaches no more (a deleted link, target or member) is a
-    difference too.
+    difference too. A directory only one tree reaches is walked on that side alone, so a whole
+    sub-tree a change drops (or adds) is compared like any other.
 
 "Before" is the candidate tree with the candidate's own entries put back, so only its own change
 can differ. The walk keeps one state per pair of real directories, so a link to a parent directory
@@ -59,9 +60,9 @@ _REMOVED = (
 
 _Hit = tuple[str, Any]  # "none" | "file" | "dir" | "bad", then the blob id, real path or why
 _Found = tuple[str, str, str | None]  # visible path, reason, where (real import directory)
-# before directory (None: absent), after directory, inside a stdlib-named package, through a link,
-# and the after directory the walk stepped from when the name it stepped by is stdlib-named
-_State = tuple[str | None, str, bool, bool, str | None]
+# before directory, after directory (None: absent on that side), inside a stdlib-named package,
+# through a link, and the after directory the walk stepped from when the name is stdlib-named
+_State = tuple[str | None, str | None, bool, bool, str | None]
 
 
 class _Unresolved(Exception):
@@ -125,9 +126,8 @@ class _Tree:
                     out[-1] = same[0]
                     path = "/".join(out)
             if path in self.files:
-                # a file followed by more segments is no path at all
-                rest = any(s not in ("", ".") for s in pending)
-                return (_NONE if rest else ("file", self.files[path])), hops > 0
+                # a file followed by anything, even a bare "/" or "/.", is no path (ENOTDIR)
+                return (_NONE if pending else ("file", self.files[path])), hops > 0
             if path in self.kids:
                 continue
             if path not in self.links:
@@ -177,45 +177,52 @@ def _marked(tree: _Tree, directory: str | None) -> bool:
 def _visit(
     before: _Tree, after: _Tree, names: frozenset[str], state: _State, name: str, visible: str
 ) -> tuple[_Found | None, _State | None]:
-    """The report and the next directory state, if any, for one visible name of a state."""
+    """The report and the next directory state, if any, for one visible name of a state. A
+    directory either tree reaches is walked, so a sub-tree only one side holds is compared too."""
     b_dir, a_dir, member, linked, up = state
     folded = _fold(name)
     stem = folded.split(".")[0]
-    a_hit, a_link = after.reach(a_dir, name)
+    a_hit, a_link = after.reach(a_dir, name) if a_dir is not None else (_NONE, False)
     b_hit, b_link = before.reach(b_dir, name) if b_dir is not None else (_NONE, False)
     via = linked or a_link or b_link
     relevant = member or stem in names
     loadable = folded.endswith(_SUFFIXES)
-    if a_hit[0] == "bad":
-        if relevant or b_hit != a_hit or a_hit[1][1] != _OUTSIDE:
+    a_kind, b_kind = a_hit[0], b_hit[0]
+    named = folded in names
+    report: _Found | None = None
+    if a_kind == "bad" or b_kind == "bad":
+        side = a_hit if a_kind == "bad" else b_hit
+        if relevant or (a_kind == "bad" and (b_hit != a_hit or side[1][1] != _OUTSIDE)):
             why = f"{visible!r}: a symlink that cannot be resolved inside the tree"
-            return (visible, why, None), None
-    elif a_hit[0] == "file":
+            report = (visible, why, None)
+    if report is None and a_kind == "file":
         if via and relevant and loadable and b_hit != a_hit:
             where = a_dir if stem in names else up if stem == "__init__" else None
-            return (visible, _CHANGED.format(visible), where), None
-    elif a_hit[0] == "dir":
-        b_next = b_hit[1] if b_hit[0] == "dir" else None
-        marked = _marked(after, a_hit[1]) or _marked(before, b_next)
-        named = folded in names
-        return None, (b_next, a_hit[1], member or (named and marked), via, a_dir if named else None)
-    elif b_hit[0] == "file":  # gone: a name that reached a file before reaches nothing now
+            report = (visible, _CHANGED.format(visible), where)
+    elif report is None and a_kind != "dir" and b_kind == "file":  # reached a file, now none
         if via and relevant and loadable:
-            return (visible, _REMOVED.format(visible), None), None
-    elif b_hit[0] == "dir":  # gone: a package, or a sub-package of one, reached through a link
-        if via and (member or (folded in names and _marked(before, b_hit[1]))):
-            return (visible, _REMOVED.format(visible), None), None
-    return None, None
+            report = (visible, _REMOVED.format(visible), None)
+    elif report is None and a_kind != "dir" and b_kind == "dir":  # a package reached, now none
+        if via and (member or (named and _marked(before, b_hit[1]))):
+            report = (visible, _REMOVED.format(visible), None)
+    if a_kind != "dir" and b_kind != "dir":
+        return report, None
+    a_next = a_hit[1] if a_kind == "dir" else None
+    b_next = b_hit[1] if b_kind == "dir" else None
+    marked = _marked(after, a_next) or _marked(before, b_next)
+    return report, (b_next, a_next, member or (named and marked), via, a_dir if named else None)
 
 
 def _walk(before: _Tree, after: _Tree, names: frozenset[str]) -> list[_Found]:
     found: list[_Found] = []
     start: _State = ("", "", False, False, None)
-    seen = {start}
-    todo = [(start, "")]
+    seen: set[_State] = {start}
+    todo: list[tuple[_State, str]] = [(start, "")]
     while todo:
         state, shown = todo.pop()
-        kids = set(after.kids.get(state[1], ()))
+        kids: set[str] = set()
+        if state[1] is not None:
+            kids |= after.kids.get(state[1], set())
         if state[0] is not None:  # a name only the before tree holds is a name that vanished
             kids |= before.kids.get(state[0], set())
         for name in sorted(kids):
