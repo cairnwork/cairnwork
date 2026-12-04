@@ -6,24 +6,27 @@ A shape this module cannot see is wide: an unbounded dynamic name or ``strict_op
 from __future__ import annotations
 
 import ast
+import configparser
 import fnmatch
 import posixpath
 import re
 import shlex
+import tomllib
 from dataclasses import dataclass
 
 from cairnwork import candidate_call_shapes as calls
 from cairnwork import candidate_pytest_shapes as shapes
 from cairnwork import candidate_run_shapes as runs
+from cairnwork.candidate_stdlib_imports import _is_python
 from cairnwork.git_read_cap import read_git_bytes
 
-_CONFIG = {"pytest.ini", ".pytest.ini", "tox.ini", "setup.cfg", "setup.py"}
-_CONFIG |= {"pytest.toml", ".pytest.toml", "pyproject.toml", "tox.toml"}
 _TESTS = ("test_*.py", "*_test.py", "conftest.py", "noxfile.py")
 _DOCTEST = re.compile(r"^[ \t]*>>> (.*(?:\n[ \t]*\.\.\.(?: .*)?)*)", re.M)  # with ... lines
 _MODULE_ARGS = {"patch": (1, {"target"}), "setattr": (1, {"target"}), "__import__": (1, {"name"})}
 _MODULE_ARGS["import_module"] = (2, {"name", "package"})
 _DOTTED = re.compile(r"[A-Za-z_]\w*(\.\w+)+")
+_ENV_WORD = re.compile(r"[A-Za-z_]\w*=")
+_PY_FLAGS = set("bBdEhiIOPqRsSuvVx")  # python options that take no value
 
 
 @dataclass(frozen=True)
@@ -42,9 +45,10 @@ def matches_dynamic(names: ReachedNames, top: str) -> bool:
 
 
 class _Scan:
-    def __init__(self, is_open: bool) -> None:
-        self.strict_open, self.globs, self.local = is_open, {"test*.txt"}, set[str]()
+    def __init__(self, repo, files: dict[str, str], selected: set[str], is_open: bool) -> None:
+        self.repo, self.files, self.strict_open, self.globs = repo, files, is_open, {"test*.txt"}
         self.named, self.strict, self.dynamic, self.plugins = (set[str]() for _ in range(4))
+        self.read, self.selected, self.local = set[str](), selected, set[str]()
 
     def take(self, item: object, into: set[str]) -> None:
         """A module-name position: a literal names a module, anything else is dynamic."""
@@ -55,8 +59,40 @@ class _Scan:
         else:
             self.dynamic.add(_prefix(item).casefold())
 
+    def command(self, words: list) -> None:
+        """Each ``&&`` / ``;`` / ``|`` part of a command line, with its ``VAR=x`` prefixes."""
+        if words == [None]:  # a command that cannot be seen may run any module with any -p
+            self.take(None, self.named)
+            return self.pytest([None])
+        part: list = []
+        for word in [*words, ";"]:
+            if word not in {"&&", "||", ";", "|"}:
+                part.append(word)
+                continue
+            while part and isinstance(part[0], str) and _ENV_WORD.match(part[0]):
+                key, sep, value = part.pop(0).partition("=")
+                if sep:
+                    self.env(key, value)
+            self._run(part)
+            part = []
+
+    def _run(self, words: list) -> None:
+        """``python [flags] -m X`` names X, wherever python stands (``uv run python``); a head
+        word built at run time may be python. pytest's arguments follow ``pytest`` or ``-m pytest``.
+        """
+        for index, word in enumerate(words):
+            python = isinstance(word, str) and (_is_python(word) or word.endswith("python}"))
+            if (python or index == 0 and word is None) and (run := _module(words[index + 1 :])):
+                self.take(run[0], self.named)
+                if run[0] == "pytest":
+                    return self.pytest(run[1])
+            if isinstance(word, str) and posixpath.basename(word) in {"pytest", "py.test"}:
+                return self.pytest(words[index + 1 :])
+        return None
+
     def pytest(self, words: list) -> None:
-        """pytest's own arguments: ``-p X``, ``-pX`` and ``--doctest-glob``."""
+        """pytest's own arguments: ``-p X``, ``-pX``, ``--doctest-glob``, ``-o addopts=`` and
+        ``@argfile``; an argfile that is not a regular file here could hold any -p."""
         for word, follows in zip(words, [*words[1:], ""][: len(words)], strict=True):
             if not isinstance(word, str):
                 self.strict_open = True  # an argument built at run time may be any -p
@@ -68,8 +104,16 @@ class _Scan:
                 self.globs.add(follows)
             elif word.startswith("--doctest-glob="):
                 self.globs.add(word.partition("=")[2])
-            elif word.startswith(("-o", "--override-ini", "@")):  # ini overrides, argfiles: 2b
-                self.strict_open = True
+            elif word in {"-o", "--override-ini"} or word.startswith(("-o", "--override-ini=")):
+                glued = word.partition("=")[2] if word.startswith("--") else word[2:]
+                value = follows if word in {"-o", "--override-ini"} else glued
+                key, _, value = (value if isinstance(value, str) else "").partition("=")
+                self.pytest(_split(value) if key.strip() == "addopts" else [])
+            elif word.startswith("@") and (path := posixpath.normpath(word[1:])) not in self.read:
+                self.read.add(path)
+                self.strict_open |= path not in self.files
+                text = _text(self.repo, self.files[path]) if path in self.files else ""
+                self.pytest(_split(text))
 
     def env(self, name: object, value: object) -> None:
         value = value.value if isinstance(value, ast.Constant) else value
@@ -122,8 +166,8 @@ class _Scan:
     def _call(self, node: ast.Call, aliases: dict[str, str]) -> None:
         func = calls.qualname(node.func, aliases) or ""
         name = func.rsplit(".", 1)[-1]  # import renames undone: ``patch as p`` is ``patch``
-        if runs.command_argv(node, aliases) is not None:  # its words are read by step 2b
-            return self.pytest([None]) or self.take(None, self.named)
+        if (argv := runs.command_argv(node, aliases)) is not None:
+            return self.command(argv)
         count, keys = _MODULE_ARGS.get(name, (0, set()))
         # requests / client .patch(url) and setattr(obj, ...) name no module; a mock patch or a
         # monkeypatch.setattr("pkg.attr") target does, and a non-mock .patch only a dotted literal
@@ -136,6 +180,27 @@ class _Scan:
             elif name != "setattr" or isinstance(text, str) or func != "setattr" and _stringy(arg):
                 self.take(arg, self.named)
         return None
+
+
+def _module(words: list) -> tuple[object, list] | None:
+    """``-m X`` after python's own flags (``-Im X``, ``-mX``, ``-W x -m X``): X and the rest."""
+    skip = False
+    for index, word in enumerate(words):
+        if skip or not isinstance(word, str) or not word.startswith("-") or word.startswith("--"):
+            if skip:
+                skip = False
+                continue
+            return None
+        for at, flag in enumerate(word[1:], 2):
+            rest = words[index + 1 :]
+            if flag == "m":
+                return (word[at:], rest) if word[at:] else (rest[0], rest[1:]) if rest else None
+            if flag in "WX":  # takes a value: the rest of this word or the next word
+                skip = not word[at:]
+                break
+            if flag not in _PY_FLAGS:
+                return None  # -c and unknown options: no module here
+    return None
 
 
 def _stringy(node: object) -> bool:
@@ -166,24 +231,95 @@ def _split(text: str) -> list[str]:
         return text.split()
 
 
+def _ini(scan: _Scan, text: str, path: str) -> None:
+    """Selected ``[pytest]`` doctest_glob, tox ``commands*`` / ``setenv``, ``pytest11`` points.
+    tox ``\\`` continuations join, ``{posargs:X}`` is X, other section references are open."""
+    parser = configparser.RawConfigParser(strict=False, interpolation=None)
+    parser.read_string(text)
+    for section in parser.sections():
+        items = dict(parser.items(section))
+        if section in {"pytest", "tool:pytest"} and path in scan.selected:
+            scan.globs.update(items.get("doctest_glob", "").split())
+        if section.startswith("testenv"):
+            for key in ("commands_pre", "commands", "commands_post"):
+                lines = re.sub(r"\\\n", " ", items.get(key, ""))
+                scan.strict_open |= "{[" in lines
+                for line in re.sub(r"\{posargs:?([^}]*)\}", r"\1", lines).splitlines():
+                    scan.command(_split(line))
+            for line in f"{items.get('setenv', '')}\n{items.get('set_env', '')}".splitlines():
+                scan.env(line.partition("=")[0].strip(), line.partition("=")[2].strip())
+        for line in items.get("pytest11", "").splitlines() if "entry_points" in section else []:
+            scan.take(_entry(line), scan.strict)
+
+
+def _toml(scan: _Scan, text: str, path: str) -> None:
+    """Selected pytest tables' doctest_glob, tox.toml or ``[tool.tox]``, ``pytest11`` tables."""
+    doc = tomllib.loads(text)
+    tool, leaf = doc.get("tool", {}), posixpath.basename(path)
+    ini_options = tool.get("pytest", {}).get("ini_options", {})
+    for table in (doc.get("pytest", {}), tool.get("pytest", {}), ini_options):
+        globs = table.get("doctest_glob", []) if path in scan.selected else []
+        scan.globs.update([globs] if isinstance(globs, str) else globs)
+    tox = doc if leaf == "tox.toml" else tool.get("tox", {})
+    if isinstance(tox.get("legacy_tox_ini"), str):
+        _ini(scan, tox["legacy_tox_ini"], "")
+    for env in [tox.get("env_run_base", {}), *tox.get("env", {}).values()]:
+        for key in ("commands_pre", "commands", "commands_post"):
+            for command in env.get(key, []):
+                scan.command(_split(command) if isinstance(command, str) else command)
+        for name, value in env.get("set_env", {}).items():
+            scan.env(name, value)
+    points = doc.get("project", {}).get("entry-points", {}).get("pytest11", {})
+    points |= tool.get("poetry", {}).get("plugins", {}).get("pytest11", {})
+    for value in points.values():
+        scan.take(_entry(value), scan.strict)
+
+
+def _setup_py(scan: _Scan, text: str, path: str) -> None:
+    for node in ast.walk(ast.parse(text)):
+        for keyword in node.keywords if isinstance(node, ast.Call) else ():
+            if keyword.arg is None:
+                raise ValueError("setup keywords from **mapping")
+            if keyword.arg == "entry_points":
+                specs = ast.literal_eval(keyword.value).get("pytest11", [])  # computed: raises
+                for spec in [specs] if isinstance(specs, str) else specs:
+                    scan.take(_entry(spec), scan.strict)
+
+
+def _entry(spec: str) -> str:
+    return (spec.partition("=")[2] or spec).split(":")[0].strip()  # "x = mod:attr" -> mod
+
+
+_CONFIG = {"pytest.ini": _ini, ".pytest.ini": _ini, "tox.ini": _ini, "setup.cfg": _ini}
+_CONFIG |= dict.fromkeys(("pytest.toml", ".pytest.toml", "pyproject.toml", "tox.toml"), _toml)
+_CONFIG |= {"setup.py": _setup_py}
+
+
 def reached_names(repo, commit: str) -> ReachedNames:
     """Names reached from tests, conftest, noxfile, doctest files, config and imported modules."""
     files, links = _files(repo, commit)
     configs, reasons = shapes.selected_pytest_configs(repo, commit, files)
-    scan = _Scan(bool(reasons))
+    scan = _Scan(repo, files, {config.path for config in configs}, bool(reasons))
     for config in configs:  # a list ``addopts`` is one argument string per item
         scan.pytest([word for option in config.addopts for word in _split(option)])
-    # config sections and symlinks (source outside this tree) are wide here; step 2b reads them
-    if links or any(posixpath.basename(path) in _CONFIG for path in files):
-        scan.strict_open = True
-        scan.dynamic.add("")
+    for path, oid in files.items():
+        if (reader := _CONFIG.get(posixpath.basename(path))) is not None:
+            try:
+                reader(scan, _text(repo, oid), path)
+            except (ValueError, TypeError, AttributeError, SyntaxError, configparser.Error):
+                scan.strict_open = True  # an unreadable config may name a plugin
+    globs = scan.globs
+    for leaf in map(posixpath.basename, links):  # a link pytest may read: its source is unseen
+        if leaf in _CONFIG or leaf.endswith(".py") or any(fnmatch.fnmatch(leaf, g) for g in globs):
+            scan.strict_open = True
+            scan.dynamic.add("")
     index: dict[str, set[str]] = {}
     for path, oid in files.items():
         if path.endswith(".py"):
             for part in path[:-3].split("/"):
                 index.setdefault(part.casefold(), set()).add(path)
         elif any(fnmatch.fnmatch(posixpath.basename(path), glob) for glob in scan.globs):
-            scan.doctests(read_git_bytes(repo, "cat-file", "blob", oid).decode("utf-8", "replace"))
+            scan.doctests(_text(repo, oid))
     queue = [p for p in files if any(fnmatch.fnmatch(posixpath.basename(p), t) for t in _TESTS)]
     done: set[str] = set()
     while queue:
@@ -197,7 +333,8 @@ def reached_names(repo, commit: str) -> ReachedNames:
 
 
 def _files(repo, commit: str) -> tuple[dict[str, str], list[str]]:
-    """Regular files and symlink paths; a submodule entry has no source in this tree."""
+    """Regular files, and the paths of symlinks (their target's source is not read here); a
+    submodule entry has no source in this tree."""
     found, links, rows = {}, [], read_git_bytes(repo, "ls-tree", "-r", "-z", commit).split(b"\0")
     for header, path in (row.split(b"\t", 1) for row in rows if row):
         mode, _, oid = header.decode("ascii").split(" ")
@@ -207,3 +344,7 @@ def _files(repo, commit: str) -> tuple[dict[str, str], list[str]]:
         elif mode == "120000":
             links.append(name)
     return found, links
+
+
+def _text(repo, oid: str) -> str:
+    return read_git_bytes(repo, "cat-file", "blob", oid).decode("utf-8", "replace")
