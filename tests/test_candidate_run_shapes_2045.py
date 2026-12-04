@@ -188,5 +188,5 @@ def test_a_missed_launch_shape_is_read_or_unseen(code: str, expected: list) -> N
 
 def test_a_rebound_runner_has_no_readable_command() -> None:
     module = ast.parse("import subprocess as s\ns = object()\ns.run(['git', 'status'])")
-    call = next(n for n in ast.walk(module) if isinstance(n, ast.Call))
+    call = [n for n in ast.walk(module) if isinstance(n, ast.Call)][-1]
     assert command_argv(call, import_aliases(module)) == [None]
