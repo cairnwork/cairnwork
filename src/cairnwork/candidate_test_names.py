@@ -32,6 +32,7 @@ from cairnwork.test_commit_paths import _keys
 _INI = frozenset({"pytest.ini", "tox.ini", "setup.cfg", ".pytest.ini"})
 _CONFIG = _INI | {"pyproject.toml", "setup.py", "entry_points.txt"}
 _ENTRY = re.compile(r"=\s*([\w.]+)")
+_WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 @dataclass
@@ -75,7 +76,7 @@ def test_reachable_names(repo: Path, trees: list[dict[str, str]]) -> TestNames:
 
 def _wanted(path: str) -> bool:
     leaf = path.rsplit("/", 1)[-1].casefold()
-    text_doc = leaf.startswith("test") and leaf.endswith(".txt")
+    text_doc = leaf.endswith((".txt", ".rst", ".md"))  # --doctest-glob can name any text file
     return leaf.endswith(".py") or leaf in _CONFIG or text_doc
 
 
@@ -136,7 +137,7 @@ def _collect(files, wanted, blobs, out: TestNames) -> None:
             out.test_dirs.add(path.rpartition("/")[0])
     for path, oid in wanted:
         if (
-            path.casefold().endswith(".txt")
+            path.casefold().endswith((".txt", ".rst", ".md"))
             and oid in blobs
             and path.rsplit("/", 1)[-1] not in _CONFIG
         ):
@@ -169,10 +170,21 @@ def _file_names(raw: bytes, tree: ast.AST | None, path: str, out: TestNames) -> 
     except (SyntaxError, ValueError, UnicodeError, MemoryError, RecursionError):
         out.dynamic = True
     out.dynamic = out.dynamic or builds_import_name(tree)
+    names |= _string_tokens(tree)
     plugins = _plugin_names(tree, out)
     out.strict.update(k for n in plugins for k in _keys(n))
     names |= plugins
     return names
+
+
+def _string_tokens(tree: ast.AST) -> set[str]:
+    """Identifiers inside short string constants: a name a test hands to a subprocess
+    (``-m x``), ``pytest.main(['-p', 'x'])`` or ``mock.patch('x.f')`` is reached by import too."""
+    out: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and len(node.value) < 200:
+            out.update(_WORD.findall(node.value))
+    return out
 
 
 def _doc_text(text: str, out: TestNames, record: bool = True) -> set[str]:
@@ -275,6 +287,10 @@ def _addopts_plugins(addopts: object) -> list[str]:
     )
     found: list[str] = []
     for i, tok in enumerate(tokens):
+        if tok.startswith("@") or (tok.startswith("-c") and not tok.startswith("--")):
+            raise ValueError("addopts reads an argument file or another config")
+        if tok.split("=")[0] in ("--config-file", "--rootdir"):
+            raise ValueError("addopts names another config or rootdir")
         value = tokens[i + 1] if tok == "-p" and i + 1 < len(tokens) else ""
         if tok.startswith("-p") and tok != "-p" and not tok.startswith("--"):
             value = tok[2:]

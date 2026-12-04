@@ -18,6 +18,7 @@ from cairnwork.candidate_path_roots import Roots, declared_dependencies, explici
 from cairnwork.candidate_shadow import _module_name
 from cairnwork.candidate_stdlib_root import _NAMES, _tree_paths
 from cairnwork.candidate_test_names import TestNames, directory_root, test_reachable_names
+from cairnwork.git_read_cap import read_git_bytes
 from cairnwork.gitcmd import GitCommandError
 from cairnwork.test_commit_paths import _keys
 
@@ -37,7 +38,10 @@ def base_writer_shadow(
         names = test_reachable_names(repo, trees)
         roots = explicit_roots(repo, candidate, tree)
         deps, deps_open = declared_dependencies(repo, candidate, tree)
+        links = _symlinks(repo, candidate)
+        _follow_root_links(roots, links)
     except _OPEN:
+        links = {}
         tree, base_tree, names, roots, deps, deps_open = (
             {},
             {},
@@ -52,7 +56,12 @@ def base_writer_shadow(
     for path, kind in changed.items():
         if kind not in ("ADD", "MODIFY"):
             continue
-        alias = _py_alias(path)
+        if path in links:  # a link is a module or a root whatever its name looks like
+            if roots.wide or path.casefold() in roots.explicit:
+                return path
+            alias = path + ".py"
+        else:
+            alias = _py_alias(path)
         for root, explicit in _applicable(alias, roots, implicit):
             if not explicit and kind != "ADD":
                 continue  # editing the module that already sits in an implicit root is normal
@@ -60,6 +69,26 @@ def base_writer_shadow(
             if name and _collides(alias, root, name, names, present, deps, deps_open):
                 return path
     return None
+
+
+def _symlinks(repo: Path, commit: str) -> dict[str, str]:
+    """Path -> link target of every symbolic link in the tree."""
+    out: dict[str, str] = {}
+    for item in read_git_bytes(repo, "ls-tree", "-r", "-z", commit).split(b"\0"):
+        if item.startswith(b"120000 "):
+            header, path = item.split(b"\t", 1)
+            blob = read_git_bytes(repo, "cat-file", "blob", header.split(b" ")[2].decode("ascii"))
+            out[path.decode("utf-8", "surrogateescape")] = blob.decode("utf-8", "surrogateescape")
+    return out
+
+
+def _follow_root_links(roots: Roots, links: dict[str, str]) -> None:
+    """A root that is a link puts the directory it points at on the path too."""
+    for _ in range(3):
+        for path, target in links.items():
+            if path.casefold() in roots.explicit:
+                parent = path.rpartition("/")[0]
+                roots.explicit.add(posixpath.normpath(posixpath.join(parent, target)).casefold())
 
 
 def _applicable(path: str, roots: Roots, implicit: set[str]):
