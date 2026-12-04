@@ -30,6 +30,12 @@ _LONG |= {"--find-links": "-f"}
 _UNRESOLVED = re.compile(r"://|[${]")
 _FACTOR = re.compile(r"\s*([\w.!,-]+):\s+(?=\S)")  # tox ``py311,!py312: name``
 _SETUP_DEPS = {"install_requires", "extras_require", "tests_require"}
+_SETUPTOOLS = {"setuptools", "distutils.core"}
+_RUNS = re.compile(r"(subprocess|pip|runpy)(\..*)?|os\.(system|popen|exec\w*|\w*spawn\w*)")
+_PY = re.compile(r"(c?py|pypy|graalpy|jython)[\d.]*t?")  # a tox python factor
+# tox keys other than deps that install (or a base to inherit from); pipenv's own tables
+_INSTALLS = {"base", "pylock", "install_command", "commands_pre", "extra_setup_commands"}
+_PIPENV = {"source", "requires", "pipenv", "scripts", "_meta"}
 # What a git read or a malformed file raises (open instead), configparser.Error and deep nesting
 _UNREADABLE = (ValueError, TypeError, AttributeError, KeyError, SyntaxError, RecursionError)
 _UNREADABLE += (MemoryError, configparser.Error, GitCommandError, OSError)
@@ -79,6 +85,7 @@ class _Read:
         self.repo, self.files, self.seen = repo, files, set[tuple[str, str]]()
         self.deps, self.own, self.open = set[str](), set[object](), False
         self.envs: set[str] | None = set()
+        self.factors = set[str]()  # the factors of every environment a tox file names
 
     def file(self, reader, path: str) -> None:
         try:  # strict UTF-8 (a UTF-8 byte order mark is dropped, as pip does)
@@ -145,7 +152,7 @@ def _requirements(read: _Read, text: str, here: str, names: bool = True, env: st
     counts only for an environment it matches."""
     for line in (re.split(r"(?:^|\s)#", line)[0].strip() for line in text.splitlines()):
         if env and (factor := _FACTOR.match(line)):
-            line = line[factor.end() :] if _matches(factor[1], env) else ""
+            line = line[factor.end() :] if _matches(factor[1], env, read.factors) else ""
         if line.startswith("-"):
             _options(read, line.split(), here)
         elif line and names and (_LOCAL.match(line) or _ARCHIVE.match(line)):
@@ -195,9 +202,11 @@ def _tox(read: _Read, tox: dict, here: str) -> None:
     """tox.toml or ``[tool.tox]``: native ``deps``, or a ``legacy_tox_ini`` string."""
     if "legacy_tox_ini" in tox:
         _tox_ini(read, _parse_ini(tox["legacy_tox_ini"]), "tox", here)
-    base, envs = tox.get("env_run_base", {}).get("deps", []), tox.get("env", {})
-    for env in _selected(read, _as(tox.get("env_list", ["py"]), list)):
-        deps = _as(envs.get(env, {}).get("deps", base), list)  # an environment's replaces base
+    run_base, envs = _as(tox.get("env_run_base", {}), dict), _as(tox.get("env", {}), dict)
+    read.open |= "env_base" in tox  # generated environments
+    for env in _selected(read, _as(tox.get("env_list", ["py"]), list), list(envs)):
+        _installs(read, run_base | _as(envs.get(env, {}), dict))  # an environment's replace base
+        deps = _as((run_base | envs.get(env, {})).get("deps", []), list)
         _requirements(read, "\n".join(deps), here, env=env)
 
 
@@ -205,27 +214,43 @@ def _tox_ini(read: _Read, parser: configparser.RawConfigParser, top: str, here: 
     """tox.ini, ``legacy_tox_ini`` or setup.cfg ``[tox:tox]``; ``[metadata]`` is not tox's."""
     base = parser.get("testenv", "deps", fallback="")
     names = parser.get(top, "envlist", fallback=parser.get(top, "env_list", fallback="py"))
-    for env in _selected(read, names.replace(",", " ").split()):
+    sections = [name[8:] for name in parser.sections() if name.startswith("testenv:")]
+    for env in _selected(read, names.replace(",", " ").split(), sections):
+        for section in {"testenv", f"testenv:{env}"} & set(parser.sections()):
+            _installs(read, dict(parser.items(section)))
         _requirements(read, parser.get(f"testenv:{env}", "deps", fallback=base), here, env=env)
 
 
-def _selected(read: _Read, names: list) -> list:
+def _selected(read: _Read, names: list, defined: list) -> list:
     """The environments a bare ``tox`` runs (``env_list``, else ``py``): another environment
     installs nothing until someone names it. A generated name (``py3{10,11}``), or a gate
     environment that is not one of them or not known, is open."""
+    read.factors = {f for name in names + defined for f in str(name).split("-")}
     read.open |= any("{" in name for name in names) or read.envs is None
     read.open |= not (read.envs or set()) <= set(names)
     return [name for name in names if "{" not in name]
 
 
-def _matches(condition: str, env: str) -> bool:
-    """tox factor conditions: ``a,b`` either, ``a-b`` both, ``!a`` not ``a``."""
-    factors = set(env.split("-"))
-    alternatives = (alt.split("-") for alt in condition.split(","))
-    return any(
-        all(f[1:] not in factors if f[:1] == "!" else f in factors for f in alt)
-        for alt in alternatives
-    )
+def _matches(condition: str, env: str, names: set[str]) -> bool:
+    """tox factor conditions: ``a,b`` either, ``a-b`` both, ``!a`` not ``a``. tox adds the
+    platform and ISA (``darwin``, ``arm64``) to an environment's factors, so a factor that is
+    neither a python nor in an environment name may hold either way: the line counts."""
+
+    def holds(f: str) -> bool:
+        bare = f.removeprefix("!")
+        return (
+            bare not in names and not _PY.fullmatch(bare) or (bare in env.split("-")) != (f != bare)
+        )
+
+    return any(all(holds(f) for f in alt.split("-")) for alt in condition.split(","))
+
+
+def _installs(read: _Read, table: dict) -> None:
+    """``base``, keys that install (``commands_pre``, ``pylock``…), a runner other than
+    virtualenv or the host's site-packages: open."""
+    read.open |= bool(_INSTALLS & set(table)) or table.get("runner", "virtualenv") != "virtualenv"
+    sites = (str(table.get(k, "")).casefold() for k in ("sitepackages", "system_site_packages"))
+    read.open |= any(site not in {"", "false", "0", "no", "off"} for site in sites)
 
 
 def _parse_ini(text: str) -> configparser.RawConfigParser:
@@ -251,17 +276,40 @@ def _setup_cfg(read: _Read, text: str, here: str) -> None:
 def _setup_py(read: _Read, text: str, here: str) -> None:
     """The keywords of a call that runs at import (a module-level statement, or one under
     ``if __name__ == "__main__"``), literal lists only. A requirement keyword in any other call
-    (a ``def`` setuptools never runs), a computed one, a string, or a ``**mapping`` is open."""
+    (a ``def`` setuptools never runs), a computed one, a string, or a ``**mapping`` is open; so
+    are a ``setup`` imported from elsewhere or from the tree, ``cmdclass`` and running pip.
+    ``name`` counts only in a ``setup()`` or a call with requirement keywords."""
     tree = ast.parse(text)
     main = "__name__ == '__main__'"
     ifs = [i for i in tree.body if isinstance(i, ast.If) and ast.unparse(i.test) == main]
     guard = [s for i in ifs for s in i.body]
     runs = {id(s.value) for s in tree.body + guard if isinstance(s, ast.Expr | ast.Assign)}
-    for node in ast.walk(tree):
-        for kw in node.keywords if isinstance(node, ast.Call) else ():
+    nodes = list(ast.walk(tree))
+    imports = {
+        a.asname or a.name: n.module or ""
+        for n in nodes
+        if isinstance(n, ast.ImportFrom)
+        for a in n.names
+    }
+    used = {ast.unparse(n) for n in nodes if isinstance(n, ast.Attribute | ast.Name)}
+    used |= {
+        f"{n.module}.{a.name}" for n in nodes if isinstance(n, ast.ImportFrom) for a in n.names
+    }
+    used |= {a.name for n in nodes if isinstance(n, ast.Import) for a in n.names}
+    if any(_RUNS.fullmatch(name) for name in used):  # pip run at import, not declared
+        raise ValueError("setup.py runs other programs")
+    for node in (n for n in nodes if isinstance(n, ast.Call)):
+        func, args = ast.unparse(node.func), {kw.arg for kw in node.keywords}
+        setup = bool(args & _SETUP_DEPS) or func.rsplit(".", 1)[-1] == "setup"
+        base = posixpath.join(here, func.split(".")[0])  # a module (_build.setup) in the tree
+        local = "." in func and {f"{base}.py", f"{base}/__init__.py"} & read.files.keys()
+        if setup and (imports.get(func.split(".")[0], "setuptools") not in _SETUPTOOLS or local):
+            raise ValueError("a setup() that is not setuptools'")
+        read.open |= setup and "cmdclass" in args
+        for kw in node.keywords:
             if kw.arg is None or kw.arg in _SETUP_DEPS and id(node) not in runs:
                 raise ValueError("setup keywords that may not run, or from **mapping")
-            if id(node) not in runs:
+            if id(node) not in runs or not setup:
                 continue
             if kw.arg == "name" and isinstance(name := getattr(kw.value, "value", None), str):
                 read.own.add(name)
@@ -272,14 +320,26 @@ def _setup_py(read: _Read, text: str, here: str) -> None:
 
 
 def _locks(read: _Read, text: str, here: str) -> None:
-    """Pipfile tables, uv.lock / poetry.lock packages and Pipfile.lock sections."""
+    """uv.lock / poetry.lock packages."""
+    read.deps.update(
+        _req(package["name"]) for package in _as(tomllib.loads(text).get("package", []), list)
+    )
+
+
+def _pipfile(read: _Read, text: str, here: str) -> None:
+    """Every Pipfile / Pipfile.lock category (custom ones too). A ``path`` is a local path."""
     doc = json.loads(text) if text.lstrip().startswith("{") else tomllib.loads(text)
-    read.deps.update(_req(package["name"]) for package in _as(doc.get("package", []), list))
-    tables = ("packages", "dev-packages", "default", "develop")
-    read.deps.update(name for key in tables for name in _as(doc.get(key, {}), dict))
+    for table in (_as(value, dict) for key, value in doc.items() if key not in _PIPENV):
+        read.deps.update(table)
+        paths = (
+            spec["path"] for spec in table.values() if isinstance(spec, dict) and "path" in spec
+        )
+        for path in paths:
+            read.local(posixpath.join(here, path))
 
 
 _READERS = {"pyproject.toml": _pyproject, "setup.cfg": _setup_cfg, "setup.py": _setup_py}
 _READERS |= {"tox.ini": lambda read, text, here: _tox_ini(read, _parse_ini(text), "tox", here)}
 _READERS |= {"tox.toml": lambda read, text, here: _tox(read, tomllib.loads(text), here)}
-_READERS |= dict.fromkeys(("pipfile", "pipfile.lock", "uv.lock", "poetry.lock"), _locks)
+_READERS |= dict.fromkeys(("pipfile", "pipfile.lock"), _pipfile)
+_READERS |= dict.fromkeys(("uv.lock", "poetry.lock"), _locks)
