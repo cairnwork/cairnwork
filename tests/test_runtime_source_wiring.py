@@ -135,6 +135,13 @@ def test_incomplete_import_snapshot_refuses_plain_pass(monkeypatch, tmp_path):
     assert len(calls) == 2 and not observed
 
 
+def test_missing_loaded_start_refuses_plain_pass(monkeypatch, tmp_path):
+    record = replace(_record(tmp_path, shadow=False, helper=True), loaded_start=None)
+    result, calls, observed = _judge(monkeypatch, tmp_path, record=record)
+    assert not result.verified and result.reason.startswith("RUNTIME_RECORD_UNAVAILABLE")
+    assert len(calls) == 2 and not observed
+
+
 def test_changed_unreached_file_under_shadow_refuses_plain_pass(monkeypatch, tmp_path):
     record = _record(tmp_path, shadow=True, helper=True)
     result, calls, observed = _judge(monkeypatch, tmp_path, record=record)
