@@ -25,10 +25,15 @@ _PYTEST_MODULE = re.compile(r"(py\.test|_?pytest(\..*)?)")
 _HINT = re.compile(r"py\.?test")
 _SHELL_NAMES = frozenset({"sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh"})
 _CLUSTER = re.compile(r"-[a-z]*c[a-z]*")  # sh -c, bash -lc
-_PYTHON = re.compile(r"python[\d.]*")
+_PYTHON = re.compile(r"(python|pypy)[\d.]*t?(\.exe)?")
+_INLINE = re.compile(r"\S*py\.?test\S*\s|python\S*\s.*py\.?test")  # a command line in one word
+_GLUED, _OP = re.compile(r"[;|&()<>$`\n]"), re.compile(r"[;|&<>]+")
+_OBSCURE = re.compile(r"[*?\[$`{\\]")  # a glob or expansion can spell pytest
+_LOOP = frozenset({"subprocess_exec", "subprocess_shell"})  # asyncio loop methods
 _PYOPT = re.compile(r"-([BdEhiIOPqsSuvVxbR]*)([mc])(.*)")  # -m pytest, -mpytest, -Impytest, -c code
 _MAINS = frozenset({"pytest.main", "pytest.cmdline.main", "_pytest.config.main"})
-_ENTRY_POINTS = _MAINS | {"pytest.console_main"}
+_CONSOLE = frozenset({"pytest.console_main", "_pytest.config.console_main"})
+_ENTRY_POINTS = _MAINS | _CONSOLE
 _RUN_MODULES = frozenset({"pytest", "_pytest", "runpy", "subprocess", "os", "asyncio"})
 
 
@@ -45,7 +50,16 @@ def _command_argv(node: ast.Call, aliases: dict[str, str]) -> list[str | None] |
     name = qualname(node.func, aliases) or ""
     if launcher := _EXECS.fullmatch(name):
         return _launched(launcher[1], launcher[2], node.args)
-    if name not in _RUNNERS and name not in _SHELLS:
+    if (
+        isinstance(f := node.func, ast.Attribute) and f.attr in _LOOP
+    ):  # loop.subprocess_*(factory, ..)
+        starred = any(isinstance(a, ast.Starred) for a in node.args)
+        return (
+            [None]
+            if starred or not node.args
+            else _split([_text(a) for a in node.args[1:]], f.attr.endswith("shell"))
+        )
+    if name not in _RUNNERS | _SHELLS | {"pty.spawn"}:
         return None
     if any(k.arg is None for k in node.keywords):
         return [None]  # **opts may carry args, shell or executable
@@ -72,7 +86,9 @@ def _command_argv(node: ast.Call, aliases: dict[str, str]) -> list[str | None] |
             return [None]
         texts[:1] = [_text(exe)]
     argv = _split(texts, shell)
-    if shell and argv_pytest_args(argv) is None and any(t and _HINT.search(t) for t in texts):
+    if not shell and any(t and _INLINE.match(t.strip()) for t in texts[1:]):
+        return [None]  # env -S 'pytest ..', su -c 'pytest ..': a command line inside one word
+    if shell and argv_pytest_args(argv) is None and any(t and _obscure(t) for t in texts):
         return [None]  # a shell string that names pytest somewhere we could not split out
     return argv
 
@@ -95,9 +111,39 @@ def _split(words: list[str | None], shell: bool) -> list[str | None]:
     if not shell:
         return words
     try:
-        return [part for w in words for part in ([None] if w is None else shlex.split(w))]
+        parts = [part for w in words for part in ([None] if w is None else shlex.split(w))]
     except ValueError:
         return [None]
+    glued = any(p and _GLUED.search(p) and not _OP.fullmatch(p) for p in parts)
+    return [None] if glued and any(p and _HINT.search(p) for p in parts) else parts
+
+
+def _obscure(text: str) -> bool:
+    """A shell text that names pytest, or could spell it (quotes, glob, expansion)."""
+    try:
+        parts = shlex.split(text)
+    except ValueError:
+        return True
+    return bool(_OBSCURE.search(text)) or any(_HINT.search(p) for p in (text, *parts))
+
+
+def _python(rest: list[str | None]) -> list[str | None] | None:
+    """What ``python <rest>`` hands pytest: its arguments, ``[None]`` (unseen), None (no run)."""
+    skip = False
+    for j, w in enumerate(rest):
+        opt = _PYOPT.fullmatch(w or "")
+        if skip or w in ("-W", "-X") or (w and w.startswith("-") and not opt):
+            skip = w in ("-W", "-X")  # these take the next word as their value
+            continue
+        if not opt:
+            return None
+        value = opt[3] or (rest[j + 1] if j + 1 < len(rest) else None)
+        if opt[2] == "c":
+            return [None] if value is None or _HINT.search(value) else None
+        if value is None:
+            return [None]
+        return rest[j + (1 if opt[3] else 2) :] if _PYTEST_MODULE.fullmatch(value) else None
+    return None
 
 
 def argv_pytest_args(words: list[str | None]) -> list[str | None] | None:
@@ -116,24 +162,9 @@ def argv_pytest_args(words: list[str | None]) -> list[str | None] | None:
                 (rest[j + 1 :][:1] for j, w in enumerate(rest) if _CLUSTER.match(w or "")), None
             )
             if script is not None:
-                return (
-                    [None] if not script or script[0] is None or _HINT.search(script[0]) else None
-                )
-        elif _PYTHON.fullmatch(base):
-            for j, w in enumerate(rest):
-                opt = _PYOPT.fullmatch(w or "")
-                if not opt and (w is None or not w.startswith("-")):
-                    break
-                if not opt:
-                    continue
-                value = opt[3] or (rest[j + 1] if j + 1 < len(rest) else None)
-                if opt[2] == "c":
-                    return [None] if value is None or _HINT.search(value) else None
-                if value is None:
-                    return [None]
-                if _PYTEST_MODULE.fullmatch(value):
-                    return rest[j + (1 if opt[3] else 2) :]
-                break
+                return [None] if not script or script[0] is None or _obscure(script[0]) else None
+        elif (word is None or _PYTHON.fullmatch(base)) and (found := _python(rest)) is not None:
+            return found
     return None
 
 
@@ -154,7 +185,7 @@ def _pytest_args(node: ast.Call, aliases: dict[str, str]) -> list[str | None] | 
         base = (qualname(func.args[0], aliases) or "").split(".")[0] if func.args else ""
         if not _getattr(func) and base in _RUN_MODULES:
             return [None]
-    if name == "pytest.console_main":
+    if name in _CONSOLE:
         return [None]
     if name.startswith("runpy.run_"):
         text = _text(node.args[0]) if node.args else None
@@ -172,7 +203,11 @@ def _pytest_args(node: ast.Call, aliases: dict[str, str]) -> list[str | None] | 
             if isinstance(given[0], ast.List | ast.Tuple)
             else _split([_text(given[0])], True)
         )
-        return [*out, None] if any(k.arg == "plugins" for k in node.keywords) else out
+        return (
+            [*out, None]
+            if len(node.args) > 1 or any(k.arg == "plugins" for k in node.keywords)
+            else out
+        )
     argv = _command_argv(node, aliases)
     return argv if argv is None or argv == [None] else argv_pytest_args(argv)
 
