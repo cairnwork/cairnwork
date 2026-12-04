@@ -32,20 +32,18 @@ class PytestConfig:
 
 def selected_pytest_configs(repo, commit: str, tree: Iterable[str]) -> Found:
     """The configs pytest picks for a run on the repository or on any file in ``tree`` (a run
-    can name any file, and ``python_files`` can match any name): for each folder holding a file
-    other than a config, and each folder above it, the nearest folder at or above it with a config
-    pytest accepts, first in pytest's file order. A config in no such folder is never live. Also
-    returns why a picked config may be read otherwise than here (see the module docstring)."""
+    can name any file, and ``python_files`` can match any name): for every folder in the tree,
+    and every folder above it, the nearest folder at or above it with a config pytest accepts,
+    first in pytest's file order. Every folder counts, one holding only a config too, since a run
+    may name it (``pytest a`` reads a/pytest.ini). Also returns why a picked config may be read
+    otherwise than here (see the module docstring)."""
     paths = list(tree)
     names: dict[str, list[str]] = {}
     for path in paths:
         names.setdefault(path.casefold(), []).append(path)
-    starts = {""}
-    for path in paths:
-        here, _, leaf = path.rpartition("/")
-        if leaf.casefold() not in PYTEST_FILES:
-            parts = here.split("/") if here else []
-            starts.update("/".join(parts[:i]) for i in range(len(parts) + 1))
+    # every entry's folder is a start; a config in an ancestor is reached by the walk up below, and
+    # a config's own folder is a start, so ancestors of a start need no entry of their own
+    starts = {""} | {path.rpartition("/")[0] for path in paths}
     reasons: list[str] = []
     cache: dict[str, PytestConfig | None] = {}
     picked: dict[str, PytestConfig] = {}
@@ -61,7 +59,7 @@ def _pick(repo, commit, names, here, reasons, cache) -> PytestConfig | None:
     if here in cache:
         return cache[here]
     cache[here] = None
-    found = {leaf: names.get(f"{here}/{leaf}".lstrip("/"), []) for leaf in PYTEST_FILES}
+    found = {leaf: names.get(f"{here}/{leaf}".casefold().lstrip("/"), []) for leaf in PYTEST_FILES}
     if all(any(found[leaf] for leaf in kind) for kind in _KINDS):
         reasons.append(f"a pytest.toml and a pytest.ini in {here or '.'}: one would be ignored")
     for leaf, paths in found.items():
@@ -90,9 +88,12 @@ def _regular(repo, commit: str, path: str) -> None:
     """A symlink (or a submodule) config is read by pytest through its target: not read here."""
     folder, _, leaf = path.rpartition("/")
     listing = read_git_bytes(repo, "ls-tree", "-z", f"{commit}:{folder}").split(b"\0")
-    want = b"\t" + leaf.encode("utf-8", "surrogateescape")
-    if not any(e.endswith(want) and e.startswith(b"100") for e in listing):
-        raise ValueError(f"config {path} is not a regular file")
+    want = leaf.encode("utf-8", "surrogateescape")
+    for entry in listing:
+        meta, _, name = entry.partition(b"\t")  # a name may hold a tab: split at the first one only
+        if name == want and meta.startswith(b"100"):
+            return
+    raise ValueError(f"config {path} is not a regular file")
 
 
 def _tables(leaf: str, text: str) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
