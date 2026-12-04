@@ -19,7 +19,9 @@ from cairnwork.test_commit_paths import _keys
 _CONFIGS = frozenset(name for name, _, _ in _CANDIDATES)
 
 
-def imports_and_launchers(repo, commits: Iterable[str | None]) -> tuple[dict[str, set[str]], bool]:
+def imports_and_launchers(
+    repo, commits: Iterable[str | None], skip_links: bool = False
+) -> tuple[dict[str, set[str]], bool]:
     """Read imports and process-launch calls from candidate and test trees; unreadable is unsafe."""
     sources: dict[str, tuple[str, bool]] = {}
     commit_list = list(dict.fromkeys(filter(None, commits)))
@@ -30,7 +32,9 @@ def imports_and_launchers(repo, commits: Iterable[str | None]) -> tuple[dict[str
             if item:
                 header, path = item.split(b"\t", 1)
                 name = path.decode("utf-8", "surrogateescape")
-                if name.casefold().endswith(".py"):
+                if name.casefold().endswith(".py") and not (
+                    skip_links and header.startswith(b"120000")
+                ):
                     oid = header.split(b" ")[2].decode("ascii")
                     if not is_test_commit or name not in sources or sources[name][0] != oid:
                         sources[name] = (oid, is_test_commit)

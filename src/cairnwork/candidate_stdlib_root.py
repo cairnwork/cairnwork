@@ -38,13 +38,13 @@ from collections.abc import Iterable
 from cairnwork.candidate_path_write import writes_import_path
 from cairnwork.candidate_shadow import _ALWAYS_SHADOW, _read_source_blobs, _source_batches
 from cairnwork.candidate_stdlib_imports import imports_and_launchers, pytest_unknown_launcher
-from cairnwork.candidate_stdlib_links import is_module, link_views, named_candidates
+from cairnwork.candidate_stdlib_links import link_adds, link_views, named_candidates
+from cairnwork.candidate_stdlib_refuse import refuse_named
 from cairnwork.candidate_symlink_roots import with_symlink_aliases
 from cairnwork.git_read_cap import read_git_bytes
 from cairnwork.gitcmd import GitCommandError
 from cairnwork.pytest_config_files import _CANDIDATES
 from cairnwork.stdlib_names import STDLIB_NAMES
-from cairnwork.test_commit_paths import _keys
 from cairnwork.workspace import CandidateRejected
 
 # Fixed standard-library names plus the shared CPython names from 3.10–3.13 and the gate
@@ -114,6 +114,8 @@ def refuse_stdlib_named_adds(
     cands = [(e.path, e.change_type, True) for e in entries if e.path in own and _is_new(e)]
     views = link_views(repo, candidate, entries, own, _NAMES)  # #2049; None: unreadable
     cands += [(p, c, False) for p, c in views or []]
+    if views is None or link_adds(entries, own, _NAMES):  # judged only under a launcher (#2050)
+        _refuse_if_links_unsafe(repo, candidate, test_commit)
     # deleting a package marker turns its directory into a possible root (#1869)
     unmarked = [
         e.path.rpartition("/")[0]
@@ -121,14 +123,13 @@ def refuse_stdlib_named_adds(
         if e.change_type == "DELETE" and _is_marker(e.path)
     ]
     named = named_candidates(cands, None, _import_dir, _NAMES)
-    if not named and not unmarked and views is not None:
+    if not named and not unmarked:
         return
     tree: dict[str, str] = {}
     imported: dict[str, set[str]] = {}
     launcher = False
     try:
         tree = _tree_paths(repo, candidate)
-        named = named_candidates(cands, tree, _import_dir, _NAMES)
         roots = _pythonpath_dirs(repo, candidate, tree)  # None: may name any directory
         if roots is not None:
             roots |= frozenset(_fold(posixpath.normpath(path)) for path in import_paths if path)
@@ -141,6 +142,7 @@ def refuse_stdlib_named_adds(
         loose = roots is None or _startup_or_path_signal(repo, tree)
         imported, launcher = imports_and_launchers(repo, (candidate, test_commit))
         launcher |= pytest_unknown_launcher(repo, candidate, tree)
+        named = named_candidates(cands, tree, _import_dir, _NAMES, launcher or loose)
     except (GitCommandError, OSError, ValueError, UnicodeError, MemoryError, RecursionError):
         roots, loose = None, True
         if unmarked:  # an unreadable tree cannot show the marker's neighbours: refuse
@@ -148,11 +150,6 @@ def refuse_stdlib_named_adds(
                 "CANDIDATE_SYS_PATH_MUTATION",
                 "deletes a package marker and the candidate tree cannot be read to check it",
             ) from None
-    if views is None and (launcher or loose):
-        raise CandidateRejected(
-            "CANDIDATE_SYS_PATH_MUTATION",
-            "the candidate's symlinks cannot be read to check an edited file reached through one",
-        )
     for directory in unmarked:
         exposed = _stdlib_named_in(tree, directory)
         if exposed:
@@ -162,57 +159,26 @@ def refuse_stdlib_named_adds(
                 f"package marker, so the existing {exposed!r}, named like a standard-library "
                 "module, can become an import root and replace the real module at run time",
             )
-    _refuse_named(named, tree, imported, roots, launcher, loose)
+    refuse_named(named, tree, imported, roots, launcher, loose)
 
 
-def _refuse_named(named, tree, imported, roots, launcher: bool, loose: bool) -> None:
-    """Raise for a judged file that can replace a standard-library module (#1829, #2049, #2050)."""
-    for path, ctype, directory, indirect in named:
-        if indirect:  # a link view or a stdlib-named package member: gated, modules only (#2050)
-            if is_module(path) and (launcher or loose or _fold(directory) in (roots or ())):
-                raise CandidateRejected(
-                    "CANDIDATE_SYS_PATH_MUTATION",
-                    f"{path!r}: adds a file named like a standard-library module where it can be "
-                    "an import root, so it could replace the real module at run time",
-                )
-            continue
-        if (
-            directory == ""
-            or _fold(directory) == "src"
-            or loose
-            or _fold(directory) in (roots or ())
-            or "/__pycache__/" in f"/{path.casefold()}/"
-            or (posixpath.join(directory, "__init__.py") not in tree)
-            or (ctype == "ADD" and (launcher or _name_is_imported(path, imported, tree)))
-            or (launcher and ctype == "MODIFY")
-        ):
-            raise CandidateRejected(
-                "CANDIDATE_SYS_PATH_MUTATION",
-                f"{path!r}: adds a file named like a standard-library module where it can be an "
-                "import root, so it could replace the real module at run time",
-            )
-
-
-def _name_is_imported(path: str, imported: dict[str, set[str]], tree: dict[str, str]) -> bool:
-    parts = path.split("/")
-    leaf = parts[-1]
-    name = parts[-2] if leaf.casefold().split(".", 1)[0] == "__init__" and len(parts) > 1 else leaf
-    if name == "__pycache__" and len(parts) > 1:
-        return False
-    name = name.split(".", 1)[0]
-    wanted = set(_keys(name))
-    directory = "/".join(parts[:-1])
-    for source, names in imported.items():
-        source_dir = source.rpartition("/")[0]
-        # A bare import in a regular package module cannot resolve a sibling as top-level.
-        # Nor can one of its sub-packages: nothing puts the package directory itself in front.
-        if (source_dir == directory or source_dir.startswith(directory + "/")) and posixpath.join(
-            directory, "__init__.py"
-        ) in tree:
-            continue
-        if "*" in names or wanted & names:
-            return True
-    return False
+def _refuse_if_links_unsafe(repo, candidate: str, test_commit: str | None) -> None:
+    """Links the gate cannot read, or links a candidate adds under a stdlib name, matter only when
+    a Python launch or a loose tree can use them; otherwise the verdict is main's (#2050)."""
+    try:
+        tree = _tree_paths(repo, candidate)
+        _, launch = imports_and_launchers(repo, (candidate, test_commit), skip_links=True)
+        unsafe = launch or pytest_unknown_launcher(repo, candidate, tree)
+        unsafe = unsafe or _pythonpath_dirs(repo, candidate, tree) is None
+        unsafe = unsafe or _startup_or_path_signal(repo, tree)
+    except (GitCommandError, OSError, ValueError, UnicodeError, MemoryError, RecursionError):
+        unsafe = True
+    if unsafe:
+        raise CandidateRejected(
+            "CANDIDATE_SYS_PATH_MUTATION",
+            "a symlink the candidate adds or the base holds cannot be judged to keep a "
+            "standard-library name from replacing the real module",
+        )
 
 
 def _is_marker(path: str) -> bool:

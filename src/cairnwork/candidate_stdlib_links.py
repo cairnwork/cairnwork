@@ -7,6 +7,7 @@ through directory links, links to the repository root, and escaping targets (#20
 
 from __future__ import annotations
 
+import posixpath
 import unicodedata
 from collections.abc import Iterable
 from importlib.machinery import all_suffixes
@@ -62,6 +63,33 @@ def _names(real: str, reals: dict) -> set[str]:
     raise ValueError("links stack too deep")
 
 
+def _one_hop(table: dict[str, list[bytes]]) -> dict[str, str | None]:
+    """Link -> the path its own target text names (no further links followed); None when the
+    target is absolute or leaves the repository."""
+    hops: dict[str, str | None] = {}
+    for link, targets in table.items():
+        target = None
+        if len(targets) == 1 and not targets[0].startswith(b"/"):
+            joined = posixpath.normpath(
+                posixpath.join(posixpath.dirname(link), _fold(targets[0].decode()))
+            )
+            target = None if joined.startswith("..") else ("" if joined == "." else joined)
+        hops[link] = target
+    return hops
+
+
+def link_adds(entries: Iterable, own: set[str], names: frozenset[str]) -> bool:
+    """Whether the candidate adds or retargets a symlink whose own name is a standard-library
+    name (a directory link such as ``json`` has no module suffix, #2050)."""
+    return any(
+        e.path in own
+        and e.change_type in ("ADD", "MODIFY")
+        and e.after_mode == "120000"
+        and e.path.rsplit("/", 1)[-1].casefold().split(".")[0] in names
+        for e in entries
+    )
+
+
 def link_views(
     repo, candidate: str, entries: Iterable, own: set[str], names: frozenset[str]
 ) -> list[tuple[str, str]] | None:
@@ -69,7 +97,7 @@ def link_views(
     symlink gives it that has a standard-library-named part. None when a link cannot be resolved
     (the caller decides, #2049, #2050)."""
     changes = [
-        (_fold(e.path), e.change_type)
+        (_fold(e.path), e.change_type, e.after_mode == "120000")
         for e in entries
         if e.path in own and e.change_type in ("ADD", "MODIFY")
     ]
@@ -79,8 +107,11 @@ def link_views(
     try:
         table = _link_table(repo, candidate, entries)
         reals = {link: _real(link, table) for link in table}
-        for real, ctype in changes:
-            for name in _names(real, reals):
+        hops = _one_hop(table)
+        for real, ctype, is_link in changes:
+            # a link the candidate adds or retargets is also reached by the links that name it
+            found = _names(real, reals) | (_names(real, hops) if is_link else set())
+            for name in found:
                 if name != real and any(p.split(".")[0] in names for p in name.split("/")):
                     out.append((name, ctype))
     except (GitCommandError, OSError, ValueError, UnicodeError, MemoryError, RecursionError):
@@ -89,19 +120,26 @@ def link_views(
 
 
 def named_candidates(
-    cands: list, tree: dict[str, str] | None, import_dir, names: frozenset[str]
+    cands: list, tree: dict[str, str] | None, import_dir, names: frozenset[str], broad: bool = False
 ) -> list[tuple[str, str, str, bool]]:
     """The candidates named like a standard-library module: (path, change, import directory,
     indirect). Indirect: a link view, or a file under a stdlib-named package (#2050)."""
     out: list[tuple[str, str, str, bool]] = []
+    markers = None  # broad (launcher or loose): a package marker is any __init__.* entry (#2050)
+    if broad and tree is not None:
+        markers = {
+            p.rpartition("/")[0]
+            for p in tree
+            if _fold(p.rsplit("/", 1)[-1]).startswith("__init__.")
+        }
     for path, ctype, direct in cands:
-        directory = named_dir(path, tree if direct else None, import_dir, names)
+        directory = named_dir(path, tree if direct else None, import_dir, names, markers)
         if directory is not None:
             out.append((path, ctype, directory, not direct or import_dir(path) is None))
     return out
 
 
-def named_dir(path: str, tree, import_dir, names: frozenset[str]) -> str | None:
+def named_dir(path: str, tree, import_dir, names: frozenset[str], markers=None) -> str | None:
     """The directory a stdlib-named file is a top-level import in: its own name (#1829), or the
     directory above a stdlib-named package it lies in (#2049; no tree: every such package)."""
     found = import_dir(path)
@@ -109,7 +147,8 @@ def named_dir(path: str, tree, import_dir, names: frozenset[str]) -> str | None:
         return found
     parts = path.split("/")[:-1]
     for i, part in enumerate(parts):
-        marker = "/".join(parts[: i + 1]) + "/__init__.py"
-        if part.casefold() in names and (tree is None or marker in tree):
+        here = "/".join(parts[: i + 1])
+        known = tree is None or here + "/__init__.py" in tree or here in (markers or ())
+        if part.casefold() in names and known:
             return "/".join(parts[:i])
     return None
