@@ -94,7 +94,7 @@ _STDLIB |= STDLIB_NAMES
 _NAMES = frozenset(n.casefold() for n in _STDLIB | (_ALWAYS_SHADOW - {"conftest"}))
 _MODULE_SUFFIXES = (".py", ".pyc", ".pyo", ".so", ".pyd")
 _CONFIGS = frozenset({n for n, _, _ in _CANDIDATES})
-_OVERRIDE = re.compile(r"(^|\s)(-o|--override-ini)|pythonpath|python_paths", re.IGNORECASE)
+_OVERRIDE = re.compile(r"(^|\s)(-o|--override-ini|@)|pythonpath|python_paths", re.IGNORECASE)
 _PATH_KEYS = frozenset({"pythonpath", "python_paths"})
 _STARTUP = frozenset({"sitecustomize.py", "usercustomize.py"})
 
@@ -355,7 +355,8 @@ def _refuse_override(addopts: object) -> None:
     if addopts is not None:
         if isinstance(addopts, str):
             _refuse_shell_quoting(addopts)
-        if _OVERRIDE.search(str(addopts)):
+        words = " ".join(str(w) for w in addopts) if isinstance(addopts, list) else str(addopts)
+        if _OVERRIDE.search(words):
             raise ValueError("addopts may override pythonpath")
 
 
