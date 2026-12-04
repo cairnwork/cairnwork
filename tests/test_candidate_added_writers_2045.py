@@ -217,3 +217,78 @@ def test_test_commit_sources_join_the_roots(tmp_path: Path, path: str) -> None:
     _, head = _repo(tmp_path, _w("    sys.path.insert(0, 'vendor')\n", path))
     assert "vendor" not in import_roots(repo, base).explicit
     assert "vendor" in import_roots(repo, base, test_commit=head).explicit
+
+
+UNSAFE = [  # (source, the root it may name): it must widen or name that root
+    ("    mock.patch.dict(os.environ, values={'PYTHONPATH': 'vendor'}).start()\n", "vendor"),
+    (
+        "    mock.patch.dict(in_dict='os.environ', values={'PYTHONPATH': 'vendor'}).start()\n",
+        "vendor",
+    ),
+    ("    os.environ.__ior__({'PYTHONPATH': 'vendor'})\n", "vendor"),
+    ("    os.environb[b'PYTHONPATH'] = b'vendor'\n", "vendor"),
+    ("    monkeypatch.setitem(os.environ, 'PYTHONPATH', 'vendor')\n", "vendor"),
+    ("    for e in (os.environ,):\n        e['PYTHONPATH'] = 'vendor'\n", "vendor"),
+    ("    def g(e=os.environ):\n        e['PYTHONPATH'] = 'vendor'\n", "vendor"),
+    ("    e = os.environ if c else {}\n    e['PYTHONPATH'] = 'vendor'\n", "vendor"),
+    ("    e = x or os.environ\n    e['PYTHONPATH'] = 'vendor'\n", "vendor"),
+    ("    a, b = os.environ, 1\n    a['PYTHONPATH'] = 'vendor'\n", "vendor"),
+    ("    envs = [os.environ]\n    envs[0]['PYTHONPATH'] = 'vendor'\n", "vendor"),
+    ("    f = lambda: os.environ\n    f()['PYTHONPATH'] = 'vendor'\n", "vendor"),
+    ("    subprocess.run(['pytest'], cwd='pkg', env={'PYTHONPATH': 'vendor'})\n", "pkg/vendor"),
+    (
+        "    os.environ['PYTHONPATH'] = 'vendor'\n    subprocess.run(['pytest'], cwd='pkg')\n",
+        "pkg/vendor",
+    ),
+    ("    os.environ['PYTHONPATH'] = 'vendor'\n    os.chdir('pkg')\n", "pkg/vendor"),
+    ("    from .support import s\n    s.path.insert(0, 'vendor')\n", "vendor"),
+    ("    from . import support\n    support.path.insert(0, 'vendor')\n", "vendor"),
+    ("    from .support import path as p\n    p.append('vendor')\n", "vendor"),
+    ("    from tests.support import *\n    path.insert(0, 'vendor')\n", "vendor"),
+]
+
+
+@pytest.mark.parametrize(("body", "root"), UNSAFE)
+def test_an_environment_or_import_shape_widens_or_names_its_root(
+    tmp_path: Path, body: str, root: str
+) -> None:
+    roots = _roots(tmp_path, _w(body))
+    assert roots.wide or root in roots.explicit
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "    subprocess.run(['git', 'x'], cwd='pkg', env={'HOME': 'h'})\n",
+        "    os.environ.setdefault('LANG', 'C')\n    os.environ['X'] = 'y'\n",
+        "    monkeypatch.setenv('HOME', 'h')\n    os.chdir('pkg')\n",
+        "    from .support import helper\n    helper.run()\n    print(helper.name)\n",
+        "    from tests.support import *\n    print(sys.path)\n",
+    ],
+)
+def test_the_same_shapes_stay_quiet_when_they_read_or_write_other_keys(
+    tmp_path: Path, body: str
+) -> None:
+    roots = _roots(tmp_path, _w(body))
+    assert not roots.wide and roots.reasons == ()
+
+
+def test_a_gitlink_argfile_named_in_a_source_widens(tmp_path: Path) -> None:
+    repo, _ = _repo(tmp_path, _w("    os.environ['PYTEST_ADDOPTS'] = '@args.txt'\n"))
+    _git(repo, "update-index", "--add", "--cacheinfo", f"160000,{'a' * 40},args.txt")
+    _git(repo, "commit", "-q", "-m", "link")
+    assert import_roots(repo, _git(repo, "rev-parse", "HEAD")).wide
+
+
+def test_mutants_semicolon_dict_ior_and_env_root_order(tmp_path: Path) -> None:
+    for i, body in enumerate(
+        [
+            "    os.environ['PYTHONPATH'] = 'a;vendor'\n",
+            "    dict.__ior__(os.environ, {'PYTHONPATH': 'vendor'})\n",
+        ]
+    ):
+        roots = _roots(tmp_path / str(i), _w(body))
+        assert not roots.wide and "vendor" in roots.explicit
+    body = "    sys.path.append('tail')\n    os.environ['PYTHONPATH'] = 'mid'\n"
+    order = _roots(tmp_path / "o", _w(body + "    sys.path.insert(0, 'head')\n")).order
+    assert order.index("head") < order.index("mid") < order.index("tail")
