@@ -15,12 +15,17 @@ from types import MappingProxyType
 from cairnwork.git_read_cap import read_git_bytes
 from cairnwork.gitcmd import GitCommandError
 
-RENAMES = MappingProxyType({"yaml": "pyyaml", "pil": "pillow", "sklearn": "scikit-learn"})
-RENAMES = MappingProxyType({**RENAMES, "attr": "attrs", "bs4": "beautifulsoup4", "jwt": "pyjwt"})
+_RENAMED = {"yaml": "pyyaml", "pil": "pillow", "sklearn": "scikit-learn", "attr": "attrs"}
+RENAMES = MappingProxyType(_RENAMED | {"bs4": "beautifulsoup4", "jwt": "pyjwt"})
 _REQ = re.compile(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)(?=$|[\s\[(<>=!~;@,#])")
-_INCLUDE = re.compile(r"\s*(-r|--requirement|-c|--constraint)[=\s]*(\S*)")
-_EDITABLE = re.compile(r"(-e|--editable)(?=[\s=.])[=\s]*")
-_LOCAL = re.compile(r"[./~{]|[^\s#;@-][^\s;@]*/")  # a path or a VCS URL, not a name
+_LOCAL = re.compile(r"[./~{]|[^\s#;@-][^\s;@]*/|[a-z][\w+.-]*:", re.I)  # a path, URL or VCS
+_ARCHIVE = re.compile(r"[^\s;@]*\.(whl|zip|tar|t?[bgx]z|tlz|bz2|lzm?a?)(?=$|[\s;#])", re.I)
+# pip options that install nothing (1: takes a value), and -r, -c, -e, which are read
+_OPTIONS = dict.fromkeys(["-r", "-c", "-e", "-i", "-f", "--extra-index-url", "--no-binary"], 1)
+_OPTIONS |= dict.fromkeys(["--only-binary", "--trusted-host", "--hash", "--use-feature"], 1)
+_OPTIONS |= dict.fromkeys(["--no-index", "--prefer-binary", "--pre", "--require-hashes"], 0)
+_LONG = {"--requirement": "-r", "--constraint": "-c", "--editable": "-e", "--index-url": "-i"}
+_LONG |= {"--find-links": "-f"}
 _UNRESOLVED = re.compile(r"://|[${]")
 _SETUP_DEPS = {"install_requires", "extras_require", "tests_require"}
 # What a git read or a malformed file raises; the result is open instead. configparser.Error is
@@ -81,10 +86,10 @@ class _Read:
             self.open = True
 
     def include(self, flag: str, ref: str, here: str) -> None:
-        """A URL, a variable, or a path outside the tree is open. A ``-c`` constraints file
-        installs nothing, so a resolved one adds no names."""
+        """A URL, a variable, a path outside the tree, or more than 256 includes is open. A
+        ``-c`` constraints file installs nothing, so a resolved one adds no names."""
         path = posixpath.normpath(posixpath.join(here, ref))
-        if not ref or _UNRESOLVED.search(ref) or path not in self.files:
+        if not ref or _UNRESOLVED.search(ref) or path not in self.files or len(self.seen) > 255:
             self.open = True
         elif flag in {"-r", "--requirement"} and path not in self.seen:
             self.seen.add(path)
@@ -100,6 +105,8 @@ class _Read:
 def _files(repo, commit: str) -> tuple[dict[str, str], set[str]]:
     """Regular files (any mode bits) and symbolic links; a submodule has no source here."""
     found, links = {}, set[str]()
+    if not re.fullmatch(r"[0-9a-f]{40}([0-9a-f]{24})?", commit):
+        raise ValueError("a commit id, not a revision or an option")
     for item in read_git_bytes(repo, "ls-tree", "-r", "-z", commit).split(b"\0"):
         if item:
             header, raw = item.split(b"\t", 1)
@@ -130,17 +137,34 @@ def _as(value, kind):
 
 
 def _requirements(read: _Read, text: str, here: str) -> None:
-    """pip lines; other options name nothing. A line with no name (``${PKG}``) raises, so the
-    file is open."""
+    """pip lines. A URL, VCS or archive line is open. A line with no name (``${PKG}``) raises, so
+    the file is open."""
     for line in (line.strip() for line in text.splitlines()):
-        if include := _INCLUDE.match(line):
-            read.include(include[1], include[2], here)
-        elif editable := _EDITABLE.match(line):
-            read.local(line[editable.end() :], here)
-        elif _LOCAL.match(line):
+        if line.startswith("-"):
+            _options(read, line.split(), here)
+        elif _LOCAL.match(line) or _ARCHIVE.match(line):
             read.local(line, here)
         elif line and not line.startswith(("-", "#")):
             read.deps.add(_req(line))
+
+
+def _options(read: _Read, words: list[str], here: str) -> None:
+    """One pip option line. As pip does, the first ``-r`` is followed, else the first ``-c``;
+    ``-e`` is a path. An option ``_OPTIONS`` does not list is open: pip also expands an
+    abbreviation (``--requirem``)."""
+    found = dict[str, str]()
+    while words and not words[0].startswith("#"):
+        word = words.pop(0)
+        name, _, value = word.partition("=") if word[:2] == "--" else (word[:2], "", word[2:])
+        name = _LONG.get(name, name)
+        if not value and _OPTIONS.get(name) and words:
+            value = words.pop(0)
+        read.open |= name not in _OPTIONS
+        found.setdefault(name, value)
+    if "-e" in found:
+        read.local(found["-e"], here)
+    if (flag := "-r" if "-r" in found else "-c") in found:
+        read.include(flag, found[flag], here)
 
 
 def _pyproject(read: _Read, text: str, here: str) -> None:
