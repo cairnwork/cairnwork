@@ -7,7 +7,7 @@ import ast
 import pytest
 
 from cairnwork.candidate_call_shapes import import_aliases
-from cairnwork.candidate_run_shapes import argv_pytest_args, module_pytest_runs
+from cairnwork.candidate_run_shapes import argv_pytest_args, command_argv, module_pytest_runs
 
 
 def _pytest(source: str) -> list:
@@ -163,9 +163,9 @@ MISSED = [  # each was read as no run, or as a wrong exact argument, before
 PINS = [  # one per mutant of the reader that no test killed
     ("pytest.main(args=['-p', 'x'])", PX),
     ("subprocess.run(['python', '-m', mod])", NONE),
-    ("subprocess.run('pytest', shell=False)", [[]]),
+    ("subprocess.run('pytest -p x', shell=False)", []),
     ("subprocess.run(['x'], executable=None)", []),
-    ("subprocess.run('pytest \"unterminated', shell=True)", NONE),
+    ("os.system('ls \"unterminated')", NONE),
     ("functools.partial(pytest.main, ['-p', 'x'])", NONE),
     ("list(map(pytest.main, [['-p', 'x']]))", NONE),
     ("import subprocess as s\ns = object()\ns.run(['git', 'status'])", []),
@@ -184,3 +184,9 @@ KEPT = [  # controls: these must stay exactly as they were
 @pytest.mark.parametrize(("code", "expected"), [*MISSED, *PINS, *KEPT])
 def test_a_missed_launch_shape_is_read_or_unseen(code: str, expected: list) -> None:
     assert _pytest(f"import functools, pty\n{_p(code)}") == expected
+
+
+def test_a_rebound_runner_has_no_readable_command() -> None:
+    module = ast.parse("import subprocess as s\ns = object()\ns.run(['git', 'status'])")
+    call = next(n for n in ast.walk(module) if isinstance(n, ast.Call))
+    assert command_argv(call, import_aliases(module)) == [None]

@@ -177,9 +177,8 @@ def _pytest_args(node: ast.Call, aliases: dict[str, str]) -> list[str | None] | 
         text = _text(node.args[0]) if node.args else None
         return None if text is not None and not _HINT.search(text) else [None]
     if name in _MAINS:
-        if any(isinstance(a, ast.Starred) for a in node.args) or any(
-            k.arg is None for k in node.keywords
-        ):
+        keys = {k.arg for k in node.keywords}
+        if None in keys or any(isinstance(a, ast.Starred) for a in node.args):
             return [None]
         given = [*node.args[:1], *(k.value for k in node.keywords if k.arg == "args")]
         if not given:
@@ -189,11 +188,7 @@ def _pytest_args(node: ast.Call, aliases: dict[str, str]) -> list[str | None] | 
             if isinstance(given[0], ast.List | ast.Tuple)
             else _split([_text(given[0])], True)
         )
-        return (
-            [*out, None]
-            if len(node.args) > 1 or any(k.arg == "plugins" for k in node.keywords)
-            else out
-        )
+        return [*out, None] if len(node.args) > 1 or "plugins" in keys else out
     argv = _command_argv(node, aliases)
     return argv if argv is None or argv == [None] else argv_pytest_args(argv)
 
