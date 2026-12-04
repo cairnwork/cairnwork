@@ -82,10 +82,14 @@ class _Scan:
         """
         for index, word in enumerate(words):
             python = isinstance(word, str) and (_is_python(word) or word.endswith("python}"))
-            if (python or index == 0 and word is None) and (run := _module(words[index + 1 :])):
-                self.take(run[0], self.named)
-                if run[0] == "pytest":
-                    return self.pytest(run[1])
+            if python or index == 0 and word is None:
+                module, rest = _module(words[index + 1 :])
+                if module != "":
+                    self.take(module, self.named)  # None: a module this step cannot see
+                if module is None or module == "pytest":
+                    return self.pytest(rest)
+                if module == "" and rest and isinstance(rest[0], str) and rest[0].endswith(".py"):
+                    self.local.add(posixpath.basename(rest[0])[:-3].casefold())  # a script file
             if isinstance(word, str) and posixpath.basename(word) in {"pytest", "py.test"}:
                 return self.pytest(words[index + 1 :])
         return None
@@ -182,25 +186,29 @@ class _Scan:
         return None
 
 
-def _module(words: list) -> tuple[object, list] | None:
-    """``-m X`` after python's own flags (``-Im X``, ``-mX``, ``-W x -m X``): X and the rest."""
+def _module(words: list) -> tuple[object, list]:
+    """After python: ``-m X`` (``-Im X``, ``-mX``, ``-W x -m X``) gives X and the rest; a script or
+    nothing gives ``""``; ``-c``, ``-``, a long or unknown option or a word built at run time gives
+    None, a module this step cannot see."""
     skip = False
     for index, word in enumerate(words):
-        if skip or not isinstance(word, str) or not word.startswith("-") or word.startswith("--"):
-            if skip:
-                skip = False
-                continue
-            return None
+        if skip:
+            skip = False
+            continue
+        if not isinstance(word, str) or word == "-" or word.startswith("--"):
+            return None, [None]
+        if not word.startswith("-"):
+            return "", words[index:]
         for at, flag in enumerate(word[1:], 2):
             rest = words[index + 1 :]
-            if flag == "m":
-                return (word[at:], rest) if word[at:] else (rest[0], rest[1:]) if rest else None
+            if flag == "m" and (word[at:] or rest):
+                return (word[at:], rest) if word[at:] else (rest[0], rest[1:])
             if flag in "WX":  # takes a value: the rest of this word or the next word
                 skip = not word[at:]
                 break
-            if flag not in _PY_FLAGS:
-                return None  # -c and unknown options: no module here
-    return None
+            if flag not in _PY_FLAGS:  # -c, a bare -m and unknown options
+                return None, [None]
+    return "", []
 
 
 def _stringy(node: object) -> bool:
