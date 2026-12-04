@@ -18,7 +18,7 @@ def refuse_named(named, tree, imported, roots, launcher: bool, loose: bool) -> N
     """Raise for a judged file that can replace a standard-library module (#1829, #2049, #2050)."""
     for path, ctype, directory, indirect in named:
         if indirect:  # a link view or a stdlib-named package member: gated, modules only (#2050)
-            if is_module(path) and (launcher or loose or _fold(directory) in (roots or ())):
+            if is_module(path) and (launcher or loose):
                 raise CandidateRejected(
                     "CANDIDATE_SYS_PATH_MUTATION",
                     f"{path!r}: adds a file named like a standard-library module where it can be "

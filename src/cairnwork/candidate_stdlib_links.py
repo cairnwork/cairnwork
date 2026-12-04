@@ -90,12 +90,59 @@ def link_adds(entries: Iterable, own: set[str], names: frozenset[str]) -> bool:
     )
 
 
+def _stdlib_part(path: str, names: frozenset[str]) -> bool:
+    return any(p.casefold().split(".")[0] in names for p in path.split("/"))
+
+
+def _relevant(hops: dict[str, str | None], names: frozenset[str]) -> dict[str, str]:
+    """Links whose resolution matters to a stdlib name: a link with a stdlib-named part in its own
+    path, and each link that lies on the path (a prefix) of such a link's target, transitively.
+    Link -> the stdlib-named link it serves (#2050)."""
+    serves = {link: link for link in hops if _stdlib_part(link, names)}
+    queue = list(serves)
+    while queue:
+        link = queue.pop()
+        target = hops[link]
+        if target is None:
+            continue
+        for other in hops:
+            if other not in serves and (target == other or target.startswith(other + "/")):
+                serves[other] = serves[link]
+                queue.append(other)
+    return serves
+
+
+def _swapped(
+    changes: list[tuple[str, str, bool]], entries: list, hops: dict, serves: dict, names
+) -> list[tuple[str, str]]:
+    """Views for a link the candidate adds or retargets that lies on a stdlib name's path: the
+    stdlib-named link whose target it is on the way to, or a stdlib-named file deleted below it
+    (a real directory turned into a link, #2050)."""
+    out: list[tuple[str, str]] = []
+    for path, ctype, is_link in changes:
+        if not is_link:
+            continue
+        for link, serving in serves.items():
+            target = hops[link]
+            if target is not None and (target == path or target.startswith(path + "/")):
+                out += [(serving, ctype), (serving + "/__init__.py", ctype)]
+        out += [
+            (_fold(e.path), ctype)
+            for e in entries
+            if e.change_type == "DELETE"
+            and _fold(e.path).startswith(path + "/")
+            and _stdlib_part(_fold(e.path), names)
+        ]
+    return out
+
+
 def link_views(
     repo, candidate: str, entries: Iterable, own: set[str], names: frozenset[str]
 ) -> list[tuple[str, str]] | None:
     """(folded path, change type) for each own added or modified file, under each name a tracked
-    symlink gives it that has a standard-library-named part. None when a link cannot be resolved
-    (the caller decides, #2049, #2050)."""
+    symlink gives it that has a standard-library-named part. None when a link that matters to a
+    stdlib name cannot be resolved (the caller decides, #2049, #2050)."""
+    entries = list(entries)
     changes = [
         (_fold(e.path), e.change_type, e.after_mode == "120000")
         for e in entries
@@ -106,14 +153,23 @@ def link_views(
     out: list[tuple[str, str]] = []
     try:
         table = _link_table(repo, candidate, entries)
-        reals = {link: _real(link, table) for link in table}
         hops = _one_hop(table)
+        serves = _relevant(hops, names)
+        reals: dict[str, str | None] = {}
+        for link in table:
+            try:
+                reals[link] = _real(link, table)
+            except ValueError:
+                if link in serves:  # only a link that matters to a stdlib name fails closed
+                    raise
+                reals[link] = None
         for real, ctype, is_link in changes:
             # a link the candidate adds or retargets is also reached by the links that name it
             found = _names(real, reals) | (_names(real, hops) if is_link else set())
             for name in found:
-                if name != real and any(p.split(".")[0] in names for p in name.split("/")):
+                if name != real and _stdlib_part(name, names):
                     out.append((name, ctype))
+        out += _swapped(changes, entries, hops, serves, names)
     except (GitCommandError, OSError, ValueError, UnicodeError, MemoryError, RecursionError):
         return None
     return out
