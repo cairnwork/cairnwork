@@ -1,4 +1,5 @@
-"""#2045 step 2b: requirements tox installs, for the environments a bare ``tox`` runs (D4)."""
+"""#2045 step 2b: requirements tox installs, for the environments a bare ``tox`` runs, and
+what setup.py and Pipfile declare (D4)."""
 
 import pytest
 
@@ -70,7 +71,7 @@ def test_an_environment_the_gate_runs_outside_the_list_or_unknown_is_open(tmp_pa
     assert provided_names(*_commit(tmp_path, GATE), tox_envs=envs).open
 
 
-@pytest.mark.parametrize("envs", [(), ("py311",)])
+@pytest.mark.parametrize("envs", [(), ("py311",), ("py311,py311",)])
 def test_environments_the_gate_runs_inside_the_list_are_read(tmp_path, envs):
     got = provided_names(*_commit(tmp_path, GATE), tox_envs=envs)
     assert got == Provided(frozenset({"b"}), False)
@@ -80,3 +81,88 @@ def test_unknown_environments_without_a_tox_config_change_nothing(tmp_path):
     files = {"requirements.txt": "b\n", "pyproject.toml": GATE["pyproject.toml"]}
     got = provided_names(*_commit(tmp_path, files), tox_envs=None)
     assert got == Provided(frozenset({"b"}), False)
+
+
+P, SP = "[testenv]\ndeps =\n    {}: zz-mod\n", "from setuptools import setup\n"
+SITE = {"system_site_packages": "true", "runner": '"uv-venv-lock-runner"'}
+BUILD = "from setuptools import setup\ndef setup(**k):\n    import setuptools\n"
+BUILD += "    setuptools.setup(install_requires=['zz-mod'], **k)\n"
+PIP = "import subprocess, sys\nsubprocess.check_call([sys.executable, '-m', 'pip', 'install'])\n"
+CMD = "class I:\n    def run(self):\n        import os\n        os.system('pip install zz-mod')\n"
+FACTORS = ("darwin", "linux", "arm64", "x86_64", "win32", "py311-darwin")
+BLOCK = {f: {"tox.ini": TOX + P.format(f)} for f in FACTORS}
+BLOCK |= {f"toml-{k}": {"tox.toml": f"[env_run_base]\n{k} = {v}\n"} for k, v in SITE.items()}
+BLOCK |= {
+    "cfg-darwin": {"setup.cfg": "[tox:tox]\nenvlist = a\n" + P.format("darwin")},
+    "legacy-darwin": {
+        "pyproject.toml": f'[tool.tox]\nlegacy_tox_ini = """\n{P.format("darwin")}"""'
+    },
+    "base": {"tox.ini": TOX + "[testenv:py311]\nbase = common\n[common]\ndeps = zz-mod\n"},
+    "base-env": {"tox.ini": TOX + "[testenv:py311]\nbase = c\n[testenv:c]\ndeps = zz-mod\n"},
+    "toml-base": {"tox.toml": 'env_list = ["a"]\nenv.c.deps = ["zz-mod"]\nenv.a.base = ["c"]\n'},
+    "env-base": {
+        "tox.toml": 'env_list = ["t-py3"]\n[env_base.t]\nfactors = [["py3"]]\ndeps = ["zz-mod"]'
+    },
+    "commands-pre": {"tox.ini": TOX + "[testenv]\ncommands_pre = python -m pip install zz-mod\n"},
+    "toml-commands-pre": {
+        "tox.toml": '[env_run_base]\ncommands_pre = [["pip", "install", "zz-mod"]]'
+    },
+    "extra-setup": {"tox.ini": TOX + "[testenv]\nextra_setup_commands = pip install zz-mod\n"},
+    "install-command": {
+        "tox.ini": TOX + "[testenv]\ndeps = b\ninstall_command = pip install zz-mod\n"
+    },
+    "pylock": {"tox.ini": TOX + "[testenv]\npylock = pylock.toml\n", "pylock.toml": "x"},
+    "sitepackages": {"tox.ini": TOX + "[testenv]\nsitepackages = true\ndeps = b\n"},
+    "setup-elsewhere": {
+        "setup.py": "from _build import setup\nsetup(name='x')\n",
+        "_build.py": BUILD,
+    },
+    "setup-in-tree": {"setup.py": "import _build\n_build.setup(name='x')\n", "_build.py": BUILD},
+    "log-name": {"setup.py": "import logging\nlog = logging.getLogger(name='zz-mod')\n" + SP},
+    "ext-name": {
+        "setup.py": SP + "from setuptools import Extension\nx = Extension(name='zz_mod')\n"
+    },
+    "pip-at-import": {"setup.py": PIP + SP + "setup(name='x')\n"},
+    "cmdclass": {"setup.py": SP + "setup(name='x', cmdclass={'install': I})\n"},
+    "os-system": {"setup.py": SP + CMD + "setup(name='x')\n"},
+    "pipfile-path": {"Pipfile": '[packages]\nsib = {path = "../sib", editable = true}\n'},
+}
+BLOCK["log-name"]["setup.py"] += "setup(name='x', install_requires=['zz-mod'])\n"
+BLOCK["ext-name"]["setup.py"] += "setup(name='x', install_requires=['zz-mod'], ext_modules=[x])\n"
+
+
+@pytest.mark.parametrize("files", list(BLOCK.values()), ids=list(BLOCK))
+def test_what_installs_outside_the_read_deps_is_declared_or_open(tmp_path, files):
+    """tox adds the platform and ISA to an environment's factors; ``base``, ``env_base``, keys
+    that install (``commands_pre``, ``pylock``…) or the host's site-packages; a ``setup`` not
+    from setuptools, a ``name=`` of another call, code that runs pip; a Pipfile path."""
+    got = provided_names(*_commit(tmp_path, files))
+    assert "zz_mod" in got.declared or got.open
+
+
+README = "import os\n" + SP + "with open('README') as f:\n    long = f.read()\n"
+PIPFILE = '[[source]]\nurl = "x"\n[requires]\npython_version = "3"\n[docs]\nzz-mod = "*"\n'
+PASS = {
+    "not-linux": ({"tox.ini": TOX + "[testenv]\ndeps =\n    !linux: zz-mod\n"}, {"zz_mod"}),
+    "factor-tab": ({"tox.ini": TOX + "[testenv]\ndeps =\n    py311:\tzz-mod\n"}, {"zz_mod"}),
+    "commands": ({"tox.ini": TOX + "[testenv]\ndeps = b\ncommands = pytest {posargs}\n"}, {"b"}),
+    "no-site": ({"tox.ini": TOX + "[testenv]\ndeps = b\nsitepackages = false\n"}, {"b"}),
+    "setup": ({"setup.py": SP + "setup(name='x', install_requires=['b'])\n"}, {"b"}),
+    "setuptools": (
+        {"setup.py": "import setuptools\nsetuptools.setup(install_requires=['b'])"},
+        {"b"},
+    ),
+    "readme": (
+        {"setup.py": README + "setup(install_requires=['b'], long_description=long)"},
+        {"b"},
+    ),
+    "pipfile-docs": ({"Pipfile": PIPFILE}, {"zz_mod"}),
+    "lock-docs": ({"Pipfile.lock": '{"_meta": {"x": 1}, "docs": {"zz-mod": {}}}'}, {"zz_mod"}),
+}
+
+
+@pytest.mark.parametrize(("files", "names"), list(PASS.values()), ids=list(PASS))
+def test_platform_negations_test_commands_setuptools_and_pipfile_categories_are_read(
+    tmp_path, files, names
+):
+    assert provided_names(*_commit(tmp_path, files)) == Provided(frozenset(names), False)
