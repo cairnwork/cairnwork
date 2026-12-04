@@ -35,6 +35,7 @@ import tomllib
 import unicodedata
 from collections.abc import Iterable
 
+from cairnwork.candidate_argfile import argfile_in_tree
 from cairnwork.candidate_path_write import writes_import_path
 from cairnwork.candidate_shadow import _ALWAYS_SHADOW, _read_source_blobs, _source_batches
 from cairnwork.candidate_stdlib_imports import imports_and_launchers, pytest_unknown_launcher
@@ -268,6 +269,8 @@ def _pythonpath_dirs(repo, commit: str, tree: dict[str, str]) -> frozenset[str] 
         # a config the parser cannot read the shape of, or an addopts override, may name any dir
         try:
             text = read_git_bytes(repo, "cat-file", "blob", f"{commit}:{path}").decode("utf-8")
+            if argfile_in_tree(text, tree):
+                return None  # ``-k @name`` reads the argument file ``name``
             values = _toml_values(text) if leaf.endswith(".toml") else _ini_values(text)
         except (
             GitCommandError,

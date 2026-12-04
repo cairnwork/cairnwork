@@ -17,6 +17,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from cairnwork.candidate_argfile import argfile_in_tree
 from cairnwork.candidate_shadow import (
     _IMPORT_CALLS,
     _call_name,
@@ -27,6 +28,8 @@ from cairnwork.candidate_shadow import (
     _read_source_blobs,
     _source_batches,
 )
+from cairnwork.candidate_string_names import package_prefix
+from cairnwork.candidate_string_names import string_tokens as _string_tokens
 from cairnwork.test_commit_paths import _keys
 
 _INI = frozenset({"pytest.ini", "tox.ini", "setup.cfg", ".pytest.ini"})
@@ -37,15 +40,14 @@ _CONFIG = _INI | {
     "pytest.toml",
     ".pytest.toml",
     "noxfile.py",
+    "tox.toml",
 }
 _ENTRY = re.compile(r"=\s*([\w.]+)")
-_WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-_CTX = re.compile(r"import|-m\b|-p\b|patch|exec|eval|main|run|call|Popen", re.IGNORECASE)
 _ENV = re.compile(r"PYTEST_ADDOPTS|PYTEST_PLUGINS")
 _DASH_P = re.compile(r"""(?:^|[\s,'"\[(])-p\s*['"]?\s*,?\s*['"]?([A-Za-z_][\w.]*)""")
 _GLOB = re.compile(r"doctest[-_]glob", re.IGNORECASE)
+_MODS = re.compile(r"doctest[-_]modules", re.IGNORECASE)
 _ARG_PREV = frozenset({"-k", "-m", "-o", "-p", "-c", "--ignore", "--deselect", "-W", "--maxfail"})
-_TEXT_CAP = 1 << 20
 
 
 @dataclass
@@ -55,6 +57,7 @@ class TestNames:
     dynamic: bool = False
     test_dirs: set[str] = field(default_factory=set)
     doc_glob: bool = False  # a doctest glob is set: any text file may be a doctest
+    doc_modules: bool = False  # doctest-modules is set: any docstring may be a doctest
     doc_encoding: bool = False
 
 
@@ -67,7 +70,9 @@ def builds_import_name(tree: ast.AST) -> bool:
             return True
         if isinstance(node, ast.Call) and _call_name(node.func) in _IMPORT_CALLS:
             first = node.args[0] if node.args else None
-            if not (isinstance(first, ast.Constant) and isinstance(first.value, str)):
+            if not (isinstance(first, ast.Constant) and isinstance(first.value, str)) and not (
+                package_prefix(first)
+            ):
                 return True
     return False
 
@@ -80,7 +85,7 @@ def test_reachable_names(repo: Path, trees: list[dict[str, str]]) -> TestNames:
     for batch in _source_batches(repo, sorted({o for _, o in wanted})):
         blobs.update(_read_source_blobs(repo, batch))
     out = TestNames()
-    _read_configs(wanted, blobs, out)
+    _read_configs(wanted, blobs, out, {p for tree in trees for p in tree})
     if out.doc_glob:  # the glob can name any file: read them all (size-capped like the rest)
         extra = [(p, o) for p, o in sorted(items) if not _wanted(p) and o not in blobs]
         for batch in _source_batches(repo, sorted({o for _, o in extra})):
@@ -161,14 +166,16 @@ def _collect(files, wanted, blobs, out: TestNames) -> None:
             and oid in blobs
             and path.rsplit("/", 1)[-1] not in _CONFIG
         ):
-            _doc_text(_decode_doc(blobs[oid], out), out)
+            leaf = path.rsplit("/", 1)[-1].casefold()
+            loud = out.doc_glob or (leaf.startswith("test") and leaf.endswith(".txt"))
+            _doc_text(_decode_doc(blobs[oid], out), out, loud=loud)
     for versions in files.values():  # a doctest in any module may run (--doctest-modules)
         for _, tree in versions:
             for node in ast.walk(tree) if tree is not None else ():
                 if isinstance(
                     node, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
                 ):
-                    _doc_text(ast.get_docstring(node, clean=False) or "", out)
+                    _doc_text(ast.get_docstring(node, clean=False) or "", out, loud=out.doc_modules)
     for key in list(out.named):  # config plugins and text doctests: reach what they import
         push(providers.get(key, ()))
     while pending:
@@ -207,68 +214,24 @@ def _decode_doc(raw: bytes, out: TestNames) -> str:
     return raw.decode("utf-8", "replace")
 
 
-def _text_of(node: ast.AST) -> tuple[str, bool] | None:
-    """The text a string expression builds and whether part of it is only known at run time."""
-    if isinstance(node, ast.Constant):
-        if isinstance(node.value, str):
-            return node.value[:_TEXT_CAP], False
-        if isinstance(node.value, bytes):
-            return node.value[:_TEXT_CAP].decode("latin-1"), False
-        return None
-    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
-        left, right = _text_of(node.left), _text_of(node.right)
-        if left is None and right is None:
-            return None
-        lt, rt = left or ("\0", True), right or ("\0", True)
-        return lt[0] + rt[0], lt[1] or rt[1]
-    if isinstance(node, ast.JoinedStr):
-        text, opaque = "", False
-        for part in node.values:
-            piece = _text_of(part.value if isinstance(part, ast.FormattedValue) else part)
-            if piece is None:
-                text, opaque = text + "\0", True
-            else:
-                text, opaque = text + piece[0], opaque or piece[1]
-        return text, opaque
-    return None
-
-
-def _string_tokens(tree: ast.AST, out: TestNames) -> set[str]:
-    """Identifiers inside string constants, joined strings, f-strings and bytes: a name a test
-    hands to a subprocess (``-m x``), ``pytest.main(['-p', 'x'])`` or ``mock.patch('x.f')`` is
-    reached by import too. A string built from run-time parts inside such a call may name any
-    module (dynamic)."""
+def _doc_text(text: str, out: TestNames, record: bool = True, loud: bool = True) -> set[str]:
+    """Names a doctest text imports. A broken or run-time-built example makes the run dynamic only
+    when pytest collects this text (``loud``); elsewhere it cannot run."""
     names: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Constant | ast.BinOp | ast.JoinedStr):
-            if (res := _text_of(node)) is not None:
-                names.update(_WORD.findall(res[0]))
-        elif isinstance(node, ast.Call):
-            args = [*node.args, *(k.value for k in node.keywords)]
-            items = [
-                e for a in args for e in (a.elts if isinstance(a, ast.List | ast.Tuple) else [a])
-            ]
-            if any((r := _text_of(i)) is not None and r[1] for i in items):
-                if _CTX.search(ast.unparse(node)[:4000]):
-                    out.dynamic = True
-    return names
-
-
-def _doc_text(text: str, out: TestNames, record: bool = True) -> set[str]:
-    names: set[str] = set()
+    sink = out if loud else TestNames()
     try:
         examples = doctest.DocTestParser().get_examples(text)
     except ValueError:
-        out.dynamic = True
+        sink.dynamic = True
         return names
     for example in examples:
         try:
             names |= _parse_top_level_imports(example.source.encode(), "<doctest>")
             parsed = ast.parse(example.source)
-            out.dynamic = out.dynamic or builds_import_name(parsed)
-            names |= _string_tokens(parsed, out)
+            sink.dynamic = sink.dynamic or builds_import_name(parsed)
+            names |= _string_tokens(parsed, sink)
         except (SyntaxError, ValueError, UnicodeError, MemoryError, RecursionError):
-            out.dynamic = True
+            sink.dynamic = True
     if record:
         for name in names:
             out.named.update(_keys(name))
@@ -291,7 +254,7 @@ def _plugin_names(tree: ast.AST, out: TestNames) -> set[str]:
     return names
 
 
-def _read_configs(wanted, blobs, out: TestNames) -> None:
+def _read_configs(wanted, blobs, out: TestNames, paths=()) -> None:
     """Plugins named by addopts and entry points in the configs."""
     for path, oid in wanted:
         leaf = path.rsplit("/", 1)[-1].casefold()
@@ -302,8 +265,9 @@ def _read_configs(wanted, blobs, out: TestNames) -> None:
             if _GLOB.search(text):
                 out.doc_glob = True
                 out.doc_encoding = out.doc_encoding or "doctest_encoding" in text.casefold()
-            if _ENV.search(text):
-                out.dynamic = True  # PYTEST_ADDOPTS / PYTEST_PLUGINS set for the run
+            out.doc_modules = out.doc_modules or bool(_MODS.search(text))
+            if _ENV.search(text) or argfile_in_tree(text, paths):
+                out.dynamic = True  # PYTEST_ADDOPTS / PYTEST_PLUGINS, or an argument file, set
             for name in _config_plugins(leaf, text):
                 out.named.update(_keys(name.split(".")[0]))
                 out.strict.update(_keys(name.split(".")[0]))
@@ -321,7 +285,7 @@ def _read_configs(wanted, blobs, out: TestNames) -> None:
 
 def _config_plugins(leaf: str, text: str) -> list[str]:
     found: list[str] = []
-    if leaf in ("tox.ini", "noxfile.py"):  # a ``pytest -p name`` command line
+    if leaf in ("tox.ini", "tox.toml", "noxfile.py"):  # a ``pytest -p name`` command line
         found += [n for n in _DASH_P.findall(text) if n != "no"]
     if leaf == "noxfile.py":
         return found

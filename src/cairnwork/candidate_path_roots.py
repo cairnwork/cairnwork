@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from cairnwork.candidate_path_write import writes_import_path
-from cairnwork.candidate_shadow import _read_source_blobs, _source_batches
+from cairnwork.candidate_shadow import _is_test_file, _read_source_blobs, _source_batches
 from cairnwork.candidate_stdlib_root import _STARTUP, _fold, _pythonpath_dirs
 from cairnwork.git_read_cap import read_git_bytes
 from cairnwork.gitcmd import GitCommandError
@@ -45,7 +45,9 @@ class Roots:
     wide: bool = False
 
 
-def explicit_roots(repo: Path, candidate: str, tree: dict[str, str]) -> Roots:
+def explicit_roots(
+    repo: Path, candidate: str, tree: dict[str, str], active_only: bool = False
+) -> Roots:
     roots = Roots()
     dirs = _pythonpath_dirs(repo, candidate, tree)
     if dirs is None:
@@ -54,16 +56,18 @@ def explicit_roots(repo: Path, candidate: str, tree: dict[str, str]) -> Roots:
         roots.explicit |= dirs
     if any(p.endswith(".pth") or p.rsplit("/", 1)[-1] in _STARTUP for p in tree):
         roots.wide = True
-    _source_writers(repo, tree, roots)
+    _source_writers(repo, tree, roots, active_only)
     _env_writers(repo, candidate, tree, roots)
     roots.explicit = {_fold(r) for r in roots.explicit}
     return roots
 
 
-def _source_writers(repo: Path, tree: dict[str, str], roots: Roots) -> None:
+def _source_writers(
+    repo: Path, tree: dict[str, str], roots: Roots, active_only: bool = False
+) -> None:
     by_oid: dict[str, list[str]] = {}
     for path, oid in tree.items():
-        if path.casefold().endswith(".py"):
+        if path.casefold().endswith(".py") and (not active_only or _is_test_file(path)):
             by_oid.setdefault(oid, []).append(path)
     for batch in _source_batches(repo, list(by_oid)):
         for oid, raw in _read_source_blobs(repo, batch).items():
@@ -81,16 +85,31 @@ def _writer_roots(raw: bytes, path: str, roots: Roots) -> None:
         roots.wide = True
         return
     exprs: list[ast.AST] = []
+    parents = {id(c): n for n in ast.walk(tree) for c in ast.iter_child_nodes(n)}
+    sys_names, direct = {"sys"}, {"addsitedir"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            sys_names |= {a.asname for a in node.names if a.name == "sys" and a.asname}
+        elif isinstance(node, ast.ImportFrom) and node.module in ("sys", "site"):
+            for alias in node.names:
+                if alias.name == "path" and alias.asname:
+                    roots.wide = True  # ``path`` renamed: its writes are not recognised
+                if alias.name == "addsitedir" and alias.asname:
+                    direct.add(alias.asname)
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
             owner = ast.unparse(node.func.value)
             if node.func.attr in _WRITE_ATTRS and (owner.endswith("path") or owner == "site"):
                 exprs.extend(node.args)
+        elif isinstance(node, ast.Call) and getattr(node.func, "id", None) in direct:
+            exprs.extend(node.args)
         elif (
             isinstance(node, ast.Assign | ast.AugAssign)
             and "path" in ast.unparse(node).split("=")[0]
         ):
             exprs.append(node.value)
+        elif _path_alias(node, parents, sys_names):
+            roots.wide = True  # ``sys.path`` (or a method of it) taken as a value
     if not exprs and not path.endswith("noxfile.py"):  # nox: PYTHONPATH is read by _env_writers
         roots.wide = True
     here = path.rpartition("/")[0]
@@ -98,10 +117,66 @@ def _writer_roots(raw: bytes, path: str, roots: Roots) -> None:
         _expr_roots(expr, here, roots)
 
 
+_READS = (ast.Subscript, ast.Compare, ast.For, ast.If, ast.While, ast.BoolOp, ast.UnaryOp, ast.Expr)
+_RUN_TIME = frozenset({"format", "format_map", "getcwd", "cwd", "home", "expanduser", "environ"})
+
+
+def _path_alias(node: ast.AST, parents: dict[int, ast.AST], sys_names: set[str]) -> bool:
+    """``sys.path`` used as a value (bound, passed on, returned) or one of its writing methods
+    taken without being called: later writes through the name are not seen."""
+    if not (
+        isinstance(node, ast.Attribute)
+        and node.attr == "path"
+        and isinstance(node.value, ast.Name)
+        and node.value.id in sys_names
+    ):
+        return False
+    parent = parents.get(id(node))
+    if isinstance(parent, ast.Attribute):
+        if parent.attr not in _WRITE_ATTRS:
+            return False
+        call = parents.get(id(parent))
+        return not (isinstance(call, ast.Call) and call.func is parent)
+    if isinstance(parent, ast.Assign | ast.AugAssign):
+        return parent.value is node
+    return not isinstance(parent, _READS)
+
+
+class _Fold(ast.NodeTransformer):
+    """Joins ``'a' + 'b'`` into one string, as the interpreter does before the call."""
+
+    def visit_BinOp(self, node: ast.BinOp) -> ast.AST:
+        self.generic_visit(node)
+        left, right = node.left, node.right
+        if (
+            isinstance(node.op, ast.Add)
+            and isinstance(left, ast.Constant)
+            and isinstance(right, ast.Constant)
+            and isinstance(left.value, str)
+            and isinstance(right.value, str)
+        ):
+            return ast.copy_location(ast.Constant(left.value + right.value), node)
+        return node
+
+
+def _built_at_run_time(nodes: list[ast.AST]) -> bool:
+    """A path made by formatting, a working-directory call or a join of non-literals."""
+    return any(
+        isinstance(n, ast.JoinedStr)
+        or (isinstance(n, ast.BinOp) and isinstance(n.op, ast.Mod | ast.Add))
+        or (isinstance(n, ast.Attribute) and n.attr in _RUN_TIME)
+        or (isinstance(n, ast.Name) and n.id in ("getcwd", "getenv"))
+        for n in nodes
+    )
+
+
 def _expr_roots(expr: ast.AST, here: str, roots: Roots) -> None:
     if isinstance(expr, ast.Constant) and not isinstance(expr.value, str):
         return  # the index of an insert
+    expr = _Fold().visit(expr)
     nodes = list(ast.walk(expr))
+    if _built_at_run_time(nodes):
+        roots.wide = True
     names = {n.id for n in nodes if isinstance(n, ast.Name)}
     environ = any(isinstance(n, ast.Attribute) and n.attr in ("environ", "getenv") for n in nodes)
     if (
@@ -135,7 +210,7 @@ def _env_writers(repo: Path, candidate: str, tree: dict[str, str], roots: Roots)
     """``PYTHONPATH`` set by tox (tox.ini, setup.cfg, pyproject) or nox (noxfile.py)."""
     for path in sorted(tree):
         leaf = path.rsplit("/", 1)[-1]
-        if leaf not in ("tox.ini", "setup.cfg", "pyproject.toml", "noxfile.py"):
+        if leaf not in ("tox.ini", "tox.toml", "setup.cfg", "pyproject.toml", "noxfile.py"):
             continue
         try:
             text = read_git_bytes(repo, "cat-file", "blob", f"{candidate}:{path}").decode("utf-8")
