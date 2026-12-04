@@ -243,7 +243,7 @@ UNSAFE = [  # (source, the root it may name): it must widen or name that root
     ("    os.environ['PYTHONPATH'] = 'vendor'\n    os.chdir('pkg')\n", "pkg/vendor"),
     ("    os.environ['PYTHONPATH'] = 'vendor'\n    monkeypatch.chdir('pkg')\n", "pkg/vendor"),
     (
-        "    os.environ['PYTHONPATH'] = 'vendor'\n    with contextlib.chdir('pkg'):\n        pass\n",
+        "    os.environ['PYTHONPATH'] = 'vendor'\n    contextlib.chdir('pkg').__enter__()\n",
         "pkg/vendor",
     ),
     ("    from .support import s\n    s.path.insert(0, 'vendor')\n", "vendor"),
