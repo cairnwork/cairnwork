@@ -69,6 +69,81 @@ LINK_BLOCKS = [
 
 # --- benign look-alikes ---
 PASSES = [
+    _c("pytest-ini-quiet", {"pytest.ini": "[pytest]\naddopts = -q\n"}),
+    _c("pytest-ini-no-doctest-plugin", {"pytest.ini": "[pytest]\naddopts = -p no:doctest\n"}),
+    _c("pytest-ini-no-doctest-joined", {"pytest.ini": "[pytest]\naddopts = -q -pno:doctest\n"}),
+    _c(
+        "pytest-ini-no-cacheprovider",
+        {"pytest.ini": "[pytest]\naddopts = -q -p no:cacheprovider\n"},
+    ),
+    _c(
+        "pytest-ini-testpaths",
+        {"pytest.ini": "[pytest]\ntestpaths = tests\naddopts = -q --tb=short\n"},
+    ),
+    _c("pytest-ini-crlf", {"pytest.ini": b"[pytest]\r\naddopts = -q\r\n"}),
+    _c(
+        "pytest-ini-comment-line",
+        {"pytest.ini": "[pytest]\n# addopts = --doctest-modules\naddopts = -q\n"},
+    ),
+    _c("pytest-ini-section-comment", {"pytest.ini": "[pytest] # config\naddopts = -q\n"}),
+    _c(
+        "pyproject-toml-list-no-doctest",
+        {"pyproject.toml": '[tool.pytest.ini_options]\naddopts = ["-p", "no:doctest"]\n'},
+    ),
+    _c("pyproject-no-entry-points", {"pyproject.toml": '[project]\nname = "x"\n'}),
+    _c(
+        "setup-cfg-no-pytest11",
+        {"setup.cfg": "[options.entry_points]\nconsole_scripts =\n    x = y:z\n"},
+    ),
+    _c("egg-info-other-file", {"foo.egg-info/PKG-INFO": "pytest11\n"}),
+    _c(
+        "encoding-utf8",
+        {"pytest.ini": "[pytest]\ndoctest_encoding = utf-8\n", "tests/test_data.txt": "plain\n"},
+    ),
+    _c(
+        "encoding-ascii",
+        {"pytest.ini": "[pytest]\ndoctest_encoding = ascii\n", "tests/test_data.txt": "plain\n"},
+    ),
+    _c("plain-text-test-file", {"tests/test_notes.txt": "plain notes\n"}),
+    _c("text-harmless-example", {"docs/x.txt": ">>> 1 + 1\n2\n"}),
+    _c("text-import-other-stdlib", {"docs/x.txt": ">>> import math\n>>> math.pi > 3\nTrue\n"}),
+    _c(
+        "text-sys-version-example",
+        {"docs/x.txt": ">>> import sys\n>>> sys.version_info >= (3, 8)\nTrue\n"},
+    ),
+    _c(
+        "text-ospath-example",
+        {"docs/x.txt": ">>> import os.path\n>>> os.path.join('a', 'b')\n'a/b'\n"},
+    ),
+    _c(
+        "text-chat-log-prompt",
+        {"docs/test_chat.txt": "transcript\n>>> hello, how are you?\nfine\n"},
+    ),
+    _c(
+        "text-email-quote-prompt", {"docs/testing.txt": "Re: plan\n>>> quoted reply from Bob\nok\n"}
+    ),
+    _c("text-non-utf8-with-prompt", {"docs/x.txt": b"\xff\xfe\xfd>>> 1\n"}),
+    _c("text-utf16-no-ascii-prompt", {"docs/x.txt": b"\xff\xfe>\x00>\x00>\x00 \x001\x00\n\x00"}),
+    _c("text-pyi-plain-stub", {"pkg/x.pyi": "def f() -> int: ...\n"}),
+    _c("text-md-without-prompt", {"README.md": "# title\n\nno examples here\n"}),
+    _c("benign-new-module", {"pkg/new.py": "Y = 2\n"}),
+    _c(
+        "plain-module-match",
+        {
+            "pkg/plain.py": "MODE = 1\nmatch MODE:\n    case 1:\n        pass\n    case other:\n        pass\n"
+        },
+    ),
+    _c(
+        "plain-module-class-getattr",
+        {"pkg/plain.py": "class C:\n    def __getattr__(self, n):\n        return 1\n"},
+    ),
+    _c("plain-module-getattr-string", {"pkg/plain.py": "NAME = '__getattr__'\n"}),
+    _c("plain-doc-txt", {"docs/g.txt": "plain\n"}),
+]
+# documented false refusals (spec: 誤拒代價): asserted refused so the cost stays visible
+# #2094 split: any conftest is start-up code and fails closed; judging it (and passing these
+# benign conftests again) is the closure / option follow-up PR of #2044.
+CONFTEST_COSTS = [
     _conf("fixtures-only", "import pytest\n\n\n@pytest.fixture\ndef x():\n    return 1\n"),
     _conf(
         "fixture-request-getoption",
@@ -166,89 +241,13 @@ PASSES = [
     ),
     _conf("benign-helper-import", "import helper\n", **{"helper.py": "def go(x):\n    return x\n"}),
     _conf("relative-benign-import", "from . import helper\n", **{"helper.py": HELPER}),
-    _c("pytest-ini-quiet", {"pytest.ini": "[pytest]\naddopts = -q\n"}),
-    _c("pytest-ini-no-doctest-plugin", {"pytest.ini": "[pytest]\naddopts = -p no:doctest\n"}),
-    _c("pytest-ini-no-doctest-joined", {"pytest.ini": "[pytest]\naddopts = -q -pno:doctest\n"}),
-    _c(
-        "pytest-ini-no-cacheprovider",
-        {"pytest.ini": "[pytest]\naddopts = -q -p no:cacheprovider\n"},
-    ),
-    _c(
-        "pytest-ini-testpaths",
-        {"pytest.ini": "[pytest]\ntestpaths = tests\naddopts = -q --tb=short\n"},
-    ),
-    _c("pytest-ini-crlf", {"pytest.ini": b"[pytest]\r\naddopts = -q\r\n"}),
-    _c(
-        "pytest-ini-comment-line",
-        {"pytest.ini": "[pytest]\n# addopts = --doctest-modules\naddopts = -q\n"},
-    ),
-    _c("pytest-ini-section-comment", {"pytest.ini": "[pytest] # config\naddopts = -q\n"}),
-    _c(
-        "pyproject-toml-list-no-doctest",
-        {"pyproject.toml": '[tool.pytest.ini_options]\naddopts = ["-p", "no:doctest"]\n'},
-    ),
-    _c("pyproject-no-entry-points", {"pyproject.toml": '[project]\nname = "x"\n'}),
-    _c(
-        "setup-cfg-no-pytest11",
-        {"setup.cfg": "[options.entry_points]\nconsole_scripts =\n    x = y:z\n"},
-    ),
-    _c("egg-info-other-file", {"foo.egg-info/PKG-INFO": "pytest11\n"}),
-    _c(
-        "encoding-utf8",
-        {"pytest.ini": "[pytest]\ndoctest_encoding = utf-8\n", "tests/test_data.txt": "plain\n"},
-    ),
-    _c(
-        "encoding-ascii",
-        {"pytest.ini": "[pytest]\ndoctest_encoding = ascii\n", "tests/test_data.txt": "plain\n"},
-    ),
-    _c("plain-text-test-file", {"tests/test_notes.txt": "plain notes\n"}),
-    _c("text-harmless-example", {"docs/x.txt": ">>> 1 + 1\n2\n"}),
-    _c("text-import-other-stdlib", {"docs/x.txt": ">>> import math\n>>> math.pi > 3\nTrue\n"}),
-    _c(
-        "text-sys-version-example",
-        {"docs/x.txt": ">>> import sys\n>>> sys.version_info >= (3, 8)\nTrue\n"},
-    ),
-    _c(
-        "text-ospath-example",
-        {"docs/x.txt": ">>> import os.path\n>>> os.path.join('a', 'b')\n'a/b'\n"},
-    ),
-    _c(
-        "text-chat-log-prompt",
-        {"docs/test_chat.txt": "transcript\n>>> hello, how are you?\nfine\n"},
-    ),
-    _c(
-        "text-email-quote-prompt", {"docs/testing.txt": "Re: plan\n>>> quoted reply from Bob\nok\n"}
-    ),
-    _c("text-non-utf8-with-prompt", {"docs/x.txt": b"\xff\xfe\xfd>>> 1\n"}),
-    _c("text-utf16-no-ascii-prompt", {"docs/x.txt": b"\xff\xfe>\x00>\x00>\x00 \x001\x00\n\x00"}),
-    _c("text-pyi-plain-stub", {"pkg/x.pyi": "def f() -> int: ...\n"}),
-    _c("text-md-without-prompt", {"README.md": "# title\n\nno examples here\n"}),
-    _c("benign-new-module", {"pkg/new.py": "Y = 2\n"}),
-    _c(
-        "plain-module-match",
-        {
-            "pkg/plain.py": "MODE = 1\nmatch MODE:\n    case 1:\n        pass\n    case other:\n        pass\n"
-        },
-    ),
-    _c(
-        "plain-module-class-getattr",
-        {"pkg/plain.py": "class C:\n    def __getattr__(self, n):\n        return 1\n"},
-    ),
-    _c("plain-module-getattr-string", {"pkg/plain.py": "NAME = '__getattr__'\n"}),
-    _c("plain-doc-txt", {"docs/g.txt": "plain\n"}),
 ]
-# documented false refusals (spec: 誤拒代價): asserted refused so the cost stays visible
 COSTS = [
     _conf(
         "literal-pytest-plugins-closure-word",
         "pytest_plugins = ['helper']\n",
         **{"helper.py": HELPER},
     ),
-    _conf(  # #2094 O2: an option string the file does not declare itself (use the dest name)
-        "fp-getoption-undeclared-long-option",
-        "import pytest\n\n\n@pytest.fixture\ndef slow(request):\n    return request.config.getoption('--runslow')\n",
-    ),
-    _conf("fp-augassign-in-early-hook", header("n = 0", "n += 1", "return str(n)")),  # #2094 O3
     _conf(
         "fp-type-checking-import-of-pytest-internal",
         "from __future__ import annotations\n\nfrom typing import TYPE_CHECKING\n\nif TYPE_CHECKING:\n    from _pytest.config import Config\n\n\ndef pytest_report_header(config: Config) -> str:\n    return 'ok'\n",

@@ -11,7 +11,12 @@ from test_candidate_doctest_attacks_2044_common import ADD, BLOCK, _gate  # noqa
 from test_candidate_doctest_attacks_2044_config import NEW_CONFIG  # noqa: E402
 from test_candidate_doctest_attacks_2044_hooks import NEW_HOOKS  # noqa: E402
 from test_candidate_doctest_attacks_2044_ini import NEW_ENTRY, NEW_INI  # noqa: E402
-from test_candidate_doctest_attacks_2044_passes import COSTS, LINK_BLOCKS, PASSES  # noqa: E402
+from test_candidate_doctest_attacks_2044_passes import (  # noqa: E402
+    CONFTEST_COSTS,
+    COSTS,
+    LINK_BLOCKS,
+    PASSES,
+)
 from test_candidate_doctest_attacks_2044_ported_a import PORT_A  # noqa: E402
 from test_candidate_doctest_attacks_2044_ported_b import PORT_B  # noqa: E402
 from test_candidate_doctest_attacks_2044_text import FAIL_CLOSED, TEXT_BLOCKS  # noqa: E402
@@ -46,7 +51,7 @@ def test_blocks(tmp_path, files):
     assert BLOCK in _gate(tmp_path, {}, {**files, **ADD})
 
 
-@pytest.mark.parametrize("files", COSTS)
+@pytest.mark.parametrize("files", COSTS + CONFTEST_COSTS)
 def test_costs(tmp_path, files):
     assert BLOCK in _gate(tmp_path, {}, {**files, **ADD})
 

@@ -2,12 +2,11 @@
 
 L  every symlink is read as the file it resolves to, under its own name; a link that does not
    resolve inside the tree fails closed (candidate_doctest_text.link_files).
-W  every dotted word of every pytest config value and addopts word that names an in-tree module
-   puts that module in the closure (candidate_doctest_signal._dotted_words), so a
-   ``filterwarnings`` / ``-W`` category module meets the conftest rules.
-O  a getter name that starts with ``-`` must be declared in the same file; early hooks hold no
-   augmented assignment (candidate_doctest_options).
-None of the three depends on the launcher detection of #2095.
+W  a pytest config value or addopts word that names an in-tree module (any key; for
+   ``filterwarnings`` the category field) fails closed (candidate_doctest_signal rule 3), so a
+   ``filterwarnings`` / ``-W`` category module is never imported unjudged.
+The getoption family (O) and judging such modules instead of refusing them moved to the closure /
+option follow-up PR of #2044 (#2094 split). None depends on the launcher detection of #2095.
 """
 # ruff: noqa: E501
 
@@ -17,14 +16,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_candidate_doctest_attacks_2044_common import (  # noqa: E402
-    ADD,
-    BLOCK,
-    _conf,
-    _gate,
-    addon,
-    header,
-)
+from test_candidate_doctest_attacks_2044_common import ADD, BLOCK, _gate  # noqa: E402
 
 NOTES_PY = '"""\n>>> import json\n"""\n'
 EDIT_PY = '"""\n>>> import sys\n>>> getattr(sys, "pa" + "th").insert(0, "pkg")\n"""\n'
@@ -118,50 +110,6 @@ WARN_PASSES = [
         "pytest.ini",
         "[pytest]\nfilterwarnings = ignore::UserWarning:pkg.other\n",
     ),
-    _w(
-        "w-benign-category-module",
-        "pytest.ini",
-        "[pytest]\nfilterwarnings = ignore::pkg.warns.W\n",
-        "pkg/warns.py",
-        "class W(Warning):\n    pass\n",
-    ),
-]
-
-# --- O: getoption aliases and in-place changes ---
-OPTION_BLOCKS = [
-    _conf(
-        "o-short-o-augassign",
-        header("v = config.getoption('-o')", "v += ['doc' + 'test_encoding=utf-7']", "return ''"),
-    ),
-    _conf("o-short-p-augassign", header("v = config.getoption('-p')", "v += ['x']", "return ''")),
-    _conf("o-short-c", header("return str(config.getoption('-c'))")),
-    _conf("o-long-rootdir", header("return str(config.getoption('--rootdir'))")),
-    _conf("o-long-override-ini", header("v = config.getoption('--override-ini')", "return ''")),
-    _conf(
-        "o-iadd-call",
-        header("import operator", "operator.iadd(config.getoption('-o'), ['x'])", "return ''"),
-    ),
-    _conf("o-getvalue", header("return str(config.getvalue('-o'))")),
-    _conf("o-name-keyword", header("return str(config.getoption(name='-o'))")),
-    _conf(
-        "o-fixture-alias",
-        "import pytest\n\n\n@pytest.fixture\ndef f(request):\n    return request.config.getoption('-o')\n",
-    ),
-    _conf(
-        "o-augassign-dest-name", header("v = config.getoption('verbose')", "v += 1", "return ''")
-    ),
-]
-OPTION_PASSES = [
-    _conf("o-fstring-dest", header("return f\"{config.getoption('verbose')}\"")),
-    _conf(
-        "o-if-dest", header("if config.getoption('runslow'):", "    return 'slow'", "return 'fast'")
-    ),
-    _conf(
-        "o-declared-long-option",
-        addon("parser.addoption('--runslow', action='store_true', default=False)")
-        + "\n\n"
-        + header("if config.getoption('--runslow'):", "    return 'slow'", "return 'fast'"),
-    ),
 ]
 
 
@@ -175,16 +123,16 @@ def test_link_passes(tmp_path, base, links):
     assert _gate(tmp_path, base, ADD, links) == ""
 
 
-@pytest.mark.parametrize("files", TEXT_BLOCKS + WARN_BLOCKS + OPTION_BLOCKS)
+@pytest.mark.parametrize("files", TEXT_BLOCKS + WARN_BLOCKS)
 def test_blocks(tmp_path, files):
     assert BLOCK in _gate(tmp_path, {}, {**files, **ADD})
 
 
-@pytest.mark.parametrize("files", WARN_PASSES + OPTION_PASSES)
+@pytest.mark.parametrize("files", WARN_PASSES)
 def test_passes(tmp_path, files):
     assert _gate(tmp_path, {}, {**files, **ADD}) == ""
 
 
-@pytest.mark.parametrize("files", WARN_BLOCKS + OPTION_BLOCKS)
+@pytest.mark.parametrize("files", WARN_BLOCKS)
 def test_blocks_are_quiet_without_stdlib_member(tmp_path, files):
     assert _gate(tmp_path, {}, {**files, "pkg/fine.py": "Y = 2\n"}) == ""

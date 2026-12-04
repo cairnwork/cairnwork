@@ -12,32 +12,33 @@ can be bound and was bypassed by the next form each round. The rules now do not 
    is read as the file it resolves to, under its own name; one that does not resolve in the tree
    fails closed.
 2. Config switches: an ``addopts`` word that holds ``doctest`` (``-p no:doctest`` aside), starts
-   with ``@`` (an argument file), a ``-p`` plugin whose file is not in the tree or breaks the
-   closure rules, a ``pytest11`` entry point (raw text, and the decoded entry-point groups of
-   pyproject.toml), a ``doctest_encoding`` that is not utf-8 or ascii, a config line break other
-   than ``\\n`` (the two ini parsers may split it differently), a committed bytecode or extension
-   module (Python may run it instead of the source read here), or a symlinked pytest input.
-3. The closure is every ``conftest.py``, every literal ``pytest_plugins`` / ``import_plugin`` /
-   ``-p`` plugin, every in-tree module named by a dotted word of ANY pytest config value or
-   addopts word (#2094: pytest imports a ``filterwarnings`` / ``-W`` category ``mod.W`` while it
-   parses its config, and a plugin may import another key's value; the gate cannot know which key
-   a pytest version or plugin reads that way, so it does not list keys; cost: a config word that
-   happens to name a module puts that module under the closure rules), every in-tree module they
-   import (absolute names matched by path suffix, relative
-   names resolved from the file, ``from a import b`` also as ``a.b``) and every ancestor
-   ``__init__.py`` of those files, followed to a fixed point. Its files are judged by the identifier
-   rules K1 and K3, the hook allowlist (candidate_doctest_names.py, candidate_doctest_hooks.py) and
-   the import-path scanner ``writes_import_path`` (subprocess, pickle, importlib and the like).
-4. Every Python file of the tree is judged by T1-T4 (same module): dunders, ``pytest_`` names
-   outside the closure, ``doctest`` and ``_pytest`` / ``pluggy`` names.
+   with ``@`` (an argument file), a ``pytest11`` entry point (raw text, and the decoded
+   entry-point groups of pyproject.toml), a ``doctest_encoding`` that is not utf-8 or ascii, a
+   config line break other than ``\\n`` (the two ini parsers may split it differently), a committed
+   bytecode or extension module (Python may run it instead of the source read here), or a
+   symlinked pytest input.
+3. Start-up code counts as a launch (fail closed): pytest imports it before it collects, and it can
+   switch doctests on. That is any ``conftest.py`` (a link included), any ``-p`` plugin, and any
+   pytest config value or ``addopts`` word that names an in-tree module: a component of the text
+   (split on ``.``, ``:``, ``=``, ``,``, ``/``, quotes, brackets and blanks) equals, case and
+   Unicode form aside, the stem of an in-tree ``.py`` file, the directory of an ``__init__.py``, or
+   the name of a symlink or gitlink (an import goes through a link under the link's own name, so a
+   link to a directory counts). Every key is read (a plugin may import any key's value); for
+   ``filterwarnings`` only the category field, the one part pytest imports. A stem that itself
+   holds a separator is matched as a substring. Judging such code instead of refusing it is left
+   to the closure / option follow-up of #2044.
+4. Every Python file of the tree is judged by T1-T4 (candidate_doctest_names.py): dunders,
+   ``pytest_`` names, ``doctest`` and ``_pytest`` / ``pluggy`` names.
 
 Fail closed: git, parse, decode, over-cap or any other error while deciding counts as enabled.
-Capability ceiling (see the other modules): library state changed by a plain method call, installed
-plugins, ``PYTEST_ADDOPTS``, code written to disk at run time, ``doctest_namespace`` objects;
-entry points in setup.py / setup.cfg built at run time (they act only once the candidate is
-installed, and installing runs the candidate's build code, which no source rule can bound); a
-plugin file matched by path suffix may be a decoy (more refusals). The cost is a refusal of a
-stdlib-named add in a repository with such code.
+Capability ceiling: library state changed by a plain method call in a module imported at
+collection, installed plugins loaded without ``-p`` (the verifier turns autoload off; a test that
+starts pytest with another environment is the launcher gate's case), ``PYTEST_ADDOPTS``, code
+written to disk at run time, ``doctest_namespace`` objects; entry points in setup.py / setup.cfg
+built at run time (they act only once the candidate is installed, and installing runs the
+candidate's build code, which no source rule can bound). The cost is a refusal of a stdlib-named
+add or change in a repository with a conftest, a ``-p`` plugin or a config word that names an
+in-tree module.
 """
 
 from __future__ import annotations
@@ -46,14 +47,13 @@ import ast
 import codecs
 import configparser
 import importlib.machinery
-import posixpath
 import re
 import shlex
 import tomllib
+import unicodedata
 from collections.abc import Iterable, Mapping
 
-from cairnwork.candidate_doctest_hooks import squash
-from cairnwork.candidate_doctest_names import closure_unsafe, loaded_plugins, tree_unsafe
+from cairnwork.candidate_doctest_names import tree_unsafe
 from cairnwork.candidate_doctest_text import (
     link_files,
     read_blobs,
@@ -61,7 +61,6 @@ from cairnwork.candidate_doctest_text import (
     text_doctests,
     tree_entries,
 )
-from cairnwork.candidate_path_write import writes_import_path
 from cairnwork.candidate_stdlib_imports import (
     _CONFIGS,
     _has_doctest_addopts,
@@ -88,7 +87,8 @@ _FAILURES = (
 )
 _SCAN_FAIL: tuple[bool, dict[str, set[str]]] = (True, {})
 _PLAIN_HEADER = re.compile(r"\[[^\[\]#;]*\]")
-_DOTTED = re.compile(r"[^\W\d]\w*(?:\.[^\W\d]\w*)*")
+_SEPARATORS = re.compile(r"[\s.:=,/\\'\"\[\]()]+")
+_NAMED_LINKS = frozenset({"120000", "160000"})  # symlinks and gitlinks
 # Files Python can import or run in place of a ``.py`` source (bytecode, extension modules).
 _COMPILED = (".pyc", ".pyo", ".pyd", ".so", *importlib.machinery.EXTENSION_SUFFIXES)
 # Line breaks other than ``\n`` that ``str.splitlines`` honours and configparser does not.
@@ -136,6 +136,10 @@ def doctest_scan(repo, commit: str, tree: dict[str, str]) -> tuple[bool, dict[st
         return _SCAN_FAIL
 
 
+def _fold(text: str) -> str:
+    return unicodedata.normalize("NFC", text).casefold()
+
+
 def _leaf(path: str) -> str:
     return path.rsplit("/", 1)[-1].casefold()
 
@@ -151,6 +155,8 @@ def _is_pytest_input(path: str) -> bool:
 
 def _scan(repo, commit: str, tree: dict[str, str]) -> tuple[bool, dict[str, set[str]]]:
     entries = tree_entries(repo, commit)
+    if any(_leaf(path) == "conftest.py" for path in entries):
+        return _SCAN_FAIL  # start-up code (module docstring 3)
     links = {path for path, (mode, _oid) in entries.items() if mode == "120000"}
     if any(_is_pytest_input(path) for path in links):
         return _SCAN_FAIL  # the gate reads link text, not the target
@@ -160,70 +166,91 @@ def _scan(repo, commit: str, tree: dict[str, str]) -> tuple[bool, dict[str, set[
     files.update(link_files(repo, entries))  # a link is read as its target, under its own name
     py = {path: raw for path, raw in files.items() if path.casefold().endswith(".py")}
     other = {path: raw for path, raw in files.items() if path not in py}
-    launched, plugins, named = _config_scan(files)
-    if launched:
+    if _config_scan(files, _module_stems(entries)):
         return _SCAN_FAIL
     text_signal, imported = text_doctests(other)
     if text_signal:
         return _SCAN_FAIL
-    trees, closure = _closure(py, tree, links, plugins, named)
-    if closure is None:
-        return _SCAN_FAIL
     for path, raw in sorted(py.items()):
-        parsed = trees.get(path) or ast.parse(raw, filename=path)
-        if tree_unsafe(parsed, path in closure):
+        if tree_unsafe(ast.parse(raw, filename=path)):
             return _SCAN_FAIL
     return False, imported
 
 
-def _config_scan(files: Mapping[str, bytes]) -> tuple[bool, set[str], set[str]]:
-    """``(launched, plugins, named)`` from pytest config, entry-point and metadata files, and
-    committed bytecode or extension modules (Python may run them instead of the source this gate
-    reads). ``named`` holds every dotted word of every pytest config value (module docstring 3)."""
-    plugins: set[str] = set()
-    named: set[str] = set()
-    launched = (True, plugins, named)
+def _config_scan(files: Mapping[str, bytes], stems: set[str]) -> bool:
+    """True when pytest config, entry-point or metadata files, or committed bytecode or extension
+    modules may switch doctests on or load start-up code (module docstring 2 and 3)."""
     for path in sorted(files):
         leaf, raw = _leaf(path), files[path]
         if leaf.endswith(_COMPILED):
-            return launched  # e.g. an unchecked-hash __pycache__/conftest.*.pyc
+            return True  # e.g. an unchecked-hash __pycache__/conftest.*.pyc
         if (
             leaf == "entry_points.txt" or leaf in _ENTRY_POINT_FILES
         ) and b"pytest11" in raw.lower():
-            return launched  # egg-info / dist-info metadata that python -m pytest loads
+            return True  # egg-info / dist-info metadata that python -m pytest loads
         if leaf == "pyproject.toml" and _toml_entry_points(raw):
-            return launched
+            return True
         if leaf not in _CONFIGS:
             continue
         text = raw.decode("utf-8").replace("\r\n", "\n")
         if any(char in text for char in _OTHER_BREAKS):
-            return launched  # iniconfig and configparser may split these lines differently
+            return True  # iniconfig and configparser may split these lines differently
         if not leaf.endswith(".toml") and _odd_header(text):
-            return launched
+            return True
         parse = _toml_pytest_options if leaf.endswith(".toml") else _ini_pytest_options
         for table in parse(text):
             addopts = table.get("addopts", "")
             words = _addopts_words(addopts)
             if _has_doctest_addopts(addopts) or _mentions_doctest(words) or _odd_encoding(table):
-                return launched
+                return True
             if any(word.startswith("@") for word in words):
-                return launched  # an argument file can hold any option
-            plugins |= _addopts_plugins(words)
-            named |= _dotted_words([*words, table])
-    return False, plugins, named
+                return True  # an argument file can hold any option
+            if _addopts_plugins(words):
+                return True  # a -p plugin runs at start-up
+            if any(_names_module(value, stems) for value in _config_texts(table)):
+                return True
+    return False
 
 
-def _dotted_words(values: list) -> set[str]:
-    """Every dotted identifier in the strings of ``values`` (lists and tables walked)."""
-    found: set[str] = set()
-    while values:
-        value = values.pop()
-        if isinstance(value, (list, tuple)):
-            values.extend(value)
-        elif isinstance(value, dict):
-            values.extend(value.values())
+def _module_stems(entries: Mapping[str, tuple[str, str]]) -> set[str]:
+    """Folded names an import may reach in the tree (module docstring 3)."""
+    stems: set[str] = set()
+    for path, (mode, _oid) in entries.items():
+        parts = path.split("/")
+        leaf = parts[-1]
+        if leaf.casefold().endswith(".py"):
+            stem = leaf[:-3]
+            if stem.casefold() == "__init__":
+                stem = parts[-2] if len(parts) > 1 else ""
+            stems.add(_fold(stem))
+        elif mode in _NAMED_LINKS:
+            stems.add(_fold(leaf))
+    stems.discard("")
+    return stems
+
+
+def _names_module(text: str, stems: set[str]) -> bool:
+    folded = _fold(text)
+    if not stems.isdisjoint(_SEPARATORS.split(folded)):
+        return True
+    return any(_SEPARATORS.search(stem) and stem in folded for stem in stems)
+
+
+def _config_texts(table: Mapping) -> list[str]:
+    """Every string of a pytest config table (nested tables and lists walked); a ``filterwarnings``
+    entry gives only its category field, the third ``:`` field (module docstring 3)."""
+    found: list[str] = []
+    pending: list[tuple[str, object]] = list(table.items())
+    while pending:
+        key, value = pending.pop()
+        if isinstance(value, dict):
+            pending.extend(value.items())
+        elif isinstance(value, (list, tuple)):
+            pending.extend((key, item) for item in value)
+        elif key == "filterwarnings":
+            found += [(line.split(":") + ["", "", ""])[2] for line in str(value).split("\n")]
         else:
-            found.update(_DOTTED.findall(str(value)))
+            found.append(str(value))
     return found
 
 
@@ -250,12 +277,17 @@ def _addopts_words(addopts: object) -> list[str]:
     return [str(w) for w in addopts] if isinstance(addopts, list) else shlex.split(str(addopts))
 
 
+def _squash(text: str) -> str:
+    """Case-folded ``text`` without ``-`` and ``_``: how argparse spellings of one name compare."""
+    return text.casefold().replace("-", "").replace("_", "")
+
+
 def _mentions_doctest(words: list[str]) -> bool:
-    """Any addopts word that holds ``doctest`` once case and ``-``/``_`` are ignored (a computed
-    conftest option can be switched on by any spelling argparse accepts). Only the plugin-disable
-    spellings ``-p no:doctest`` and ``-pno:doctest`` are allowed."""
+    """Any addopts word that holds ``doctest`` once case and ``-``/``_`` are ignored (an option
+    can be switched on by any spelling argparse accepts). Only the plugin-disable spellings
+    ``-p no:doctest`` and ``-pno:doctest`` are allowed."""
     for index, word in enumerate(words):
-        if "doctest" not in squash(word):
+        if "doctest" not in _squash(word):
             continue
         previous = words[index - 1] if index else ""
         if word in ("no:doctest", "-pno:doctest") and (word != "no:doctest" or previous == "-p"):
@@ -288,97 +320,3 @@ def _odd_encoding(table: dict) -> bool:
     except LookupError:
         return True
     return name not in ("utf-8", "ascii")
-
-
-def _suffix_index(tree: Mapping[str, str]) -> dict[str, list[str]]:
-    """Every path suffix that starts at a directory boundary, with the paths that end in it."""
-    index: dict[str, list[str]] = {}
-    for path in sorted(tree):
-        parts = path.split("/")
-        for start in range(len(parts)):
-            index.setdefault("/".join(parts[start:]), []).append(path)
-    return index
-
-
-def _module_files(index: Mapping[str, list[str]], name: str, prefixes: bool = False) -> list[str]:
-    """In-tree files a dotted module name may be: ``a/b.py`` and ``a/b/__init__.py`` by path
-    suffix, also for every dotted prefix of ``name`` when ``prefixes`` is set."""
-    parts = name.split(".")
-    found: list[str] = []
-    for end in range(1, len(parts) + 1) if prefixes else [len(parts)]:
-        stem = "/".join(parts[:end])
-        found += index.get(f"{stem}.py", []) + index.get(f"{stem}/__init__.py", [])
-    return found
-
-
-def _imported_files(
-    parsed: ast.Module, path: str, index: Mapping[str, list[str]], tree
-) -> list[str]:
-    """In-tree modules a closure file imports, by the suffix rule or from its own directory."""
-    found: list[str] = []
-    for node in ast.walk(parsed):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                found += _module_files(index, alias.name, prefixes=True)
-        elif isinstance(node, ast.ImportFrom) and node.level:
-            base = path.rpartition("/")[0]
-            for _ in range(node.level - 1):
-                base = base.rpartition("/")[0]
-            root = posixpath.join(base, *(node.module or "").split(".")) if node.module else base
-            for stem in [root, *(posixpath.join(root, a.name) for a in node.names)]:
-                found += [
-                    p for p in (f"{stem}.py", posixpath.join(stem, "__init__.py")) if p in tree
-                ]
-        elif isinstance(node, ast.ImportFrom):
-            module = node.module or ""
-            found += _module_files(index, module, prefixes=True)
-            for alias in node.names:
-                found += _module_files(index, f"{module}.{alias.name}", prefixes=False)
-    return found
-
-
-def _package_markers(path: str, tree: Mapping[str, str]) -> list[str]:
-    """The ``__init__.py`` of every ancestor directory of ``path``, the root included."""
-    dirs = path.split("/")[:-1]
-    markers = (posixpath.join(*dirs[:end], "__init__.py") for end in range(len(dirs) + 1))
-    return [marker for marker in markers if marker in tree]
-
-
-def _closure(
-    py: Mapping[str, bytes],
-    tree: Mapping[str, str],
-    links: set[str],
-    plugins: set[str],
-    named: set[str],
-) -> tuple[dict[str, ast.Module], set[str] | None]:
-    """The parsed closure files and their paths, or ``(…, None)`` when one breaks a rule, cannot be
-    read or is a symlink, or a plugin it names has no file in the tree (installed plugin). A
-    config word in ``named`` that is no in-tree module adds nothing (builtin or installed name)."""
-    index = _suffix_index(tree)
-    pending = [path for path in sorted(py) if _leaf(path) == "conftest.py"]
-    for name in sorted(named):
-        pending.extend(_module_files(index, name, prefixes=True))
-    for name in sorted(plugins):
-        files = _module_files(index, name)
-        if not files:
-            return {}, None
-        pending.extend(files)
-    trees: dict[str, ast.Module] = {}
-    while pending:
-        path = pending.pop()
-        if path in trees:
-            continue
-        if path in links or path not in py:
-            return trees, None
-        parsed = trees[path] = ast.parse(py[path], filename=path)
-        loaded = loaded_plugins(parsed)
-        if closure_unsafe(parsed) or loaded is None or writes_import_path(py[path]):
-            return trees, None
-        for name in loaded:
-            files = _module_files(index, name)
-            if not files:
-                return trees, None  # installed or computed plugin: its source cannot be seen
-            pending.extend(files)
-        pending.extend(_imported_files(parsed, path, index, tree))
-        pending.extend(_package_markers(path, tree))
-    return trees, set(trees)
