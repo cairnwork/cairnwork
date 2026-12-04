@@ -47,6 +47,7 @@ def provided_names(repo, commit: str) -> Provided:
     except _UNREADABLE:
         return Provided(frozenset(), True)
     for path in sorted(read.files.keys() | links):
+        read.open |= posixpath.basename(path.casefold()) in {"tox.ini", "tox.toml"}  # next step
         if (reader := _reader(path)) is not None and path in links:
             read.open = True  # the target is not read here
         elif reader is not None:
@@ -146,6 +147,7 @@ def _pyproject(read: _Read, text: str, here: str) -> None:
     doc = tomllib.loads(text)
     project, poetry = doc.get("project", {}), doc.get("tool", {}).get("poetry", {})
     read.own.update((project.get("name", ""), poetry.get("name", "")))
+    read.open |= "tox" in doc.get("tool", {})  # tox deps: read by the stacked step
     if {"dependencies", "optional-dependencies"} & set(_as(project.get("dynamic", []), list)):
         read.open = True  # the build backend computes them at install time
     lists = [project.get("dependencies", []), *project.get("optional-dependencies", {}).values()]
@@ -164,6 +166,7 @@ def _setup_cfg(read: _Read, text: str, here: str) -> None:
     parser = configparser.RawConfigParser(strict=False, interpolation=None)
     parser.read_string(text)
     read.own.add(parser.get("metadata", "name", fallback=""))
+    read.open |= parser.has_section("tox:tox")  # tox deps: read by the stacked step
     values = [parser.get("options", "install_requires", fallback="")]
     if parser.has_section("options.extras_require"):
         values += [value for _, value in parser.items("options.extras_require")]
