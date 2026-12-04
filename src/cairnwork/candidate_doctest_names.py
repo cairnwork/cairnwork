@@ -25,7 +25,8 @@ T1  (every ``.py``) A dunder identifier is allowed only as a load of ``__name__`
 T2  (every ``.py`` that is not a closure file) No ``pytest_`` identifier.
 T3  (every ``.py``) No identifier that holds ``doctest``. T4 No ``_pytest*`` or ``pluggy`` name.
 
-The hook allowlist for the report-only hooks themselves is candidate_doctest_hooks.py (G1-G5).
+The hook allowlist for the report-only hooks themselves is candidate_doctest_hooks.py (G1-G5);
+option-string aliases and in-place changes in early hooks are candidate_doctest_options.py (O1-O3).
 
 Capability ceiling: a library state change made by an ordinary method call that writes no
 attribute and names nothing above (``codecs.register``, ``warnings.filterwarnings``); installed
@@ -44,6 +45,7 @@ import unicodedata
 from collections.abc import Iterator
 
 from cairnwork.candidate_doctest_hooks import PLAIN_ACTIONS, reserved, unsafe_hook_use
+from cairnwork.candidate_doctest_options import option_alias_unsafe
 from cairnwork.sys_path_names import DYNAMIC_ATTRS, DYNAMIC_NAMES
 
 # Hooks that only report or run tests; any other pytest_* hook may change what is collected.
@@ -188,7 +190,7 @@ def closure_unsafe(tree: ast.Module) -> bool:
     for ident, _node, _field in identifiers(tree):
         if ident.startswith(_CLOSURE_PREFIXES) or ident in _CLOSURE_WORDS:
             return True
-    return unsafe_hook_use(tree)
+    return unsafe_hook_use(tree) or option_alias_unsafe(tree)
 
 
 def _plain_option_read(node: ast.Attribute, parents: dict) -> bool:

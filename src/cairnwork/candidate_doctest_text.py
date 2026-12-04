@@ -1,12 +1,22 @@
 """Text doctests are judged by their content, not by whether pytest would collect them (#2044).
 
-Every file of the commit tree that is not Python and holds ``>>>`` is read as text: decoded as
+Every file of the commit tree that is not Python and holds ``>>>`` is read as text. A symlink is
+read too, as the bytes of the file it resolves to, under its own name (``link_files``): pytest
+opens a path through its links and picks the doctest reader by the link's own name, so a rule that
+skips links misses every link, whatever its suffix, chain length or target type. Decoded as
 UTF-8 (a file that does not decode is skipped), ``\\r\\n`` and ``\\r`` turned into ``\\n``, and its
 examples taken by ``doctest.DocTestParser`` (a parse error counts as a doctest signal). Each example
 that compiles in ``single`` mode to an AST (nothing is run) is kept; the kept sources of one file
 are joined, and the file is a signal when the joined text does not parse or
-``writes_import_path`` finds an import-path write. The bare imports of the examples are returned per
+``writes_import_path`` finds an import-path write, or an example names a reflection builtin or
+attribute (``DYNAMIC_NAMES`` / ``DYNAMIC_ATTRS``: ``getattr``, ``exec``, ``__dict__`` ...), which
+builds at run time the words that scanner reads. The bare imports of the examples are returned per
 file so the caller can refuse an added file named like an imported module.
+
+Links (#2094 round 1): a link is followed one path component at a time, as the kernel does, up to
+40 hops. One that ends at an in-tree directory adds nothing (its files are read under their own
+paths); one that is absolute, leaves the tree, dangles, loops or ends at a gitlink raises
+``ValueError`` and the caller counts it as a launch (false refusal: a repository with such a link).
 
 Failure: a blob that cannot be read, or is over the read cap, raises ``GitCommandError``; the caller
 counts that as a doctest launch. Capability ceiling: it is the scanner's own: code written to disk
@@ -19,12 +29,17 @@ import ast
 import doctest
 from collections.abc import Iterable, Mapping
 
+from cairnwork.candidate_doctest_names import identifiers
 from cairnwork.candidate_path_write import writes_import_path
 from cairnwork.candidate_shadow import _read_source_blobs, _source_batches
 from cairnwork.git_read_cap import read_git_bytes
+from cairnwork.sys_path_names import DYNAMIC_ATTRS, DYNAMIC_NAMES
 from cairnwork.test_commit_paths import _keys
 
 _REGULAR = frozenset({"100644", "100755"})
+_LINK = "120000"
+_HOPS = 40
+_REFLECTION = DYNAMIC_NAMES | DYNAMIC_ATTRS
 
 
 def tree_entries(repo, commit: str) -> dict[str, tuple[str, str]]:
@@ -52,6 +67,63 @@ def read_blobs(repo, oids: Iterable[str]) -> dict[str, bytes]:
     return blobs
 
 
+def link_files(repo, entries: Mapping[str, tuple[str, str]]) -> dict[str, bytes]:
+    """``link path -> bytes`` of the regular file each symlink of the tree resolves to; a link to an
+    in-tree directory is left out. Raises ``ValueError`` for a link that does not resolve inside
+    the tree (module docstring)."""
+    links = {path: oid for path, (mode, oid) in entries.items() if mode == _LINK}
+    if not links:
+        return {}
+    texts = read_blobs(repo, links.values())
+    targets = {path: texts[oid].decode("utf-8", "surrogateescape") for path, oid in links.items()}
+    dirs = {
+        "/".join(parts[:end])
+        for parts in (path.split("/") for path in entries)
+        for end in range(1, len(parts))
+    }
+    found: dict[str, str] = {}
+    for path in sorted(links):
+        oid = _resolve(path, targets, entries, dirs)
+        if oid is not None:
+            found[path] = oid
+    blobs = read_blobs(repo, found.values())
+    return {path: blobs[oid] for path, oid in found.items()}
+
+
+def _resolve(path: str, targets: Mapping[str, str], entries: Mapping, dirs: set[str]) -> str | None:
+    """The blob oid ``path`` resolves to, None for an in-tree directory; ValueError otherwise."""
+    pending, done, hops = path.split("/"), [], 0
+    while pending:
+        part = pending.pop(0)
+        if part in ("", "."):
+            continue
+        if part == "..":
+            if not done:
+                raise ValueError(f"{path!r}: symlink leaves the tree")
+            done.pop()
+            continue
+        here = "/".join([*done, part])
+        if here not in targets:
+            done.append(part)
+            continue
+        hops += 1
+        target = targets[here]
+        if hops > _HOPS or target.startswith("/"):
+            raise ValueError(f"{path!r}: symlink loops or is absolute")
+        pending = target.split("/") + pending
+    whole = "/".join(done)
+    if not whole or whole in dirs:
+        return None
+    mode, oid = entries.get(whole, ("", ""))
+    if mode not in _REGULAR:
+        raise ValueError(f"{path!r}: symlink does not end at a file in the tree")
+    return oid
+
+
+def _reflects(node: ast.AST) -> bool:
+    return any(ident in _REFLECTION for ident, _node, _field in identifiers(node))
+
+
 def _bare_imports(node: ast.AST) -> set[str]:
     names: set[str] = set()
     for child in ast.walk(node):
@@ -71,6 +143,8 @@ def _examples(path: str, text: str) -> tuple[list[str], set[str]]:
             parsed = compile(example.source, path, "single", flags=ast.PyCF_ONLY_AST)
         except (SyntaxError, ValueError):
             continue  # pytest would fail this example, not run it
+        if _reflects(parsed):
+            raise ValueError(f"{path!r}: a doctest example uses reflection")
         sources.append(example.source)
         names |= _bare_imports(parsed)
     return sources, names

@@ -72,7 +72,7 @@ PASSES = [
     _conf("fixtures-only", "import pytest\n\n\n@pytest.fixture\ndef x():\n    return 1\n"),
     _conf(
         "fixture-request-getoption",
-        "import pytest\n\n\n@pytest.fixture\ndef slow(request):\n    return request.config.getoption('--runslow')\n",
+        "import pytest\n\n\n@pytest.fixture\ndef slow(request):\n    return request.config.getoption('runslow')\n",
     ),
     _conf(
         "fixture-reads-doc",
@@ -113,11 +113,11 @@ PASSES = [
     _conf("report-getoption-value", header("return str(config.getoption('verbose'))")),
     _conf(
         "report-getoption-if",
-        header("if config.getoption('--runslow'):", "    return 'slow'", "return 'fast'"),
+        header("if config.getoption('runslow'):", "    return 'slow'", "return 'fast'"),
     ),
     _conf(
         "report-getoption-fstring",
-        header("value = config.getoption('--env')", "return f'env: {value}'"),
+        header("value = config.getoption('env')", "return f'env: {value}'"),
     ),
     _conf("report-rootpath", header("return f'root: {config.rootpath}'")),
     _conf("report-option-read", header("return str(config.option.verbose)")),
@@ -244,6 +244,11 @@ COSTS = [
         "pytest_plugins = ['helper']\n",
         **{"helper.py": HELPER},
     ),
+    _conf(  # #2094 O2: an option string the file does not declare itself (use the dest name)
+        "fp-getoption-undeclared-long-option",
+        "import pytest\n\n\n@pytest.fixture\ndef slow(request):\n    return request.config.getoption('--runslow')\n",
+    ),
+    _conf("fp-augassign-in-early-hook", header("n = 0", "n += 1", "return str(n)")),  # #2094 O3
     _conf(
         "fp-type-checking-import-of-pytest-internal",
         "from __future__ import annotations\n\nfrom typing import TYPE_CHECKING\n\nif TYPE_CHECKING:\n    from _pytest.config import Config\n\n\ndef pytest_report_header(config: Config) -> str:\n    return 'ok'\n",

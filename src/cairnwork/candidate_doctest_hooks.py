@@ -13,7 +13,8 @@ G1  The parameters of ``pytest_addoption`` and ``pytest_report_header`` (and a g
     ``T.option`` or ``T.rootpath`` (also ``rootdir``, ``inipath``, ``inifile``), with literal
     arguments. A name used as an option name, dest, ini name or ``getoption`` name must not hold
     ``doctest`` and must not be a dest of a built-in option that changes configuration or a
-    built-in ini name that decides what is collected (``python_files``, ``testpaths``, ...). The
+    built-in ini name that decides what is collected (``python_files``, ``testpaths``, ...); an
+    option string (``-o``) is resolved by candidate_doctest_options.py (O1-O3). The
     value of ``getoption(...)`` may be read, not called, indexed, spread or given an attribute
     (so no ``.append``). Storing to a parameter, ``global`` and ``nonlocal`` are refused.
 G2  On any receiver, a call of an option-machinery method (``addoption``, ``getoption``,
