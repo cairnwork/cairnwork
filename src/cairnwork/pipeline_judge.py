@@ -46,6 +46,7 @@ from cairnwork.node_ids import unmatched_note, without_case
 from cairnwork.p2p import P2PPlan, run_plan
 from cairnwork.pytest_config import PytestConfigError, gate_import_paths, test_file_rule
 from cairnwork.reasons import explain, verdict_reason
+from cairnwork.runtime_source import recording, refusal
 from cairnwork.seed_detail import seed_sensitive_detail
 from cairnwork.skip_evidence import raise_for_env_skips
 from cairnwork.verifier_account import VerifierAccountError
@@ -243,8 +244,7 @@ def judge_candidate(
     """Verify result.candidate_commit and have Core notarise it (sets verified, reason, logs);
     shared by worker and ``verify_candidate``. Verify only: ``binding`` (#229), ``unless_passed``
     (#259, raised before Core if a verifier failed), ``control`` (#962 2b), ``env_skip_downgrade``
-    (#1151). Core is not asked when a new test is in no run's record (#697); #1065 sys.path
-    refusal runs first."""
+    (#1151). Core is not asked when a new test is in no run's record (#697); #1065 first."""
     _refuse_candidate_sys_path(task, result)
     judged = result.candidate_commit
     task_id = result.task_id
@@ -270,8 +270,9 @@ def judge_candidate(
     if unless_passed is not None and not all(run.observation.passed for run in runs):
         raise unless_passed
     missing = _not_run_here(task, verified_by, test_files)
-    if refusal := _not_run_refusal(missing, test_files, verified_by, (*runs, *checks)):
-        result.reason = refusal  # #697, #1034: Core is not asked
+    stop = _not_run_refusal(missing, test_files, verified_by, (*runs, *checks))
+    if stop := refusal(stop, runs, task, judged, test_files, result):
+        result.reason = stop  # #697, #1034, runtime_source: Core is not asked
         return
     raise_for_env_skips(runs, task, judged, test_files, checks, env_skip_downgrade, (ctx, specs))
     # Core's ALLOW is whole-contract; only the test commit's files can be deleted (producer check)
@@ -308,6 +309,7 @@ def judge_candidate(
 
 def _candidate_runs(task, ctx, judged, specs, result):
     first = run_verifiers if task.blackbox is None else partial(after_candidate_ran, run_verifiers)
+    specs = recording(specs)  # runtime_source.py: the recorder on, owner runs only
     return busy_once_more(first, ctx, judged, specs, f"{result.attempt_id}-v", label_candidate=True)
 
 
@@ -332,11 +334,9 @@ def _not_run_here(task, runs, test_files) -> list[str]:
 
 
 def _not_run_refusal(missing, test_files, verified_by, judged) -> str:
-    """When every run and check in ``judged`` passed, the refusal for a test no run collected:
-    a new test missing from every verifier's record (#697: a whole-file target passes on another
-    test of that file), or a test the base run of a verifier ran (any outcome) that the
-    candidate's run of it did not (#1034: e.g. dropped by collection-time project code the
-    candidate changed). "" otherwise."""
+    """When all of ``judged`` passed, the refusal for a test no run collected: a new test in no
+    verifier's record (#697), or one the base run ran that the candidate's run did not (#1034,
+    e.g. dropped by collection-time code the candidate changed). "" otherwise."""
     if not all(item.observation.passed for item in judged):
         return ""
     if missing:
