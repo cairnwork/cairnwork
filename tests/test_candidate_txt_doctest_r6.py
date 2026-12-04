@@ -78,9 +78,11 @@ MUST_BLOCK = {
     ),
     "P5-mac-arabic-conftest": lambda: _conf_enc("mac_arabic", P.encode("mac_arabic")),
     "P5-mac-farsi-conftest": lambda: _conf_enc("mac_farsi", P.encode("mac_farsi")),
-    # P6 (pins m31, m30): encoding named only in a conftest; the file reads only in utf-16-le
-    "P6-conftest-only-encoding-utf16le-only-doc": lambda: _conf_enc(
-        "utf-16-le", P.encode("utf-16-le")
+    # P6 (pins m31, m30): encoding named only in a conftest; the utf-8 view is harmless and the
+    # utf-16-be view holds the sys.path doctest, so only the pinned path (scan every reading
+    # encoding) refuses it
+    "P6-conftest-only-encoding-polyglot-utf16be": lambda: _conf_enc(
+        "utf-16-be", b">>> 1\n" + EVIL.encode("utf-16-be")
     ),
     # m17 pin: two nested configs name differing encodings; the candidate doc is md
     "M17-pin-nested-differing-encodings-md": lambda: _check(

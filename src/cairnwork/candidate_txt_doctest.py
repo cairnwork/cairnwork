@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import doctest
 import encodings
 import fnmatch
@@ -78,8 +79,22 @@ def _stdlib_codec_names() -> tuple[str, ...]:
     return tuple(sorted(names))
 
 
+def _is_text_codec(name: str) -> bool:
+    """True for a stdlib codec whose decode returns text (not a byte-to-byte codec, not unknown)."""
+    try:
+        return bool(codecs.lookup(name)._is_text_encoding)
+    except LookupError:
+        return False
+
+
 # Every text codec pytest may be told to read a doctest file in (not a finite list).
-_PROBE_ENCODINGS = tuple(dict.fromkeys((*_PROBE_HEAD, *_stdlib_codec_names())))
+_PROBE_ENCODINGS = tuple(
+    dict.fromkeys(name for name in (*_PROBE_HEAD, *_stdlib_codec_names()) if _is_text_codec(name))
+)
+# Code pytest loads that may register a codec: a conftest, or a module a config names. A plugin
+# module that also names an encoding (doctest_encoding, _inicache) is refused for the same reason.
+_CODEC_MARKS = (b"codecs.register",)
+_PLUGIN_MARKS = (b"codecs.register", b"doctest_encoding", b"_inicache")
 # A `>>>` prompt in a wide encoding, for a file that no probe above reads examples from.
 _WIDE_PROMPTS = tuple(
     ">>>".encode(enc) for enc in ("utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be")
@@ -110,11 +125,16 @@ def collected_text_paths(repo: Path, commit: str, paths: list[str]) -> dict[str,
     pinned = fallback or encoding != _DEFAULT_ENCODING or _names_encoding(surface)
     exact = globs - {_FAIL_CLOSED_GLOB}
     collected: dict[str, tuple[str, ...]] = {}
+    loads_codec = _loads_codec(repo, commit, modes, surface)
     for path in paths:
         if path.endswith(".py") or not _collected(path, globs):
             continue
         if modes.get(path) == _SYMLINK_MODE:
             raise ValueError(f"{commit}:{path} is a symlink that pytest may collect as a doctest")
+        if pinned and not _is_text_codec(encoding):
+            raise ValueError(f"doctest encoding {encoding!r} is not a stdlib text codec")
+        if loads_codec:
+            raise ValueError(f"{commit}:{path} may be read in a codec the commit registers")
         found = _example_encodings(repo, commit, path, encoding)
         if not _collected(path, exact) and not found:
             continue  # only the fail-closed `*` reaches it, and it holds nothing doctest runs
@@ -139,11 +159,19 @@ def _example_encodings(repo: Path, commit: str, path: str, encoding: str) -> lis
     except GitCommandError:
         return [encoding]
     found: list[str] = []
+    seen_text: set[str] = set()
     seen: set[bytes] = set()
     for candidate in dict.fromkeys((encoding, *_PROBE_ENCODINGS)):
         try:
-            source = doctest_source(raw, candidate)
-        except (ValueError, UnicodeError):
+            text = _decode(raw, candidate)
+        except ValueError:
+            continue
+        if text in seen_text:
+            continue  # the same text holds the same examples: parse it once
+        seen_text.add(text)
+        try:
+            source = _source_of_text(text)
+        except ValueError:
             continue
         if source and source not in seen:
             seen.add(source)
@@ -181,6 +209,26 @@ def _changes_collection_code(paths: list[str], surface: list[bytes]) -> bool:
             stem = path.rsplit("/", 1)[-1][: -len(".py")].casefold().encode()
             if stem and stem in text:
                 return True
+    return False
+
+
+def _loads_codec(repo: Path, commit: str, modes: dict[str, str], surface: list[bytes]) -> bool:
+    """True when a conftest registers a codec, or a module a config names registers one or names
+    an encoding. Such a codec may be the one pytest reads doctests in, which no probe sees."""
+    text = b"\n".join(surface).lower()
+    for path, mode in modes.items():
+        name = path.rsplit("/", 1)[-1].casefold()
+        if not name.endswith(".py") or mode == _SYMLINK_MODE:
+            continue
+        if name == "conftest.py":
+            marks = _CODEC_MARKS
+        elif name[: -len(".py")].encode() in text:
+            marks = _PLUGIN_MARKS
+        else:
+            continue
+        data = read_git_bytes(repo, "cat-file", "blob", f"{commit}:{path}").lower()
+        if any(mark in data for mark in marks):
+            return True
     return False
 
 
@@ -316,11 +364,22 @@ def _collected(path: str, globs: set[str]) -> bool:
 def doctest_source(raw: bytes, encoding: str = _DEFAULT_ENCODING) -> bytes:
     """Source of the examples doctest itself runs. The text is read as pytest reads it (universal
     newlines), and examples come from the stdlib parser, so \\x0c, \\x85 and similar characters
-    never split a line. Malformed examples raise ValueError (fail closed)."""
+    never split a line. Malformed examples and non-text or unknown encodings raise ValueError."""
+    return _source_of_text(_decode(raw, encoding))
+
+
+def _decode(raw: bytes, encoding: str) -> str:
+    """The blob as text. A byte-to-byte or unknown codec raises ValueError, never a TypeError."""
     try:
         text = raw.decode(encoding)
     except LookupError as exc:
         raise ValueError(f"unknown doctest encoding {encoding!r}") from exc
+    if not isinstance(text, str):
+        raise ValueError(f"{encoding!r} is not a text encoding")
+    return text
+
+
+def _source_of_text(text: str) -> bytes:
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     examples = doctest.DocTestParser().get_examples(text)
     return "".join(example.source for example in examples).encode("utf-8")
