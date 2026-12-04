@@ -18,7 +18,10 @@ def _record(root: Path, *, shadow: bool, helper: bool) -> CollectedRecord:
     test = str(root / "tests" / "test_r.py")
     calc = str(root / "lib" / "calc.py")
     loaded = [("test_r", test), ("calc", calc)]
-    imports = [(test, ("calc",)), (calc, ("colorsys",) if shadow else ("helper",))]
+    imports: list[tuple[str, tuple[str, ...]]] = [
+        (test, ("calc",)),
+        (calc, ("colorsys",) if shadow else ("helper",)),
+    ]
     if shadow:
         color = str(root / "lib" / "colorsys.py")
         loaded.append(("colorsys", color))
