@@ -12,7 +12,7 @@ import ast
 import posixpath
 from typing import Protocol
 
-from cairnwork.candidate_pytest_shapes import import_aliases, qualname
+from cairnwork.candidate_call_shapes import import_aliases, qualname
 from cairnwork.candidate_shadow import _read_source_blobs, _source_batches
 
 _FILE = "/@"  # stands for the repository root while a ``__file__`` path is evaluated
