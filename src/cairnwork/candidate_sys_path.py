@@ -74,7 +74,8 @@ _REDIRECT, _MACHINERY, _RUNTIME = "redirect", "machinery", "runtime-shadow"
 # A working-directory change moves the empty sys.path entry, so it is a path redirect (#2053):
 # os.chdir, os.fchdir, contextlib.chdir, monkeypatch.chdir, ``from os import chdir``. Like any
 # redirect it is refused only when a changed file can shadow an imported module.
-_CHDIR_WORD = b"chdir"
+_CHDIR_WORDS = ("chdir", "as_cwd")
+_STRING_PREFIX = re.compile(r"[A-Za-z]*")
 # NFKC folds identifiers, so fullwidth or math-letter spellings are the same call (#2053).
 # Fail closed: a signalling file counts as a pure redirect only if no new or changed statement
 # names one of these (unparsed source, so string-built machinery names still fall here).
@@ -286,23 +287,47 @@ def _path_signal(
 
 
 def _chdir_uses(data: bytes) -> int:
-    """Count code names that spell chdir after NFKC folding; comments and strings do not count.
-    Source that does not tokenize falls back to counting the raw word (fail closed)."""
+    """Count code names that spell a working-directory change (chdir, as_cwd) after NFKC folding.
+    Comments and plain strings do not count; f-string expressions do (on Python 3.11 tokenize
+    returns an f-string as one STRING token, so its expressions are parsed here). Source that
+    does not tokenize falls back to counting the words in the whole text (fail closed)."""
     text = data.decode("utf-8", "replace")
     try:
-        names = [
-            t.string
-            for t in tokenize.generate_tokens(io.StringIO(text).readline)
-            if t.type == tokenize.NAME
-        ]
+        tokens = list(tokenize.generate_tokens(io.StringIO(text).readline))
     except (tokenize.TokenError, SyntaxError, IndentationError):
-        return text.count("chdir") + unicodedata.normalize("NFKC", text).count("chdir")
-    return sum(_CHDIR_WORD.decode() in unicodedata.normalize("NFKC", n) for n in names)
+        return _word_count(text)
+    names: list[str] = []
+    for tok in tokens:
+        if tok.type == tokenize.NAME:
+            names.append(tok.string)
+        elif tok.type == tokenize.STRING and _is_fstring(tok.string):
+            names.extend(_fstring_names(tok.string))
+    return sum(_word_count(name) for name in names)
 
 
-def _chdir_added(old: bytes | None, data: bytes) -> bool:
-    """True when the candidate uses chdir more often than the base blob (a new file: any use)."""
-    return _chdir_uses(data) > (0 if old is None else _chdir_uses(old))
+def _word_count(text: str) -> int:
+    folded = unicodedata.normalize("NFKC", text)
+    return sum(folded.count(word) for word in _CHDIR_WORDS)
+
+
+def _is_fstring(literal: str) -> bool:
+    return "f" in _STRING_PREFIX.match(literal).group().lower()
+
+
+def _fstring_names(literal: str) -> list[str]:
+    """Identifiers used inside an f-string's expressions (literal text is not code). An
+    f-string that cannot be parsed is returned whole, so its words still count."""
+    try:
+        tree = ast.parse(literal, mode="eval")
+    except (SyntaxError, ValueError, MemoryError, RecursionError):
+        return [literal]
+    names: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name):
+            names.append(node.id)
+        elif isinstance(node, ast.Attribute):
+            names.append(node.attr)
+    return names
 
 
 def _blob_signal(
@@ -337,7 +362,7 @@ def _blob_signal(
         raise
     if alias:
         return _MACHINERY
-    if not signal and _chdir_added(old, data):
+    if not signal and _chdir_uses(data):  # base blob is no exemption (r3)
         signal = True
     if not signal:  # a frozen file stays frozen even when the candidate text loses its signal
         return _RUNTIME if frozen_search_path_change(old, data) else ""

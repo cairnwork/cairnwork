@@ -170,11 +170,6 @@ NOT_ADDED = [
         None,
         id="docstring-mentions-chdir",
     ),
-    pytest.param(
-        {"tests/test_c.py": _HAS_CHDIR.replace("return 1", "return 2")},
-        {"tests/test_c.py": _HAS_CHDIR},
-        id="base-already-chdir-other-line-edited",
-    ),
 ]
 STILL_ADDED = [
     pytest.param(
@@ -199,3 +194,131 @@ def test_chdir_not_added_by_candidate_passes(repo, files, base_extra):
 def test_chdir_added_over_base_is_refused(repo, files, base_extra):
     with pytest.raises(CandidateRejected):
         _run(repo, files, base_extra=base_extra)
+
+
+# r3 (#2053, Codex r2 / Claude REJECT at 8259e058): a base that already calls chdir is no
+# exemption. Every shape below was refused at 41d18d48 and passed at 8259e058. Pinned as must-block.
+_BASE_CHDIR = "import os\n\ndef test_x(tmp_path):\n    os.chdir(tmp_path)\n"
+MUST_BLOCK_R3 = [
+    pytest.param(
+        {"tests/test_c.py": _BASE_CHDIR.replace("tmp_path", "'deep'")},
+        {"tests/test_c.py": _BASE_CHDIR},
+        id="r3-os-chdir-retargeted-to-shadow",
+    ),
+    pytest.param(
+        {
+            "tests/test_c.py": ("def test_x(monkeypatch):\n    monkeypatch.chdir('deep')\n"),
+        },
+        {
+            "tests/test_c.py": (
+                "def test_x(monkeypatch, tmp_path):\n    monkeypatch.chdir(tmp_path)\n"
+            ),
+        },
+        id="r3-monkeypatch-chdir-retargeted",
+    ),
+    pytest.param(
+        {
+            "tests/test_c.py": (
+                "import os\n\ndef test_a(tmp_path):\n    os.chdir(tmp_path)\n\n"
+                "def test_b():\n    os.chdir('deep')\n"
+            ),
+        },
+        {
+            "tests/test_c.py": (
+                "import os\n\ndef test_a(tmp_path):\n    os.chdir(tmp_path)\n\n"
+                "def test_b(tmp_path):\n    os.chdir(tmp_path)\n"
+            ),
+        },
+        id="r3-delete-one-chdir-add-another",
+    ),
+    pytest.param(
+        {
+            "tests/test_c.py": ("from os import chdir as cd\n\ndef test_x():\n    cd('deep')\n"),
+        },
+        {"tests/test_c.py": "from os import chdir as cd\n\ndef test_x():\n    pass\n"},
+        id="r3-base-alias-new-call",
+    ),
+    pytest.param(
+        {"tests/test_c.py": "import os\n\ndef test_x():\n    if True:\n        os.chdir('deep')\n"},
+        {
+            "tests/test_c.py": (
+                "import os\n\ndef test_x():\n    if False:\n        os.chdir('deep')\n"
+            )
+        },
+        id="r3-dead-code-made-live",
+    ),
+    pytest.param(
+        {
+            "tests/test_c.py": _BASE_CHDIR.replace("os.chdir", "os.\uff43hdir").replace(
+                "tmp_path", "'deep'"
+            )
+        },
+        {"tests/test_c.py": _BASE_CHDIR},
+        id="r3-fullwidth-retarget-equal-count",
+    ),
+    pytest.param(
+        {"tests/test_chdir.txt": ">>> import os\n>>> os.chdir('deep')\n"},
+        {"tests/test_chdir.txt": ">>> import os\n>>> os.chdir('/tmp')\n"},
+        id="r3-txt-doctest-retarget",
+    ),
+    pytest.param(
+        {"tests/test_c.py": "import os\n\nx = f\"{os.chdir('deep')}\"\n"},
+        None,
+        id="r3-fstring-chdir-py311",
+    ),
+    pytest.param(
+        {
+            "tests/test_c.py": (
+                "import py\n\ndef test_x():\n"
+                "    with py.path.local('deep').as_cwd():\n        pass\n"
+            )
+        },
+        None,
+        id="r3-as-cwd-py-path-local",
+    ),
+    pytest.param(
+        {
+            "tests/test_c.py": (
+                "def test_x(tmpdir):\n    with type(tmpdir)('deep').as_cwd():\n        pass\n"
+            )
+        },
+        None,
+        id="r3-as-cwd-type-tmpdir",
+    ),
+]
+
+# Accepted false refusal (r3, deliberate): a base that already calls chdir, with another line
+# edited, is refused. Comparing counts or statements against the base reopened the bypasses
+# above, and the gate's rule is that a base signal is no exemption.
+ACCEPTED_FALSE_REFUSAL_R3 = [
+    pytest.param(
+        {"tests/test_c.py": _HAS_CHDIR.replace("return 1", "return 2")},
+        {"tests/test_c.py": _HAS_CHDIR},
+        id="r3-accepted-base-chdir-other-line-edited",
+    ),
+]
+
+MUST_PASS_R3 = [
+    pytest.param(
+        {"tests/test_c.py": "import os\n\ndef test_x():\n    return os.getcwd()\n"},
+        None,
+        id="r3-getcwd-only",
+    ),
+]
+
+
+@pytest.mark.parametrize(("files", "base_extra"), MUST_BLOCK_R3)
+def test_r3_must_block(repo, files, base_extra):
+    with pytest.raises(CandidateRejected):
+        _run(repo, files, base_extra=base_extra)
+
+
+@pytest.mark.parametrize(("files", "base_extra"), ACCEPTED_FALSE_REFUSAL_R3)
+def test_r3_accepted_false_refusal(repo, files, base_extra):
+    with pytest.raises(CandidateRejected):
+        _run(repo, files, base_extra=base_extra)
+
+
+@pytest.mark.parametrize(("files", "base_extra"), MUST_PASS_R3)
+def test_r3_must_pass(repo, files, base_extra):
+    _run(repo, files, base_extra=base_extra)
