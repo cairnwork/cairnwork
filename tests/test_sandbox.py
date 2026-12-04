@@ -291,7 +291,7 @@ def test_a_replaced_checkout_fails_the_run(project, tmp_path):
     result = verify(project, tmp_path, {"tests/test_swap.py": code}, "tests/test_swap.py")
     assert not result.observation.passed
     seen = "REFUSED True" in result.log_path.read_text()  # Seatbelt: refused, bwrap: detected
-    assert ("checkout replaced" in result.mutated) != seen
+    assert (not result.mutated) if seen else ("checkout replaced" in result.mutated)
 
 
 @pytest.mark.sandbox

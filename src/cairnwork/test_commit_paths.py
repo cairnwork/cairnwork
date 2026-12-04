@@ -28,9 +28,11 @@ def out_of_scope(path: str, status: str) -> bool:  # #798: conftest.py only adde
     posix, name = PurePosixPath(path), PurePosixPath(path).name.casefold()
     return (
         (name in _NOT_TEST_FILES and (posix.name != "conftest.py" or status not in ("A", "M")))
-        or name.endswith((".pth", ".egg-link"))
+        or name.endswith((".pth", ".egg-link", ".pyc", ".pyo"))  # #2051: no prebuilt bytecode
         or any(
-            part.casefold() in _SITE_NAMES or part.casefold().endswith(_METADATA_DIRS)
+            part.casefold() in _SITE_NAMES
+            or part.casefold() == "__pycache__"
+            or part.casefold().endswith(_METADATA_DIRS)
             for part in posix.parts
         )
     )

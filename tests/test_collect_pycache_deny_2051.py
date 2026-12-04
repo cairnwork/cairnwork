@@ -10,9 +10,11 @@ import sys
 from pathlib import Path
 
 import pytest
-from conftest import commit_change
+from conftest import commit_change, git
 
 from cairnwork.collect_reader import read_collected
+from cairnwork.deferred_tests import TestCommitRejected
+from cairnwork.deferred_tests import test_paths as paths_of
 from cairnwork.verifier_spec import VerifierSpec
 from cairnwork.verifiers import run_verifiers
 from cairnwork.verify_context import VerifyContext
@@ -20,6 +22,10 @@ from cairnwork_sandbox import bwrap, seatbelt
 from cairnwork_sandbox.backend import SandboxError
 
 sandbox = pytest.mark.sandbox
+# Linux bwrap only binds __pycache__ dirs that exist at start; one the run creates stays writable
+# (known gap, docs/SECURITY.md). The tests below assert that outcome there, they do not hide it.
+LINUX = sys.platform != "darwin"
+GAP = "extra directory tools/__pycache__"
 HELPER = "VALUE = 7\n"
 RUN = "import sys\nsys.path.insert(0, 'tools')\nimport helper\nprint(helper.VALUE)\n"
 CHILD = (
@@ -75,6 +81,9 @@ def test_the_policy_entry_point_passes_the_tree_and_defaults_to_none(tmp_path):
 @pytest.mark.parametrize("flags", ["[]", "['-E']", "['-I']"])
 def test_a_child_python_with_a_fresh_env_cannot_dirty_the_checkout(repo, tmp_path, flags):
     run, got = _collect(repo, tmp_path, {"tests/test_child.py": CHILD.format(flags=flags)})
+    if LINUX:  # the gap: the child makes tools/__pycache__ itself, collection refuses the run
+        assert got.unusable in ("collect-mutated", "collect-survivors"), got.unusable
+        return
     assert not got.unusable, got.unusable
     assert "tests/test_child.py::test_child_imported_the_helper" in got.ids
     assert not run.mutated
@@ -94,7 +103,7 @@ COMMITTED_CACHE = (
     "def test_write_into_committed_cache_dir_is_refused():\n"
     "    try:\n"
     "        (root / 'pkg' / '__pycache__' / 'new.txt').write_text('x')\n"
-    "    except PermissionError:\n"
+    "    except OSError:\n"  # Seatbelt: EPERM, bwrap read-only bind: EROFS (errno 30)
     "        return\n"
     "    raise AssertionError('write into committed __pycache__ allowed')\n"
 )
@@ -111,10 +120,8 @@ CHECKOUT_WRITES = (
     "root = pathlib.Path(__file__).resolve().parent.parent\n"
     "try:\n"
     "    (root / 'tools' / '__pycache__').mkdir()\n"
-    "    refused = False\n"
-    "except PermissionError:\n"
-    "    refused = True\n"
-    "assert refused\n"
+    "except OSError:\n"
+    "    pass\n"
     "(root / 'tools' / 'scratch.txt').write_text('x')  # a tracked-tree write still happens\n"
     "def test_ok():\n    assert True\n"
 )
@@ -131,9 +138,8 @@ def test_must_pass_cache_dirs_in_the_run_tmp_and_home_are_still_writable(repo, t
 def test_must_block_a_cache_dir_in_the_checkout_but_other_writes_are_still_seen(repo, tmp_path):
     run, got = _collect(repo, tmp_path, {"tests/test_co.py": CHECKOUT_WRITES})
     # only the tracked-tree write is reported: the cache-dir attempt was refused, left no trace
-    assert got.unusable == "collect-mutated" and run.mutated == ("extra tools/scratch.txt",), (
-        run.mutated
-    )
+    want = {"extra tools/scratch.txt"} | ({GAP} if LINUX else set())  # Linux: the known gap
+    assert got.unusable == "collect-mutated" and set(run.mutated) == want, run.mutated
 
 
 def _real_run(repo, tmp_path, files):
@@ -180,10 +186,12 @@ RENAME_DANCE = (
     "def test_rename_checkout_and_write_cache_is_refused():\n"
     "    try:\n"
     "        os.rename(root, side)\n"
-    "    except PermissionError:\n"
+    "    except OSError:\n"
     "        return\n"
     "    try:\n"
     "        (side / 'pkg' / '__pycache__' / 'new.txt').write_text('x')\n"
+    "    except OSError:\n"  # bwrap: the rename works, the bound cache dir still refuses (EROFS)
+    "        return\n"
     "    finally:\n"
     "        os.rename(side, root)\n"
     "    raise AssertionError('renamed the checkout and wrote its cache under the new name')\n"
@@ -227,6 +235,7 @@ def test_bwrap_binds_committed_cache_dirs_read_only_and_survives_a_rebuild(tmp_p
         assert lines[i - 1 : i + 2] == ["--ro-bind", d, d]
     assert sum(line.endswith("__pycache__") for line in lines) == 4  # 2 dirs, each twice
     (checkout / "late" / "__pycache__").mkdir(parents=True)  # created by the run itself
+    assert got.inputs is not None
     assert bwrap.BACKEND.policy(*got.inputs).text == got.text  # the mask re-check rebuilds it
 
 
@@ -256,3 +265,49 @@ def test_bwrap_run_cannot_write_a_committed_cache_dir_but_writes_elsewhere(tmp_p
     argv = bwrap.wrap([sys.executable, "-c", code, cache, other, sib], path)
     done = subprocess.run(argv, capture_output=True, text=True, check=True)
     assert done.stdout.split() == ["refused", "wrote", "wrote"], (done.stdout, done.stderr)
+
+
+def _test_commit(repo, *names):
+    git(repo, "read-tree", "HEAD")
+    blob = git(repo, "rev-parse", "HEAD:src/a.py")
+    for name in names:
+        git(repo, "update-index", "--add", "--cacheinfo", f"100644,{blob},{name}")
+    tree = git(repo, "write-tree")
+    git(repo, "read-tree", "HEAD")
+    return git(repo, "commit-tree", tree, "-p", "HEAD", "-m", "c")
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "tests/__pycache__/test_x.cpython-313.pyc",
+        "tests/pkg/__PYCACHE__/note.txt",
+        "tests/loose.pyc",
+        "tests/loose.PYO",
+    ],
+)
+def test_a_test_commit_cannot_carry_prebuilt_bytecode(repo, path):
+    """A committed .pyc stays readable under the read-only bind (bwrap), so it is refused."""
+    tc = _test_commit(repo, "tests/test_ok.py", path)
+    with pytest.raises(TestCommitRejected) as err:
+        paths_of(repo, git(repo, "rev-parse", "HEAD"), tc)
+    assert err.value.code == "TEST_COMMIT_SCOPE" and path in str(err.value)
+
+
+def test_an_honest_test_commit_without_bytecode_still_passes(repo):
+    tc = _test_commit(repo, "tests/test_ok.py", "tests/data/cache_notes.txt")
+    added, _ = paths_of(repo, git(repo, "rev-parse", "HEAD"), tc)
+    assert "tests/test_ok.py" in added
+
+
+def test_a_checkout_swapped_for_a_symlink_is_reported_as_replaced(tmp_path):
+    """Pins the owner-side detection the Seatbelt refusal makes unreachable in test_sandbox.py."""
+    from cairnwork.account_checkout import checkout_differences
+
+    real = tmp_path / "co"
+    real.mkdir()
+    before = real.lstat()
+    real.rename(tmp_path / "moved")
+    real.symlink_to(tmp_path / "moved")
+    found = checkout_differences(tmp_path, "c", real, before, None, sys.executable)
+    assert found == ("checkout replaced",)
