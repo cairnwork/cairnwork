@@ -38,7 +38,7 @@ from collections.abc import Iterable
 from cairnwork.candidate_path_write import writes_import_path
 from cairnwork.candidate_shadow import _ALWAYS_SHADOW, _read_source_blobs, _source_batches
 from cairnwork.candidate_stdlib_imports import imports_and_launchers, pytest_unknown_launcher
-from cairnwork.candidate_stdlib_links import link_views
+from cairnwork.candidate_stdlib_links import link_views, named_candidates
 from cairnwork.candidate_symlink_roots import with_symlink_aliases
 from cairnwork.git_read_cap import read_git_bytes
 from cairnwork.gitcmd import GitCommandError
@@ -112,22 +112,23 @@ def refuse_stdlib_named_adds(
     ``own`` (the allowed files) are judged; submodules and link targets too (#2049)."""
     entries = list(entries)
     cands = [(e.path, e.change_type, True) for e in entries if e.path in own and _is_new(e)]
-    cands += [(p, c, False) for p, c in link_views(repo, candidate, entries, own, _NAMES)]  # #2049
+    views = link_views(repo, candidate, entries, own, _NAMES)  # #2049; None: unreadable
+    cands += [(p, c, False) for p, c in views or []]
     # deleting a package marker turns its directory into a possible root (#1869)
     unmarked = [
         e.path.rpartition("/")[0]
         for e in entries
         if e.change_type == "DELETE" and _is_marker(e.path)
     ]
-    named = _named(cands, None)
-    if not named and not unmarked:
+    named = named_candidates(cands, None, _import_dir, _NAMES)
+    if not named and not unmarked and views is not None:
         return
     tree: dict[str, str] = {}
     imported: dict[str, set[str]] = {}
     launcher = False
     try:
         tree = _tree_paths(repo, candidate)
-        named = _named(cands, tree)
+        named = named_candidates(cands, tree, _import_dir, _NAMES)
         roots = _pythonpath_dirs(repo, candidate, tree)  # None: may name any directory
         if roots is not None:
             roots |= frozenset(_fold(posixpath.normpath(path)) for path in import_paths if path)
@@ -147,6 +148,11 @@ def refuse_stdlib_named_adds(
                 "CANDIDATE_SYS_PATH_MUTATION",
                 "deletes a package marker and the candidate tree cannot be read to check it",
             ) from None
+    if views is None and (launcher or loose):
+        raise CandidateRejected(
+            "CANDIDATE_SYS_PATH_MUTATION",
+            "the candidate's symlinks cannot be read to check an edited file reached through one",
+        )
     for directory in unmarked:
         exposed = _stdlib_named_in(tree, directory)
         if exposed:
@@ -172,26 +178,6 @@ def refuse_stdlib_named_adds(
                 f"{path!r}: adds a file named like a standard-library module where it can be an "
                 "import root, so it could replace the real module at run time",
             )
-
-
-def _named(cands: list, tree: dict[str, str] | None) -> list[tuple[str, str, str]]:
-    """The candidates named like a standard-library module, with their import directory."""
-    found = [(p, c, _named_dir(p, tree if d else None)) for p, c, d in cands]
-    return [item for item in found if item[2] is not None]
-
-
-def _named_dir(path: str, tree: dict[str, str] | None) -> str | None:
-    """The directory a stdlib-named file is a top-level import in: its own name (#1829), or the
-    directory above a stdlib-named package it lies in (#2049; no tree: every such package)."""
-    found = _import_dir(path)
-    if found is not None:
-        return found
-    parts = path.split("/")[:-1]
-    for i, part in enumerate(parts):
-        marker = "/".join(parts[: i + 1]) + "/__init__.py"
-        if part.casefold() in _NAMES and (tree is None or marker in tree):
-            return "/".join(parts[:i])
-    return None
 
 
 def _name_is_imported(path: str, imported: dict[str, set[str]], tree: dict[str, str]) -> bool:

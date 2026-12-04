@@ -1,6 +1,7 @@
 """#2049: a stdlib-named member reached through a symlink, or a submodule of a stdlib-named package,
 is judged like the modified stdlib-named member of #2035 (refused only under a doctest launcher)."""
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -15,6 +16,10 @@ LAUNCHER = {"pytest.ini": "[pytest]\naddopts = --doctest-modules\n"}
 
 class Link(str):
     """A symlink whose target is this string."""
+
+
+class RawLink(bytes):
+    """A symlink whose target bytes are not UTF-8, so git's link table cannot be read as text."""
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -37,7 +42,9 @@ def _write(repo: Path, files: dict) -> None:
             target.unlink()
         if content is None:
             continue
-        if isinstance(content, Link):
+        if isinstance(content, RawLink):
+            os.symlink(bytes(content), target)
+        elif isinstance(content, Link):
             target.symlink_to(str(content))
         else:
             target.write_text(content)
@@ -160,3 +167,22 @@ def test_deleting_submodule_of_stdlib_named_package_stays_allowed(tmp_path):
         "pkg/json/tool.py": BODY,
     }
     assert _gate(tmp_path, base, {"pkg/json/tool.py": None}, ["pkg/json/tool.py"]) == ""
+
+
+# a stdlib-named directory link whose target is not UTF-8: the link table cannot be read as text
+# (a .py-named link would be parsed as source and fail closed on its own, so it is not used here)
+UNREADABLE = {
+    "pkg/__init__.py": "",
+    "pkg/impl.py": "VALUE = 1\n",
+    "pkg/json": RawLink(b"\xff\xfe"),
+}
+
+
+def test_unreadable_stdlib_link_without_launcher_is_not_refused(tmp_path):
+    assert _gate(tmp_path, dict(UNREADABLE), {"pkg/impl.py": "VALUE = 2\n"}, ["pkg/impl.py"]) == ""
+
+
+def test_unreadable_stdlib_link_with_launcher_is_refused(tmp_path):
+    base = {**LAUNCHER, **UNREADABLE}
+    change = {"pkg/impl.py": "VALUE = 2\n"}
+    assert "CANDIDATE_SYS_PATH_MUTATION" in _gate(tmp_path, base, change, ["pkg/impl.py"])
