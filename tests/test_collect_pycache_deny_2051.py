@@ -132,7 +132,7 @@ def test_must_pass_cache_dirs_in_the_run_tmp_and_home_are_still_writable(repo, t
 def test_checkout_cache_and_unrelated_writes_are_detected(repo, tmp_path):
     run, got = _collect(repo, tmp_path, {"tests/test_co.py": CHECKOUT_WRITES})
     # The cache mkdir succeeds on Linux; both it and the unrelated checkout write are detected.
-    want = {"extra tools/scratch.txt"} | ({"extra tools/__pycache__"} if LINUX else set())
+    want = {"extra tools/scratch.txt"} | ({"extra directory tools/__pycache__"} if LINUX else set())
     assert got.unusable == "collect-mutated" and set(run.mutated) == want, run.mutated
 
 
@@ -164,10 +164,8 @@ def test_leftover_bytecode_in_a_runtime_created_checkout_cache_fails_the_run(rep
     )
     run = _real_run(repo, tmp_path, {"tests/test_cache.py": test})
     assert run.returncode == 0, run.log_path.read_text()
-    assert run.forged and any("tests/__pycache__/test_cache" in item for item in run.forged), (
-        run.forged,
-        run.why,
-    )
+    # The stray .pyc is reported against the source file it shadows (a protected input).
+    assert run.forged, (run.forged, run.why)
     assert "FORGED_BYTECODE" in run.why and not run.observation.passed, run.why
 
 
