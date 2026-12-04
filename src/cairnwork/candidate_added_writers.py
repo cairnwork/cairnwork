@@ -12,7 +12,7 @@ import ast
 import posixpath
 from typing import Protocol
 
-from cairnwork.candidate_call_shapes import import_aliases, qualname
+from cairnwork.candidate_call_shapes import _text, import_aliases, qualname
 from cairnwork.candidate_shadow import _read_source_blobs, _source_batches
 
 _FILE = "/@"  # stands for the repository root while a ``__file__`` path is evaluated
@@ -23,7 +23,8 @@ _READS = (ast.Compare, ast.For, ast.comprehension, ast.If, ast.While, ast.BoolOp
 _READS2 = (ast.Expr, ast.FormattedValue, ast.Starred, ast.Subscript)
 _ASSIGNS = (ast.Assign, ast.AugAssign, ast.AnnAssign)
 _JOIN = frozenset({"os.path.join", "posixpath.join", "Path", "pathlib.Path", "pathlib.PurePath"})
-_SAME = frozenset({"str", "os.fspath", "os.path.abspath", "os.path.realpath", "os.path.normpath"})
+_SAME = frozenset({"str", "os.fspath", "os.path.realpath"})
+_LEXICAL = frozenset({"os.path.abspath", "os.path.normpath"})  # collapse ``..`` without links
 _SEPS = {"os.sep.join": "/", "os.pathsep.join": ":"}
 _PARSE = (SyntaxError, MemoryError, RecursionError, ValueError, UnicodeError)
 
@@ -36,10 +37,17 @@ class Sink(Protocol):
 
 def scan_sources(repo, sources: dict[str, list[str]], sink: Sink) -> None:
     """Scans each source blob (keyed by oid) once for every path that holds it."""
+    froms: set[str] = set()  # names imported from another module
+    sysnames: set[str] = set()  # names a source binds to sys under another name
     for batch in _source_batches(repo, list(sources)):
         for oid, raw in _read_source_blobs(repo, batch).items():
             for path in sources[oid]:
-                _Source(sink, path).scan(raw)
+                src = _Source(sink, path)
+                src.scan(raw)
+                froms |= src.froms
+                sysnames |= src.sysnames
+    if froms & sysnames:
+        sink.widen("a module hands sys on under another name")
 
 
 class _Source:
@@ -47,6 +55,8 @@ class _Source:
         self.acc, self.path, self.here = acc, path, path.rpartition("/")[0]
         self.aliases: dict[str, str] = {}
         self.front: list[list[str]] = []  # sys.path entries put in front, in their run order
+        self.froms: set[str] = set()
+        self.sysnames: set[str] = set()
 
     def scan(self, raw: bytes) -> None:
         try:
@@ -61,9 +71,14 @@ class _Source:
             for v in self.aliases.values()
         ):
             self.acc.widen(f"sys or site is rebound in {self.path}")
+        self.sysnames = {n for n, v in self.aliases.items() if v == "sys" and n != "sys"}
         parents = {id(c): n for n in ast.walk(tree) for c in ast.iter_child_nodes(n)}
         nodes = [n for n in ast.walk(tree) if isinstance(n, ast.stmt | ast.expr)]
         for node in sorted(nodes, key=lambda n: (n.lineno, n.col_offset)):
+            if self._sys_hop(node):
+                self.acc.widen(f"sys is reached without its name in {self.path}")
+            elif isinstance(node, ast.ImportFrom):
+                self._from(node)
             if isinstance(node, ast.Call):
                 self._call(node)
             elif isinstance(node, _ASSIGNS):
@@ -84,6 +99,24 @@ class _Source:
         for entry in self.front:
             for root in entry:
                 self.acc.root(0, root)
+
+    def _sys_hop(self, node: ast.AST) -> bool:
+        """``x.sys``, ``sys.modules`` or a dunder of sys, ``getattr(x, "sys")``."""
+        if isinstance(node, ast.Attribute):
+            dunder = node.attr.startswith("__") or node.attr == "modules"
+            return node.attr == "sys" or (dunder and qualname(node.value, self.aliases) == "sys")
+        if not (isinstance(node, ast.Call) and len(node.args) > 1):
+            return False
+        return qualname(node.func, self.aliases) == "getattr" and _text(node.args[1]) == "sys"
+
+    def _from(self, node: ast.ImportFrom) -> None:
+        for a in node.names:
+            self.froms.add(a.name)
+            bound = a.asname or a.name
+            if (a.name == "sys" and node.module != "sys") or (
+                bound in ("sys", "site") and node.module != bound
+            ):
+                self.acc.widen(f"sys or site is imported from elsewhere in {self.path}")
 
     def _is_path(self, node: ast.AST) -> bool:
         return (
@@ -132,6 +165,8 @@ class _Source:
         if text is None:
             self.acc.widen(f"a path argument cannot be read in {self.path}")
         elif at is not None:
+            if at > len(self.front):  # it lands among entries this reader cannot see
+                self.acc.widen(f"sys.path.insert at {at} follows unseen entries in {self.path}")
             self.front.insert(at, self._roots(text))
         else:
             for root in self._roots(text):
@@ -139,6 +174,9 @@ class _Source:
 
     def _roots(self, text: str) -> list[str]:
         """Repository roots one ``sys.path`` entry may stand for; leaving the repository widens."""
+        if ".." in text.split("/")[1:]:  # the kernel resolves ``link/..`` through the link
+            self.acc.widen(f"path {text!r} has '..' after a component in {self.path}")
+            return []
         path = posixpath.normpath(text)
         if path == _FILE or path.startswith(_FILE + "/"):
             found = [path[len(_FILE) + 1 :]]
@@ -164,7 +202,7 @@ class _Source:
             return left + right if isinstance(node.op, ast.Add) else posixpath.join(left, right)
         if isinstance(node, ast.Attribute) and node.attr == "parent":
             inner = self._value(node.value)
-            return None if inner is None else posixpath.dirname(posixpath.normpath(inner))
+            return None if inner is None else posixpath.dirname(inner.rstrip("/"))
         if not isinstance(node, ast.Call) or node.keywords:
             return None
         func = node.func
@@ -182,8 +220,10 @@ class _Source:
             return posixpath.join(*texts)
         if name in _SAME and len(texts) == 1:
             return texts[0]
+        if name in _LEXICAL and len(texts) == 1:
+            return posixpath.normpath(texts[0])
         if name == "os.path.dirname" and len(texts) == 1:
-            return posixpath.dirname(posixpath.normpath(texts[0]))
+            return posixpath.dirname(texts[0].rstrip("/"))
         return None
 
     def _taken(self, node: ast.AST, parents: dict[int, ast.AST]) -> bool:
