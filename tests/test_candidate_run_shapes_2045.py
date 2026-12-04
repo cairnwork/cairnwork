@@ -121,16 +121,29 @@ def test_the_argv_words_of_any_command_give_the_pytest_args() -> None:
 
 
 PX, NONE, QX = [["-p", "x"]], [[None]], [["-q", None]]
+ONE_WORD = """\
+['env', '-S', 'pytest -p x']
+['su', '-c', 'pytest -p x']
+['timeout', '5', 'pytest -p x']
+['flock', 'f', '-c', 'pytest -p x']
+['script', '-qc', 'pytest -p x', '/dev/null']
+['watch', 'pytest -p x']
+['sh', '-c', 'py""test -p x']
+['sh', '-c', 'p?test -p x']
+['sh', '-c', 'x=py; ${x}test -p x']
+""".splitlines()
+LAUNCH = (
+    "sys.executable, '-mpytest'",
+    "sys.executable, '-Impytest'",
+    "sys.executable, '-m', 'pytest.__main__'",
+    "sys.executable, '-m', '_pytest'",
+    "'python', '-W', 'error', '-m', 'pytest.__main__'",
+    "'python', '-X', 'dev', '-mpytest'",
+    "'python3.13t', '-mpytest'",
+    "'pypy3', '-mpytest'",
+)
 MISSED = [  # each was read as no run, or as a wrong exact argument, before
-    *(
-        (f"subprocess.run([sys.executable, '{o}', '-p', 'x'])", PX)
-        for o in ("-mpytest", "-Impytest")
-    ),
-    ("subprocess.run([sys.executable, '-m', 'pytest.__main__', '-p', 'x'])", PX),
-    ("subprocess.run([sys.executable, '-m', '_pytest', '-p', 'x'])", PX),
-    ("subprocess.run(['python', '-W', 'error', '-m', 'pytest.__main__', '-p', 'x'])", PX),
-    ("subprocess.run(['python', '-X', 'dev', '-mpytest', '-p', 'x'])", PX),
-    *((f"subprocess.run(['{p}', '-mpytest', '-p', 'x'])", PX) for p in ("python3.13t", "pypy3")),
+    *((f"subprocess.run([{o}, '-p', 'x'])", PX) for o in LAUNCH),
     ("subprocess.run(['python.exe', '-mpytest'])", [[]]),
     *((f"os.system('pytest -p plugx{o}')", NONE) for o in (";echo", "|tee log", "&")),
     ("os.system('pytest -pplugx;true')", NONE),
@@ -144,20 +157,7 @@ MISSED = [  # each was read as no run, or as a wrong exact argument, before
     ("pty.spawn(['pytest', '-p', 'x'])", PX),
     ("asyncio.get_event_loop().subprocess_exec(f, 'pytest', '-p', 'x')", PX),
     ("asyncio.get_event_loop().subprocess_shell(f, 'pytest')", [[]]),
-    *(
-        (f"subprocess.run({w})", NONE)
-        for w in (
-            "['env', '-S', 'pytest -p x']",
-            "['su', '-c', 'pytest -p x']",
-            "['timeout', '5', 'pytest -p x']",
-            "['flock', 'f', '-c', 'pytest -p x']",
-            "['script', '-qc', 'pytest -p x', '/dev/null']",
-            "['watch', 'pytest -p x']",
-            "['sh', '-c', 'py\"\"test -p x']",
-            "['sh', '-c', 'p?test -p x']",
-            "['sh', '-c', 'x=py; ${x}test -p x']",
-        )
-    ),
+    *((f"subprocess.run({w})", NONE) for w in ONE_WORD),
     *((f"os.system('{s}')", NONE) for s in ("pyte* -p x", "p[y]test -p x")),
 ]
 PINS = [  # one per mutant of the reader that no test killed

@@ -1,22 +1,14 @@
 """#2045 shared shape check, part 3: pytest runs (a consumer calls ``module_pytest_runs``;
-``[None]`` means unseen). The reader of a launched command's words is ``argv_pytest_args``; the
-tox reader (#2074) calls it too. Environment writes are in :mod:`candidate_call_shapes`."""
+``[None]`` means unseen). ``argv_pytest_args`` reads a command's words; #2074 calls it too."""
 
-from __future__ import annotations
+from __future__ import annotations  # noqa: I001
 
 import ast
 import re
 import shlex
 
-from cairnwork.candidate_call_shapes import (
-    _EXECS,
-    _RUNNERS,
-    _getattr,
-    _text,
-    plain,
-    qualname,
-    through_rebound,
-)
+from cairnwork.candidate_call_shapes import _EXECS, _RUNNERS, _getattr, _text
+from cairnwork.candidate_call_shapes import plain, qualname, through_rebound
 
 _SHELLS = frozenset({"os.system", "os.popen", "subprocess.getoutput", "subprocess.getstatusoutput"})
 _SHELLS |= {"asyncio.create_subprocess_shell"}
@@ -50,15 +42,9 @@ def _command_argv(node: ast.Call, aliases: dict[str, str]) -> list[str | None] |
     name = qualname(node.func, aliases) or ""
     if launcher := _EXECS.fullmatch(name):
         return _launched(launcher[1], launcher[2], node.args)
-    if (
-        isinstance(f := node.func, ast.Attribute) and f.attr in _LOOP
-    ):  # loop.subprocess_*(factory, ..)
-        starred = any(isinstance(a, ast.Starred) for a in node.args)
-        return (
-            [None]
-            if starred or not node.args
-            else _split([_text(a) for a in node.args[1:]], f.attr.endswith("shell"))
-        )
+    if isinstance(f := node.func, ast.Attribute) and f.attr in _LOOP:  # (factory, *argv)
+        words = [_text(a) for a in node.args[1:]]
+        return _split(words, f.attr.endswith("shell")) if words else [None]
     if name not in _RUNNERS | _SHELLS | {"pty.spawn"}:
         return None
     if any(k.arg is None for k in node.keywords):
