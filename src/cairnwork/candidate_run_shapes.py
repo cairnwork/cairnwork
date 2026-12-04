@@ -20,9 +20,14 @@ _CLUSTER = re.compile(r"-[a-z]*c[a-z]*")  # sh -c, bash -lc
 _PYTHON = re.compile(r"(python|pypy)[\d.]*t?(\.exe)?")
 _INLINE = re.compile(r"\S*py\.?test\S*\s|python\S*\s.*py\.?test")  # a command line in one word
 _GLUED, _OP = re.compile(r"[;|&()<>$`\n]"), re.compile(r"[;|&<>]+")
+_WRAPPERS = frozenset(  # commands that take a whole command line as one word
+    "su ssh timeout exec time env nice nohup poetry uv coverage sh bash sudo watch docker flock "
+    "script pipenv hatch xvfb-run".split()
+)
+_VALUE_OPTS = frozenset({"--check-hash-based-pycs"})  # long python options taking a value
 _OBSCURE = re.compile(r"[*?\[$`{\\]")  # a glob or expansion can spell pytest
 _LOOP = frozenset({"subprocess_exec", "subprocess_shell"})  # asyncio loop methods
-_PYOPT = re.compile(r"-([BdEhiIOPqsSuvVxbR]*)([mc])(.*)")  # -m pytest, -mpytest, -Impytest, -c code
+_PYOPT = re.compile(r"-([BdEhiIOPqsSuvVxbR]*)([mcWX])(.*)")  # -m pytest, -mpytest, -Impytest, -IW x
 _MAINS = frozenset({"pytest.main", "pytest.cmdline.main", "_pytest.config.main"})
 _CONSOLE = frozenset({"pytest.console_main", "_pytest.config.console_main"})
 _ENTRY_POINTS = _MAINS | _CONSOLE
@@ -72,8 +77,8 @@ def _command_argv(node: ast.Call, aliases: dict[str, str]) -> list[str | None] |
             return [None]
         texts[:1] = [_text(exe)]
     argv = _split(texts, shell)
-    if not shell and any(t and _INLINE.match(t.strip()) for t in texts[1:]):
-        return [None]  # env -S 'pytest ..', su -c 'pytest ..': a command line inside one word
+    if not shell and (_inline(texts) or any(t and _INLINE.match(t.strip()) for t in texts[1:])):
+        return [None]  # env -S 'pytest ..', su -c 'cd d && pytest ..': a command line in one word
     if shell and argv_pytest_args(argv) is None and any(t and _obscure(t) for t in texts):
         return [None]  # a shell string that names pytest somewhere we could not split out
     return argv
@@ -104,6 +109,24 @@ def _split(words: list[str | None], shell: bool) -> list[str | None]:
     return [None] if glued and any(p and _HINT.search(p) for p in parts) else parts
 
 
+def _inline(words: list[str | None]) -> bool:
+    """A word with spaces after a wrapper command is read again as a command line: unseen when it
+    runs or may run pytest, or cannot be split."""
+    for i, w in enumerate(words):
+        if i and w and re.search(r"\s", w) and any(_base(x) in _WRAPPERS for x in words[:i]):
+            try:
+                parts = shlex.split(w)
+            except ValueError:
+                return True
+            if argv_pytest_args(parts) is not None or _obscure(w) or _inline(parts):
+                return True
+    return False
+
+
+def _base(word: str | None) -> str:
+    return (word or "").rsplit("/", 1)[-1]
+
+
 def _obscure(text: str) -> bool:
     """A shell text that names pytest, or could spell it (quotes, glob, expansion)."""
     try:
@@ -118,8 +141,8 @@ def _python(rest: list[str | None]) -> list[str | None] | None:
     skip = False
     for j, w in enumerate(rest):
         opt = _PYOPT.fullmatch(w or "")
-        if skip or w in ("-W", "-X") or (w and w.startswith("-") and not opt):
-            skip = w in ("-W", "-X")  # these take the next word as their value
+        if skip or (opt and opt[2] in "WX") or (w and w.startswith("-") and not opt):
+            skip = not skip and (w in _VALUE_OPTS or bool(opt and opt[2] in "WX" and not opt[3]))
             continue
         if not opt:
             return None
@@ -139,7 +162,7 @@ def argv_pytest_args(words: list[str | None]) -> list[str | None] | None:
     with ``-m pytest`` (also ``-mpytest``, ``-Impytest``, ``pytest.__main__``, ``_pytest``).
     This is the one reader of a command's words; the tox reader (#2074) calls it too."""
     for i, word in enumerate(words):
-        base = (word or "").rsplit("/", 1)[-1]
+        base = _base(word)
         rest = words[i + 1 :]
         if _PYTEST_WORD.fullmatch(base):
             return rest
@@ -193,14 +216,20 @@ def _pytest_args(node: ast.Call, aliases: dict[str, str]) -> list[str | None] | 
     return argv if argv is None or argv == [None] else argv_pytest_args(argv)
 
 
+def _entry(name: str) -> bool:
+    """A pytest entry point or a runner: taking it as a value hides the call."""
+    return name in _ENTRY_POINTS | _RUNNERS | _SHELLS or bool(_EXECS.fullmatch(name))
+
+
 def module_pytest_runs(module: ast.AST, aliases: dict[str, str]) -> list[list[str | None]]:
     """The arguments of every pytest run ``module`` makes (see :func:`pytest_args`), plus one
-    unseen run for each pytest entry point that is taken instead of called (``m = pytest.main``).
+    unseen run for each pytest entry point or runner taken instead of called (``m = pytest.main``,
+    ``partial(subprocess.run, ..)``).
     This is the single call a consumer should use; treat a ``None`` argument as unseen."""
     calls = (n for n in ast.walk(module) if isinstance(n, ast.Call))
     runs = [args for n in calls if (args := pytest_args(n, aliases)) is not None]
     parents = {c: p for p in ast.walk(module) for c in ast.iter_child_nodes(p)}
     names = (n for n in ast.walk(module) if isinstance(n, ast.Name | ast.Attribute))
-    taken = [n for n in names if qualname(n, plain(aliases)) in _ENTRY_POINTS]
+    taken = [n for n in names if _entry(qualname(n, plain(aliases)) or "")]
     called = {n for n in taken if isinstance(c := parents.get(n), ast.Call) and c.func is n}
     return runs + [[None] for n in taken if n not in called]
