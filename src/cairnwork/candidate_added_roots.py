@@ -4,9 +4,11 @@ A reader only. ``wide`` is set by any path write the reader cannot follow."""
 
 from __future__ import annotations
 
+import configparser
 import posixpath
 import re
 import shlex
+import tomllib
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -19,6 +21,8 @@ from cairnwork.gitcmd import GitCommandError
 
 _TEST_LEAF = re.compile(r"(test_.*|.*_test|conftest)\.py")
 _ARGFILE = re.compile(r"(?:^|[\s=:{'\"\[,])@([^\s'\"{}\],]+)")
+_HIDDEN = re.compile(r"(?:^|[\s;&|(])py\.?test(?:\s|$)")  # pytest inside one shell-string word
+_PYTEST = ("pytest", "py.test")
 _NOARG = frozenset("qvsxlhV")
 _PATH_KEYS = frozenset({"pythonpath"})
 _WIDE_OPTS = ("--config-file", "--rootdir", "--override-ini", "--doctest-modules", "--import-mode")
@@ -26,6 +30,7 @@ _TOX_FILES = ("tox.ini", "setup.cfg", "tox.toml", "pyproject.toml")
 _TOX_KEYS = re.compile(r"set_?env|commands|legacy_tox_ini", re.I)
 _OWN_RULES = re.compile(r"python_files|import[-_]mode", re.I)
 _ERRORS = (GitCommandError, UnicodeError, ValueError, TypeError, AttributeError, KeyError)
+_PARSE = (configparser.Error, tomllib.TOMLDecodeError, MemoryError, RecursionError)
 
 
 @dataclass(frozen=True)
@@ -96,7 +101,7 @@ def _inside(path: str) -> str | None:
 
 
 def _collect(repo: Path, commit: str) -> _Acc:
-    """Reads the pytest configs pytest really picks (shared helper); a root tox config widens."""
+    """Reads the pytest configs pytest really picks (shared helper) and the root tox config."""
     acc = _Acc(repo, _tree_paths(repo, commit), commit)
     for path in acc.tree:
         if path.endswith(".pth") or path.rpartition("/")[2] in _STARTUP:
@@ -109,15 +114,73 @@ def _collect(repo: Path, commit: str) -> _Acc:
                 acc.widen(f"config {cfg.path} picks test files or import mode by its own rule")
             _paths(acc, cfg.here, cfg.pythonpath)
             _opts(acc, cfg.here, cfg.addopts)
-        except _ERRORS:
+        except (*_ERRORS, *_PARSE):
             acc.widen(f"config {cfg.path} cannot be read")
-    try:  # read by the stacked tox step; until then any env or command widens
-        for path in acc.tree:
-            if _fold(path.rpartition("/")[2]) in _TOX_FILES and _TOX_KEYS.search(acc.text(path)):
-                acc.widen(f"tox config {path} is not read yet")
-    except _ERRORS:
-        acc.widen("a tox config cannot be read")
+    for path in acc.tree:
+        leaf = _fold(path.rpartition("/")[2])
+        if leaf not in _TOX_FILES:
+            continue
+        try:
+            text = acc.text(path)
+            if path != leaf:  # a tox file below the root is not read: any env or command widens
+                if _TOX_KEYS.search(text):
+                    acc.widen(f"tox config {path} is not read")
+            else:
+                _tox(acc, leaf, text)
+        except (*_ERRORS, *_PARSE):
+            acc.widen(f"config {path} cannot be read")
     return acc
+
+
+def _tox(acc: _Acc, leaf: str, text: str) -> None:
+    if not leaf.endswith(".toml"):
+        return _tox_ini(acc, text)
+    doc = tomllib.loads(text)
+    tox = doc.get("tool", {}).get("tox", {}) if leaf == "pyproject.toml" else doc
+    if "legacy_tox_ini" in tox:
+        _tox_ini(acc, tox["legacy_tox_ini"])
+    _tox_table(acc, tox)
+
+
+def _tox_table(acc: _Acc, table: dict) -> None:
+    """Every ``set_env`` / ``commands*`` key at any depth (``env_run_base``, ``env_base``, ...)."""
+    for key, value in table.items():
+        if key in ("set_env", "setenv"):
+            items = value.items() if isinstance(value, dict) else (s.split("=", 1) for s in value)
+            for name, val in items:
+                _env(acc, name.strip(), val)
+        elif key.startswith("commands"):
+            for argv in value:
+                _command(acc, [_word(acc, w) for w in argv])
+        elif isinstance(value, dict):
+            _tox_table(acc, value)
+
+
+def _word(acc: _Acc, word) -> str:
+    if isinstance(word, dict) and word.get("replace") == "posargs":
+        return shlex.join(word.get("default", []))
+    if not isinstance(word, str):
+        acc.widen("a tox command word cannot be read")
+    return str(word)
+
+
+def _tox_ini(acc: _Acc, text: str) -> None:
+    """Every section, since ``{[name]key}`` may pull any of them in; a factor prefix is dropped."""
+    doc = configparser.RawConfigParser()
+    doc.read_string(text)
+    for section in doc.sections():
+        for key, value in doc.items(section):
+            if key in ("setenv", "set_env") or key.startswith("commands"):
+                if "{[" in value:
+                    acc.widen(f"tox {section}.{key} refers to another section")
+                for line in value.splitlines():
+                    name, eq, val = line.partition("=")
+                    if key.startswith("commands"):
+                        _command(acc, shlex.split(line))
+                    elif line.strip().startswith("file|"):
+                        acc.widen(f"tox {section} reads an environment file")
+                    elif eq:
+                        _env(acc, name.rpartition(":")[2].strip(), val.strip())
 
 
 def _paths(acc: _Acc, here: str, parts: Iterable[str]) -> None:
@@ -127,6 +190,27 @@ def _paths(acc: _Acc, here: str, parts: Iterable[str]) -> None:
             acc.widen(f"pythonpath {part!r} leaves the repository")
         else:
             acc.roots.append(root)
+
+
+def _env(acc: _Acc, key: str, value: str) -> None:
+    if key == "PYTEST_ADDOPTS":
+        _opts(acc, "", [value])
+    elif key == "PYTHONPATH":
+        for part in re.split(r"\{:\}|[:;]", value):
+            part = re.sub(r"\{(toxinidir|tox_root)\}/?", "", part.strip())
+            if any(c in part for c in "${%") or part.startswith("/"):
+                acc.widen(f"PYTHONPATH part {part!r} is built at run time or absolute")
+            elif part:
+                _paths(acc, "", [part])
+
+
+def _command(acc: _Acc, argv: list[str]) -> None:
+    for i, word in enumerate(argv):
+        if word.rsplit("/", 1)[-1] in _PYTEST or word.removeprefix("-m") in _PYTEST:
+            _opts(acc, "", [shlex.join(argv[i + 1 :])])
+            return
+        if _HIDDEN.search(word):
+            acc.widen(f"a pytest command inside {word!r} cannot be read")
 
 
 def _opts(acc: _Acc, here: str, items: Iterable[str]) -> None:
