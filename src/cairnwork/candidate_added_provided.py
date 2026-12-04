@@ -16,8 +16,9 @@ from cairnwork.gitcmd import GitCommandError
 _RENAMED = {"yaml": "pyyaml", "pil": "pillow", "sklearn": "scikit-learn", "attr": "attrs"}
 RENAMES = MappingProxyType(_RENAMED | {"bs4": "beautifulsoup4", "jwt": "pyjwt"})
 _REQ = re.compile(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)(?=$|[\s\[(<>=!~;@,#])")
-_LOCAL = re.compile(r"[./~{]|[^\s#;@-][^\s;@]*/|[a-z][\w+.-]*:", re.I)  # a path, URL or VCS
-_ARCHIVE = re.compile(r"[^\s;@]*\.(whl|zip|tar|t?[bgx]z|tlz|bz2|lzm?a?)(?=$|[\s;#])", re.I)
+# a path (pip: a "/" or a leading "."; not ``name @ URL``), a URL or VCS
+_LOCAL = re.compile(r"[.~{/]|[a-z][\w+.-]*:|(?![^/@]*@\s*[\w+.-]+://).*/", re.I)
+_ARCHIVE = re.compile(r"[^\s;@]*\.(whl|zip|tar|t?[bgx]z|tlz|bz2|lzm?a?)(?=$|[\s;#\[])", re.I)
 # pip options that install nothing (1: takes a value), and -r, -c, -e, which are read
 _OPTIONS = dict.fromkeys(["-r", "-c", "-e", "-i", "-f", "--extra-index-url", "--no-binary"], 1)
 _OPTIONS |= dict.fromkeys(["--only-binary", "--trusted-host", "--hash", "--use-feature"], 1)
@@ -27,8 +28,7 @@ _LONG |= {"--find-links": "-f"}
 _UNRESOLVED = re.compile(r"://|[${]")
 # setup.py, lock files and tox: read by the stacked step (#2076), open here
 _LATER = {"setup.py", "pipfile", "pipfile.lock", "uv.lock", "poetry.lock", "tox.ini", "tox.toml"}
-# What a git read or a malformed file raises; the result is open instead. configparser.Error is
-# not a ValueError; deep nesting raises RecursionError.
+# What a git read or a malformed file raises (open instead), configparser.Error and deep nesting
 _UNREADABLE = (ValueError, TypeError, AttributeError, KeyError, SyntaxError, RecursionError)
 _UNREADABLE += (MemoryError, configparser.Error, GitCommandError, OSError)
 
@@ -40,21 +40,18 @@ class Provided:
 
 
 def provided_names(repo, commit: str) -> Provided:
-    """Declared requirements as import names (PEP 503, ``-`` and ``_`` alike), minus the
-    project's own name. A commit or file git cannot read, a dependency file that is a symlink or
-    cannot be decoded or parsed, a value of an unexpected shape, a requirement line with no name,
-    a local path other than the project's own, an include that does not resolve inside the tree,
-    or dynamic dependencies make the result ``open``; names already read stay."""
+    """Declared requirements as import names (PEP 503), minus the project's own name. Anything not
+    read or resolved in the tree, a symlink, a local path or dynamic dependencies: ``open``."""
     read = _Read(repo, {})
     try:
         read.files, links = _files(repo, commit)
     except _UNREADABLE:
         return Provided(frozenset(), True)
     for path in sorted(read.files.keys() | links):
-        read.open |= posixpath.basename(path.casefold()) in _LATER
-        if (reader := _reader(path)) is not None and path in links:
-            read.open = True  # the target is not read here
-        elif reader is not None:
+        reader, leaf = _reader(path), posixpath.basename(path.casefold())
+        link = path in links and (reader is not None or leaf.startswith("requirements"))
+        read.open |= leaf in _LATER or link  # a link's target (a file or directory) is not read
+        if reader is not None and path not in links:
             read.file(reader, path)
     own = {_norm(o) for o in read.own if isinstance(o, str)}
     dists = {_norm(d) for d in read.deps} - own
@@ -71,10 +68,10 @@ def _reader(path: str):
 
 
 class _Read:
-    """One commit's dependency files; each ``-r`` include inside the tree is read once."""
+    """One commit's dependency files; each include inside the tree is read once per flag."""
 
     def __init__(self, repo, files: dict[str, str]) -> None:
-        self.repo, self.files, self.seen = repo, files, set[str]()
+        self.repo, self.files, self.seen = repo, files, set[tuple[str, str]]()
         self.deps, self.own, self.open = set[str](), set[object](), False
 
     def file(self, reader, path: str) -> None:
@@ -85,20 +82,20 @@ class _Read:
             self.open = True
 
     def include(self, flag: str, ref: str, here: str) -> None:
-        """A URL, a variable, a path outside the tree, or more than 256 includes is open. A
-        ``-c`` constraints file installs nothing, so a resolved one adds no names."""
+        """A URL, a variable, a path outside the tree, or more than 64 includes is open. A ``-c``
+        constraints file adds no names of its own, but pip follows a ``-r`` inside it."""
         path = posixpath.normpath(posixpath.join(here, ref))
-        if not ref or _UNRESOLVED.search(ref) or path not in self.files or len(self.seen) > 255:
+        if not ref or _UNRESOLVED.search(ref) or path not in self.files or len(self.seen) > 63:
             self.open = True
-        elif flag in {"-r", "--requirement"} and path not in self.seen:
-            self.seen.add(path)
-            self.file(_requirements, path)
+        elif (path, flag) not in self.seen:
+            self.seen.add((path, flag))
+            self.file(lambda read, text, here: _requirements(read, text, here, flag == "-r"), path)
 
-    def local(self, ref: str, here: str) -> None:
-        """pip installs a local directory. The project's own (``.``, ``.[test]``) adds nothing:
-        its dependency files are read here. Any other path or a VCS URL is open."""
-        ref = re.split(r"[\s\[;]", ref.replace("{toxinidir}", "."), maxsplit=1)[0]
-        self.open |= "." not in {posixpath.normpath(ref), posixpath.normpath(here + "/" + ref)}
+    def local(self, ref: str) -> None:
+        """pip installs a local directory, relative to its working directory, not the file's. The
+        project's own (``.``, ``.[test]``) adds nothing: its dependency files are read here. Any
+        other path or a VCS URL is open."""
+        self.open |= posixpath.normpath(re.split(r"[\[;]", ref, maxsplit=1)[0].strip()) != "."
 
 
 def _files(repo, commit: str) -> tuple[dict[str, str], set[str]]:
@@ -129,30 +126,28 @@ def _req(spec: object) -> str:
 
 
 def _as(value, kind):
-    """A string where a list belongs would otherwise read as one name per character."""
     if isinstance(value, kind):
         return value
     raise TypeError(f"{kind} expected, not {type(value).__name__}")
 
 
-def _requirements(read: _Read, text: str, here: str) -> None:
-    """pip lines. A URL, VCS or archive line is open. A line with no name (``${PKG}``) raises, so
-    the file is open."""
-    for line in (line.strip() for line in text.splitlines()):
+def _requirements(read: _Read, text: str, here: str, names: bool = True) -> None:
+    """pip lines (a constraints file: options only). A path, URL, VCS or archive line is open; a
+    line with no name (``${PKG}``) raises, so the file is open."""
+    for line in (re.split(r"(?:^|\s)#", line)[0].strip() for line in text.splitlines()):
         if line.startswith("-"):
             _options(read, line.split(), here)
-        elif _LOCAL.match(line) or _ARCHIVE.match(line):
-            read.local(line, here)
-        elif line and not line.startswith(("-", "#")):
+        elif line and names and (_LOCAL.match(line) or _ARCHIVE.match(line)):
+            read.local(line)
+        elif line and names:
             read.deps.add(_req(line))
 
 
 def _options(read: _Read, words: list[str], here: str) -> None:
-    """One pip option line. As pip does, the first ``-r`` is followed, else the first ``-c``;
-    ``-e`` is a path. An option ``_OPTIONS`` does not list is open: pip also expands an
-    abbreviation (``--requirem``)."""
+    """As pip does, the first ``-r`` is followed, else the first ``-c``; ``-e`` is a path. An
+    option ``_OPTIONS`` does not list is open (pip expands ``--requirem``)."""
     found = dict[str, str]()
-    while words and not words[0].startswith("#"):
+    while words:
         word = words.pop(0)
         name, _, value = word.partition("=") if word[:2] == "--" else (word[:2], "", word[2:])
         name = _LONG.get(name, name)
@@ -161,7 +156,7 @@ def _options(read: _Read, words: list[str], here: str) -> None:
         read.open |= name not in _OPTIONS
         found.setdefault(name, value)
     if "-e" in found:
-        read.local(found["-e"], here)
+        read.local(found["-e"])
     if (flag := "-r" if "-r" in found else "-c") in found:
         read.include(flag, found[flag], here)
 
