@@ -226,6 +226,75 @@ def test_python_m_pytest_plugin_is_read(tmp_path: Path) -> None:
     assert roots.plugins == {"plugx"}
 
 
+REFS = [
+    '[env_run_base]\ncommands = [{replace="ref", of=["env_run_base","extra"], extend=true}]\n'
+    'extra = [["pytest","-p","plugx"]]\n',
+    '[env_run_base]\ncommands = {replace="ref", of=["env_run_base","extra"]}\n'
+    'extra = [["pytest","-p","plugx"]]\n',
+    '[env_run_base]\ncommands_pre = {replace="ref", of=["env_run_base","extra"]}\n'
+    'extra = [["pytest","-p","plugx"]]\n',
+    '[env.x]\ncommands = [{replace="ref", of=["env","y","cmds"], extend=true}]\n'
+    '[env.y]\ncmds = [["pytest","-p","plugx"]]\n',
+    '[env_run_base]\ncommands = {a = 1}\n',
+    '[env_run_base]\ncommands = 3\n',
+    '[env_run_base]\ncommands = [[{replace="ref", of=["extra"]}]]\nextra = ["pytest"]\n',
+]
+
+
+@pytest.mark.parametrize("text", REFS)
+def test_tox_toml_refs_and_tables_in_commands_widen(tmp_path: Path, text: str) -> None:
+    assert _roots(tmp_path, {"tox.toml": text}).wide
+
+
+CWD_ROOTS = [
+    ("[testenv]\nchangedir =\n    py311: sub\nsetenv = PYTHONPATH=vendor\n", "tox.ini", "sub/vendor"),
+    ("[testenv]\nchangedir = sub\ncommands = python -m pytest\n", "tox.ini", "sub"),
+    ("[testenv]\nchangedir = sub\ncommands = coverage run -m pytest\n", "tox.ini", "sub"),
+    ('[env_run_base]\nchange_dir = "sub"\ncommands = [["python","-m","pytest"]]\n', "tox.toml", "sub"),
+    ("[testenv]\nchangedir = sub\nsetenv = PYTHONPATH=:vendor\n", "tox.ini", "sub"),
+    ("[testenv]\nchangedir = sub\nsetenv = PYTHONPATH=vendor:\n", "tox.ini", "sub"),
+    ("[testenv]\nchangedir = sub\nsetenv = PYTHONPATH=a::b\n", "tox.ini", "sub"),
+]
+
+
+@pytest.mark.parametrize(("text", "name", "root"), CWD_ROOTS)
+def test_changedir_is_read_or_widens(tmp_path: Path, text: str, name: str, root: str) -> None:
+    roots = _roots(tmp_path, {name: text})
+    assert roots.wide or root in roots.explicit
+    assert not any("\n" in r or ":" in r for r in roots.explicit)
+
+
+PIN_WIDE = [
+    {"tox.ini": "[testenv]\nsetenv =\n    file|.env\n"},
+    {"tox.ini": "[testenv]\nsetenv = PYTEST_ADDOPTS=@a.txt\n", "a.txt": "-q\n"},
+    {"tox.toml": '[env_run_base]\ncommands = [["pytest", {replace="env", name="X"}]]\n'},
+    {"tox.ini": "[testenv]\nchangedir = $X/y\nsetenv = PYTHONPATH=vendor\n"},
+    {"tox.ini": "[testenv]\ncommands = pytest {posargs}\n"},
+    {"tox.ini": "[testenv]\ncommands = {envpython} -m pytest\n"},
+    {"tox.toml": '[env_run_base]\ncommands = [["pytest", {replace="posargs"}]]\n'},
+]
+
+
+@pytest.mark.parametrize("files", PIN_WIDE)
+def test_pinned_shapes_stay_wide(tmp_path: Path, files: dict) -> None:
+    assert _roots(tmp_path, files).wide
+
+
+def test_ini_setenv_pytest_addopts_plugin_is_read(tmp_path: Path) -> None:
+    roots = _roots(tmp_path, {"tox.ini": "[testenv]\nsetenv = PYTEST_ADDOPTS=-p plugx\n"})
+    assert roots.plugins == {"plugx"} and not roots.wide
+
+
+def test_ini_commands_pre_is_read(tmp_path: Path) -> None:
+    roots = _roots(tmp_path, {"tox.ini": "[testenv]\ncommands_pre = pytest -p plugx\n"})
+    assert roots.plugins == {"plugx"} and not roots.wide
+
+
+def test_ini_commands_post_is_read(tmp_path: Path) -> None:
+    roots = _roots(tmp_path, {"tox.ini": "[testenv]\ncommands_post = pytest -o pythonpath=vendor\n"})
+    assert roots.wide or "vendor" in roots.explicit
+
+
 SETUP = "[tool:pytest]\npythonpath = b\n"
 PICK = [
     ({"vendor/pytest.ini": "[pytest]\npythonpath = .\naddopts = -c x\n"}, set()),
