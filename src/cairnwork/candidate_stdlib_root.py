@@ -37,6 +37,7 @@ from collections.abc import Iterable
 
 from cairnwork.candidate_path_write import writes_import_path
 from cairnwork.candidate_shadow import _ALWAYS_SHADOW, _read_source_blobs, _source_batches
+from cairnwork.candidate_stdlib_alias import alias_views
 from cairnwork.candidate_stdlib_imports import imports_and_launchers, pytest_unknown_launcher
 from cairnwork.candidate_stdlib_links import link_adds, link_views, named_candidates
 from cairnwork.candidate_stdlib_refuse import refuse_named
@@ -113,8 +114,9 @@ def refuse_stdlib_named_adds(
     entries = list(entries)
     cands = [(e.path, e.change_type, True) for e in entries if e.path in own and _is_new(e)]
     views = link_views(repo, candidate, entries, own, _NAMES)  # #2049; None: unreadable
-    cands += [(p, c, False) for p, c in views or []]
-    if views is None or link_adds(entries, own, _NAMES):  # judged only under a launcher (#2050)
+    swaps = alias_views(repo, candidate, entries, own, _NAMES)  # a link changes what a name reaches
+    cands += [(p, c, False) for p, c in (views or []) + (swaps or [])]
+    if views is None or swaps is None or link_adds(entries, own, _NAMES):  # under a launcher only
         _refuse_if_links_unsafe(repo, candidate, test_commit)
     # deleting a package marker turns its directory into a possible root (#1869)
     unmarked = [
