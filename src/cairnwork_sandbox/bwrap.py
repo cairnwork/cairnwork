@@ -348,6 +348,7 @@ class BwrapBackend:
         home: Path | None = None,
         mask_home_credentials: bool = True,
         allow_ipc: bool = True,
+        no_cache_under: tuple[Path, ...] = (),
     ) -> Policy:
         # allow_ipc is ignored (#311): --unshare-all gives every run its own IPC namespace (SysV,
         # POSIX message queues) and --dev a fresh /dev, so /dev/shm (POSIX semaphores and shared

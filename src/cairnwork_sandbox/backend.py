@@ -53,6 +53,7 @@ class Backend(Protocol):
         home: Path | None = None,
         mask_home_credentials: bool = True,
         allow_ipc: bool = True,
+        no_cache_under: tuple[Path, ...] = (),
     ) -> Policy:
         """Default-deny policy; raises SandboxError for unsafe or too-broad roots.
 

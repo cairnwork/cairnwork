@@ -36,14 +36,12 @@ SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 _SAFE = re.compile(r"^/[A-Za-z0-9 _./+@~-]*$")
 TIMEZONE_DATA = "/private/var/db/timezone"  # zoneinfo, localtime: tz/<any version>/ (#802)
 SYSTEM_READ_SUBPATHS = ("/usr/lib", "/usr/share", "/System/Library", "/dev", TIMEZONE_DATA)
-# /usr/bin/shasum is a perl script: perl must read it, or every verifier that hashes a file
-# fails with "Can't open perl script". Exactly these two literal paths (council action 3, C1);
-# the rest of /usr/bin stays unreadable (tests/test_seatbelt_shasum.py).
+# /usr/bin/shasum is a perl script: perl must read it, or a verifier that hashes a file fails.
+# Exactly these two literal paths (council action 3, C1); the rest of /usr/bin stays unreadable.
 SHASUM_SCRIPTS = ("/usr/bin/shasum", "/usr/bin/shasum5.34")
-# stdlib mimetypes.init() opens this public system file if it exists and does not catch
-# PermissionError, so a package that calls mimetypes.init() at import fails collection (#1997).
-# Exactly this one literal realpath (Seatbelt matches the resolved path, so /etc/... reads are
-# covered too); no wildcard, no subpath, no wider /etc read.
+# stdlib mimetypes.init() opens this public file and does not catch PermissionError, so an import
+# that calls it fails collection (#1997). Exactly this literal realpath (Seatbelt matches the
+# resolved path); no wildcard, no subpath, no wider /etc read.
 MIME_TYPES_FILES = ("/private/etc/apache2/mime.types",)
 SYSTEM_READ_LITERALS = (
     "/",
@@ -54,9 +52,9 @@ SYSTEM_READ_LITERALS = (
     *SHASUM_SCRIPTS,
     *MIME_TYPES_FILES,
 )
-# Where xcodebuild records that the Xcode license was accepted; a full Xcode's tools
-# refuse to run without reading it. It holds no user data.
+# Where xcodebuild records the accepted Xcode license; a full Xcode refuses to run without it.
 XCODE_LICENSE_PLIST = "/Library/Preferences/com.apple.dt.Xcode.plist"
+CACHE_DIR = r"(.*/)?__pycache__(/.*)?$"  # #2051: write-denied under no_cache_under
 DEVICE_WRITES = ("/dev/null", "/dev/tty", "/dev/dtracehelper")
 CREDENTIAL_HOME_PATHS = (
     ".ssh", ".aws", ".gnupg", ".netrc", ".config", ".docker", ".kube", "Library/Keychains",
@@ -185,10 +183,9 @@ def _local_directory_only() -> bool:
 
 
 def _pyc_under(root: Path, tail: str = r".*\.pyc$") -> str:
-    """#368: a filter for every ``*.pyc`` below root (#2051: tail selects ``__pycache__``). Bytecode
-    the run writes is never read back, so a redirected sys.pycache_prefix cannot load a forged pyc
-    it removes before the after-run scan. Seatbelt matches a symlink by its target: none may be
-    created under a .pyc name, none unlinked (RENAME_SWAP). '.' and '+' need regex escaping."""
+    """#368: a filter for every ``*.pyc`` below root (#2051: tail selects ``__pycache__``). A run's
+    bytecode is never read back, so a redirected sys.pycache_prefix cannot load a forged pyc it
+    removed. Seatbelt matches a symlink by its target: none created or unlinked (RENAME_SWAP)."""
     escaped = re.sub(r"([.+])", r"\\\1", sbpl_path(root))
     return f'(regex #"^{escaped}/{tail}")'
 
@@ -198,17 +195,18 @@ def build_profile(
     write_roots: tuple[Path, ...],
     home: Path | None = None,
     allow_ipc: bool = True,
+    no_cache_under: tuple[Path, ...] = (),
 ) -> Profile:
     """Default-deny profile: reads from system + read_roots, writes to write_roots only.
 
     ``allow_ipc`` covers POSIX/SysV IPC only. False (the blackbox run, #311) drops the semaphore
     rule, so deny-by-default refuses every IPC operation: the run can neither create nor open a
-    named semaphore, POSIX shared memory or an existing SysV object. The trailing ``(deny
-    ipc*)`` only states that; the dropped rule is what does it. What no profile closes on macOS:
-    these namespaces are global, a lookup of an absent name fails (ENOENT) before the sandbox is
-    asked (EPERM), and creating a new SysV object is not mediated, so whether a name or key
-    exists stays observable (docs/SECURITY.md, #316). The user-record lookup (``libinfo``, #527)
-    is allowed in every profile when ``_local_directory_only()`` holds, else noted (unhashed)."""
+    named semaphore, POSIX shared memory or an existing SysV object (the trailing ``(deny ipc*)``
+    only states that). What no profile closes on macOS: these namespaces are global, a lookup of an
+    absent name fails (ENOENT) before the sandbox is asked (EPERM), and creating a new SysV object
+    is not mediated, so whether a name or key exists stays observable (docs/SECURITY.md, #316). The
+    user-record lookup (``libinfo``, #527) is allowed in every profile when
+    ``_local_directory_only()`` holds, else noted (unhashed)."""
     real_home = sbpl_path(home or Path.home())
     for root in (*read_roots, *write_roots):
         _require_narrow(sbpl_path(root), real_home)
@@ -242,7 +240,7 @@ def build_profile(
         *[f"(deny file-read-data {rule})" for rule in pycs],
         *[f"(deny file-write-create (require-all {rule} (vnode-type SYMLINK)))" for rule in pycs],
         *[f"(deny file-write-unlink {rule})" for rule in pycs],
-        *[f"(deny file-write* {_pyc_under(p, r'(.*/)?__pycache__(/.*)?$')})" for p in write_roots],
+        *[f"(deny file-write* {_pyc_under(p, CACHE_DIR)})" for p in no_cache_under],
         *([LIBINFO_RULE] if user_record else []),
         "(deny network*)",
         *([] if allow_ipc else ["(deny ipc*)"]),
@@ -290,13 +288,13 @@ class SeatbeltBackend:
         home: Path | None = None,
         mask_home_credentials: bool = True,
         allow_ipc: bool = True,
+        no_cache_under: tuple[Path, ...] = (),
     ) -> Policy:
-        # Seatbelt is default-deny (allow-list): the owner's home is unreadable whether or not
-        # the explicit credential denies are present, and they mount nothing, so there is no
-        # EPERM under the dedicated account. mask_home_credentials is accepted for the Backend
-        # protocol and intentionally ignored (macOS behaviour is unchanged on either path);
-        # allow_ipc is used (#311).
-        return build_profile(read_roots, write_roots, home, allow_ipc)
+        # Seatbelt is default-deny (allow-list): the owner's home is unreadable with or without the
+        # explicit credential denies, and they mount nothing, so no EPERM under the dedicated
+        # account. mask_home_credentials is accepted for the Backend protocol and ignored (macOS
+        # is unchanged on either path); allow_ipc (#311) and no_cache_under (#2051) are used.
+        return build_profile(read_roots, write_roots, home, allow_ipc, no_cache_under)
 
     def wrap(self, argv: list[str], policy_path: Path) -> list[str]:
         return wrap(argv, policy_path)

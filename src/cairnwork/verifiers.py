@@ -334,6 +334,7 @@ def _run_one_in(batch: _Batch, spec, checkout, plugins, ini_text, private, chann
                 read_roots=(*pytest_config.interpreter_roots(python), ini, private / "guard"),
                 write_roots=(checkout.parent, run_dir),
                 mask_home_credentials=account is None,  # account uid can't enter the owner's home
+                no_cache_under=(checkout,),  # #2051: no __pycache__ writes in the checkout tree
             )
             profile, returncode, timed_out, survivors, evidence = _run_confined(
                 batch.deny, profile, python, argv, profile_path, checkout, env, timeout, log_path,

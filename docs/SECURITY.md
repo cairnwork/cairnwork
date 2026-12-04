@@ -41,12 +41,14 @@ Candidate code runs confined by an OS sandbox; when no working backend exists no
   a file stored as `X.PYC` (what opening `X.pyc` reads there) is covered too. They match that
   suffix only: a run that changes `importlib.machinery.BYTECODE_SUFFIXES` or other import
   machinery in its own process is the in-process case under "What a VERIFIED rests on" below.
-  Writing bytecode outside a `__pycache__` directory stays allowed (see the next bullet for those); a test that reads back
+  Writing bytecode stays allowed (except under the checkout's `__pycache__`, next bullet) and an
+  honest import compiles from source; a test that reads back
   a `.pyc` it wrote (py_compile output, a sourceless import from tmp) fails on macOS, and so does
   deleting or replacing a `.pyc` there (an `rmtree` of a directory holding bytecode). A `.pyc` in
   the candidate commit itself is left to the after-run scan. Linux has no such sandbox rule.
 - **No cache-directory writes in the checkout** (macOS Seatbelt, #2051): every write under a
-  `__pycache__` directory below a write root is denied. A child Python a test starts with a fresh
+  `__pycache__` directory inside the checkout is denied (the verifier's run passes only the
+  checkout; the run's own `TMPDIR` and `HOME` keep every write, so `tmp_path` caches still work). A child Python a test starts with a fresh
   environment, `-E` or `-I` ignores the verifier's `PYTHONDONTWRITEBYTECODE`; it now fails to
   cache and the import still succeeds, so the tree stays clean in the collect step and the real
   run. It only adds a denial. Linux (bwrap) has no equivalent yet: a gap, not a decision.

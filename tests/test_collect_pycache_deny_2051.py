@@ -40,15 +40,30 @@ def _collect(repo, tmp_path, tests):
     return run, read_collected(run)
 
 
-def test_the_profile_denies_cache_dir_writes_and_keeps_every_earlier_rule(tmp_path):
-    write = tmp_path / "w"
-    write.mkdir()
-    text = seatbelt.build_profile((), (write,), home=tmp_path / "home").text
-    root = str(write.resolve())
-    rule = f'(deny file-write* (regex #"^{root}/(.*/)?__pycache__(/.*)?$"))'
-    assert rule in text
+def _profile(tmp_path, **kw):
+    write, checkout = tmp_path / "w", tmp_path / "w" / "co"
+    checkout.mkdir(parents=True, exist_ok=True)
+    return seatbelt.build_profile((), (write,), home=tmp_path / "home", **kw).text, write, checkout
+
+
+def test_the_denial_is_added_only_for_the_named_checkout_tree(tmp_path):
+    plain, write, checkout = _profile(tmp_path)
+    text, _, _ = _profile(tmp_path, no_cache_under=(checkout,))
+    root = str(checkout.resolve())
+    rule = f'(deny file-write* (regex #"^{root}/(.*/)?__pycache__(/.*)?$"))\n'
+    assert text.count(rule) == 1 and text.count("__pycache__") == 1
+    assert str(write.resolve()) + "/(.*/)?__pycache__" not in text  # not the whole write root
     assert text.index("(allow file-write*") < text.index(rule)
-    assert "(allow file-write*" in text and f'(subpath "{root}")' in text  # allow not widened
+    assert text.replace(rule, "") == plain  # it only adds one denial, nothing else changes
+    assert "__pycache__" not in plain  # the existing call shape yields the unchanged profile
+
+
+def test_the_policy_entry_point_passes_the_tree_and_defaults_to_none(tmp_path):
+    _, write, checkout = _profile(tmp_path)
+    home = tmp_path / "home"
+    assert "__pycache__" not in seatbelt.BACKEND.policy((), (write,), home=home).text
+    got = seatbelt.BACKEND.policy((), (write,), home=home, no_cache_under=(checkout,))
+    assert got.text.count("__pycache__") == 1
 
 
 @sandbox
@@ -67,4 +82,42 @@ def test_control_an_ordinary_deferred_test_still_collects_clean(repo, tmp_path):
     assert (
         got.ids == ("tests/test_plain.py::test_plain",)
         or "tests/test_plain.py::test_plain" in got.ids
+    )
+
+
+TMP_AND_HOME = (
+    "import os, pathlib\n"
+    "for var in ('TMPDIR', 'HOME'):\n"
+    "    d = pathlib.Path(os.environ[var]) / 'pkg' / '__pycache__'\n"
+    "    d.mkdir(parents=True)\n"
+    "    (d / 'note.txt').write_bytes(b'x')\n"
+    "def test_tmp_and_home_caches_are_writable():\n    assert True\n"
+)
+CHECKOUT_WRITES = (
+    "import pathlib\n"
+    "root = pathlib.Path(__file__).resolve().parent.parent\n"
+    "try:\n"
+    "    (root / 'tools' / '__pycache__').mkdir()\n"
+    "    refused = False\n"
+    "except PermissionError:\n"
+    "    refused = True\n"
+    "assert refused\n"
+    "(root / 'tools' / 'scratch.txt').write_text('x')  # a tracked-tree write still happens\n"
+    "def test_ok():\n    assert True\n"
+)
+
+
+@sandbox
+def test_must_pass_cache_dirs_in_the_run_tmp_and_home_are_still_writable(repo, tmp_path):
+    run, got = _collect(repo, tmp_path, {"tests/test_tmp_home.py": TMP_AND_HOME})
+    assert not got.unusable, got.unusable
+    assert "tests/test_tmp_home.py::test_tmp_and_home_caches_are_writable" in got.ids
+
+
+@sandbox
+def test_must_block_a_cache_dir_in_the_checkout_but_other_writes_are_still_seen(repo, tmp_path):
+    run, got = _collect(repo, tmp_path, {"tests/test_co.py": CHECKOUT_WRITES})
+    # only the tracked-tree write is reported: the cache-dir attempt was refused, left no trace
+    assert got.unusable == "collect-mutated" and run.mutated == ("extra tools/scratch.txt",), (
+        run.mutated
     )
