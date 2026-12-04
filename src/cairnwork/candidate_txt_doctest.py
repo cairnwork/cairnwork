@@ -16,7 +16,22 @@ _DEFAULT_GLOB = "test*.txt"
 _DEFAULT_ENCODING = "utf-8-sig"
 _FAIL_CLOSED_GLOB = "*"
 _CONFIG_NAMES = frozenset(name for name, _, _ in _CANDIDATES)
-_CONFTEST_MARKS = (b"doctest", b"collect_file", b"pytest_configure")
+# A conftest that can change which files pytest collects as doctests: a collect hook, or the
+# doctest glob / encoding / module names. A bare "doctest" (e.g. the doctest_namespace fixture) or
+# pytest_configure alone does not.
+_CONFTEST_MARKS = (
+    b"collect_file",
+    b"doctest_glob",
+    b"doctestglob",
+    b"doctest-glob",
+    b"doctest_encoding",
+    b"_pytest.doctest",
+    b"doctestmodule",
+    b"doctestitem",
+    b"doctesttextfile",
+)
+# doctest addopts words that never change which files are collected.
+_INERT_DOCTEST_WORDS = frozenset({"--doctest-modules", "--doctest-continue-on-failure"})
 _SYMLINK_MODE = "120000"
 
 
@@ -32,14 +47,31 @@ def collected_text_paths(repo: Path, commit: str, paths: list[str]) -> dict[str,
         globs, encoding = _config_surface(repo, commit, modes)
     except (GitCommandError, OSError, UnicodeError, ValueError, PytestConfigError):
         globs, encoding = {_FAIL_CLOSED_GLOB}, _DEFAULT_ENCODING
+    exact = globs - {_FAIL_CLOSED_GLOB}
     collected: dict[str, str] = {}
     for path in paths:
         if path.endswith(".py") or not _collected(path, globs):
             continue
         if modes.get(path) == _SYMLINK_MODE:
             raise ValueError(f"{commit}:{path} is a symlink that pytest may collect as a doctest")
+        if not _collected(path, exact) and not _has_examples(repo, commit, path, encoding):
+            continue  # only the fail-closed `*` reaches it, and it holds nothing doctest runs
         collected[path] = encoding
     return collected
+
+
+def _has_examples(repo: Path, commit: str, path: str, encoding: str) -> bool:
+    """False for a file under the fail-closed `*` that doctest could not read examples from
+    (binary, undecodable, or no parseable example): pytest would not run anything from it. A blob
+    that cannot be read here stays collected."""
+    try:
+        raw = read_git_bytes(repo, "cat-file", "blob", f"{commit}:{path}")
+    except GitCommandError:
+        return True
+    try:
+        return bool(doctest_source(raw, encoding))
+    except (ValueError, UnicodeError):
+        return False
 
 
 def _tree_modes(repo: Path, commit: str) -> dict[str, str]:
@@ -116,8 +148,9 @@ def _addopt_globs(words: list[str]) -> set[str]:
             values.add(words[index + 1])
         elif (
             "doctest" in word
-            and word != "--doctest-modules"
-            and not word.startswith("--doctest-glob")
+            and word not in _INERT_DOCTEST_WORDS
+            and not word.startswith(("--doctest-glob", "--doctest-report"))
+            and not word.endswith("no:doctest")
         ):
             values.add(_FAIL_CLOSED_GLOB)  # a doctest option this reader does not parse
     return values

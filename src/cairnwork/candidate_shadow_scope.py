@@ -81,25 +81,15 @@ def inherited_signals_only(
     if base_commit is None:
         return False
     try:
-        text_doctests = collected_text_paths(repo, candidate, list(changed))
         for path, kind in changed.items():
             low = _name_key(path)
-            encoding = text_doctests.get(path)
-            if not low.endswith(".py") and encoding is None:
+            if not low.endswith(".py"):
                 return False
             if kind not in {"ADD", "MODIFY", "DELETE"}:
                 return False
             new = b"" if kind == "DELETE" else _blob(repo, candidate, path)
             old = None if kind == "ADD" else _blob(repo, base_commit, path)
-            views = [(old, new)] if low.endswith(".py") else []
-            if encoding is not None:
-                views.append(
-                    (
-                        None if old is None else doctest_source(old, encoding),
-                        doctest_source(new, encoding),
-                    )
-                )
-            if any(machinery_changed(o, n, _WORDS, _WORDS, frozenset()) for o, n in views):
+            if machinery_changed(old, new, _WORDS, _WORDS, frozenset()):
                 return False
     except (GitCommandError, OSError, ValueError, UnicodeError):
         return False
