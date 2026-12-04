@@ -10,6 +10,7 @@ import re
 import shlex
 import tomllib
 
+from cairnwork.candidate_doctest_hooks import PLAIN_ACTIONS, reserved, squash, unsafe_hook_use
 from cairnwork.candidate_stdlib_imports import (
     _CONFIGS,
     _has_doctest_addopts,
@@ -23,20 +24,6 @@ _NAME = re.compile(
     r"doctest[-_]?(modules|glob|encoding)|DoctestModule|DoctestTextfile|_pytest\.doctest",
     re.IGNORECASE,
 )
-# argparse actions that only store what the command line says. Any other action (a custom class,
-# a helper's value) runs code while pytest parses addopts and may set any option.
-_PLAIN_ACTIONS = {
-    "store",
-    "store_true",
-    "store_false",
-    "store_const",
-    "append",
-    "append_const",
-    "count",
-    "extend",
-    "help",
-    "version",
-}
 _TEXT_GLOB = "test*.txt"  # pytest's default --doctest-glob
 _ENTRY_POINT_FILES = {"pyproject.toml", "setup.cfg", "setup.py"}
 # Hooks that only report or run tests; any other pytest_* hook may change what is collected.
@@ -130,7 +117,39 @@ def _config_launches(text: str, leaf: str) -> bool:
         addopts = table.get("addopts", "")
         if _has_doctest_addopts(addopts) or table.get("doctest_glob") or _addopts_plugins(addopts):
             return True
+        if _addopts_mention_doctest(addopts) or _names_text_file(addopts, table):
+            return True
     return False
+
+
+def _addopts_words(addopts: object) -> list[str]:
+    return [str(w) for w in addopts] if isinstance(addopts, list) else shlex.split(str(addopts))
+
+
+def _addopts_mention_doctest(addopts: object) -> bool:
+    """C1: any addopts word that holds ``doctest`` once case and ``-``/``_`` are ignored (a
+    computed conftest option can be switched on by any spelling argparse accepts). Only the
+    plugin-disable spellings ``-p no:doctest`` and ``-pno:doctest`` are allowed."""
+    words = _addopts_words(addopts)
+    for index, word in enumerate(words):
+        if "doctest" not in squash(word):
+            continue
+        previous = words[index - 1] if index else ""
+        if word in ("no:doctest", "-pno:doctest") and (word != "no:doctest" or previous == "-p"):
+            continue
+        return True
+    return False
+
+
+def _names_text_file(addopts: object, table: dict) -> bool:
+    """C2: pytest runs a ``.txt`` or ``.rst`` file named on its command line as a doctest,
+    whatever the glob says. An addopts word that holds such a suffix (as a path, a node id or an
+    option value) counts, and so does a ``testpaths`` entry that holds one or is a glob."""
+    paths = _addopts_words(table.get("testpaths", ""))
+    if any(mark in word for word in paths for mark in "*?["):
+        return True
+    words = [*_addopts_words(addopts), *paths]
+    return any(suffix in word.casefold() for word in words for suffix in (".txt", ".rst"))
 
 
 def _is_text_doctest_name(path: str) -> bool:
@@ -173,7 +192,7 @@ def _blob(repo, commit: str, path: str) -> bytes:
 
 def _addopts_plugins(addopts: object) -> set[str]:
     """Modules loaded by ``-p`` in addopts (string or TOML list); ``no:`` switches are skipped."""
-    words = [str(w) for w in addopts] if isinstance(addopts, list) else shlex.split(str(addopts))
+    words = _addopts_words(addopts)
     names = set()
     for index, word in enumerate(words):
         name = ""
@@ -196,23 +215,19 @@ def _python_signal(raw: bytes) -> list[str] | None:
     """None when the module turns doctest on; else the plugin modules it loads."""
     tree = ast.parse(raw)
     skipped: set[int] = set()
-    for node in ast.walk(tree):
+    for node in ast.walk(tree):  # ``x.doctestmodules = False`` switches doctest off
         if isinstance(node, ast.Assign) and _is_off(node.value):
-            skipped |= {id(n) for target in node.targets for n in ast.walk(target)}
-        elif isinstance(node, ast.Call) and len(node.args) > 2 and _is_off(node.args[2]):
-            skipped |= {id(n) for n in ast.walk(node)}  # setattr(option, "doctestmodules", False)
+            skipped |= {id(target) for target in node.targets}
     plugins: list[str] = []
-    if _unsafe_shape(tree):
+    if _unsafe_shape(tree) or unsafe_hook_use(tree):
         return None
     for node in ast.walk(tree):
-        if id(node) in skipped:
-            continue
         loaded = _loaded_plugins(node)
         if loaded is not None:
             if not loaded:
                 return None
             plugins.extend(loaded)
-        elif _mentions_doctest(node):
+        elif id(node) not in skipped and _mentions_doctest(node):
             return None
     return plugins
 
@@ -251,8 +266,8 @@ def _plain_option_read(node: ast.Attribute, parents: dict) -> bool:
     attr = parents.get(id(node))
     if not (isinstance(attr, ast.Attribute) and isinstance(attr.ctx, ast.Load)):
         return False
-    if attr.attr.startswith("_"):
-        return False
+    if attr.attr.startswith("_") or reserved(attr.attr):
+        return False  # ``file_or_dir`` and the like are live lists that pytest reads later
     outer = parents.get(id(attr))
     if isinstance(outer, ast.Call) and outer.func is attr:
         return False
@@ -289,7 +304,7 @@ def _custom_option(node: ast.AST) -> bool:
         return False
     for kw in node.keywords:
         value = kw.value.value if isinstance(kw.value, ast.Constant) else None
-        if kw.arg is None or (kw.arg == "action" and value not in _PLAIN_ACTIONS):
+        if kw.arg is None or (kw.arg == "action" and value not in PLAIN_ACTIONS):
             return True
         if kw.arg == "dest" and not (isinstance(value, str) and not _NAME.search(value)):
             return True
