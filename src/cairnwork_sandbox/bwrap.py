@@ -171,8 +171,8 @@ def _require_narrow(root: str, real_home: str) -> None:
 
 
 def cache_dirs(roots: tuple[Path, ...]) -> tuple[Path, ...]:
-    """#2051: the ``__pycache__`` dirs below each root (itself too), not symlinks; policy() freezes
-    them, since a mount cannot cover a dir made later. A root of '/' is refused."""
+    """#2051: existing ``__pycache__`` dirs below each root (itself too), not symlinks; policy()
+    freezes them because a mount cannot cover a dir made later. A root of '/' is refused."""
     top = {Path(_safe(root)) for root in roots}
     if Path("/") in top:
         raise SandboxError("no_cache_under '/' would bind every cache dir; name the checkout")

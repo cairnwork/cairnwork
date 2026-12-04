@@ -41,24 +41,22 @@ Candidate code runs confined by an OS sandbox; when no working backend exists no
   a file stored as `X.PYC` (what opening `X.pyc` reads there) is covered too. They match that
   suffix only: a run that changes `importlib.machinery.BYTECODE_SUFFIXES` or other import
   machinery in its own process is the in-process case under "What a VERIFIED rests on" below.
-  Writing bytecode stays allowed (except under the checkout's `__pycache__`, next bullet) and an
+  Writing bytecode stays allowed (except under cache paths covered by the next bullet) and an
   honest import compiles from source; a test that reads back
   a `.pyc` it wrote (py_compile output, a sourceless import from tmp) fails on macOS, and so does
   deleting or replacing a `.pyc` there (an `rmtree` of a directory holding bytecode). A `.pyc` in
   the candidate commit itself is left to the after-run scan. Linux has no such sandbox rule.
-- **No cache-directory writes in the checkout** (#2051): every write under a `__pycache__`
-  directory inside the checkout is denied (the verifier's run passes only the checkout; the run's
-  own `TMPDIR` and `HOME` and the directories beside the checkout keep every write, so `tmp_path`
-  caches still work). A child Python a test starts with a fresh environment, `-E` or `-I` ignores
-  the verifier's `PYTHONDONTWRITEBYTECODE`; it now fails to cache and the import still succeeds,
-  so the tree stays clean in the collect step and the real run. It only adds a denial.
-  macOS Seatbelt: a path rule, plus a refusal to unlink (rename away) the checkout and each of its
-  ancestors, so renaming the checkout, writing under the new name and renaming back is refused;
-  hard links and symlinks into a cache directory are refused too. Moving a subdirectory out and
-  back, or a directory built beside the checkout in, is not refused; the after-run scan marks the
-  checkout changed. Linux (bwrap): a read-only bind over each `__pycache__` directory that exists
-  in the checkout when the run starts (a rename keeps the mount). A cache directory first created
-  by the run cannot be covered by a mount and stays writable on Linux: a gap, not a decision.
+- **Checkout cache directories** (#2051): writes to existing `__pycache__` directories inside the
+  checkout are denied. The verifier also rejects leftover checkout bytecode after the run. The
+  run's own `TMPDIR` and `HOME` and the directories beside the checkout keep every write, so
+  `tmp_path` caches still work. On macOS, Seatbelt's path rule denies writes to cache directories
+  created during the run too; it also refuses to unlink (rename away) the checkout and each of its
+  ancestors. Hard links and symlinks into a cache directory are refused. Moving a subdirectory out
+  and back, or a directory built beside the checkout in, is not refused; the after-run scan marks
+  the checkout changed. On Linux, bwrap read-only-binds each `__pycache__` directory present when
+  the policy is built (a rename keeps the mount). A cache directory created later can be written,
+  but leftover bytecode causes the run to fail. Bytecode written and removed before the post-run
+  checks is outside this guarantee.
   The denial does not cover the other shapes, which a test author must handle: a child pytest
   writes `.pytest_cache` into its rootdir (pass `-p no:cacheprovider`, or run it in `tmp_path`);
   a child with a fresh environment and no `TMPDIR` cannot write the system temp directory, so

@@ -1,9 +1,6 @@
-"""#2051 direction 2: the sandbox denies writes to ``__pycache__`` inside the checkout, so a child
-Python started with a fresh environment (or ``-E``/``-I``) cannot write the cache the verifier's own
-protective environment never reaches. The import still succeeds; the tree stays clean. Real quiet
-collect run under the sandbox; the child starts at collection time so the test is not a race with
-the parent's kill. Controls: an ordinary deferred test still collects, and tracked-file changes
-still refuse (the denial only adds a block, it hides nothing)."""
+"""#2051: pre-existing checkout ``__pycache__`` directories are write-denied by the sandbox.
+Linux cannot mount a directory created after launch; leftover bytecode is rejected by the post-run
+check. Controls: ordinary deferred tests still collect, and tracked-file changes still refuse."""
 
 import subprocess
 import sys
@@ -22,10 +19,7 @@ from cairnwork_sandbox import bwrap, seatbelt
 from cairnwork_sandbox.backend import SandboxError
 
 sandbox = pytest.mark.sandbox
-# Linux bwrap only binds __pycache__ dirs that exist at start; one the run creates stays writable
-# (known gap, docs/SECURITY.md). The tests below assert that outcome there, they do not hide it.
 LINUX = sys.platform != "darwin"
-GAP = "extra directory tools/__pycache__"
 HELPER = "VALUE = 7\n"
 RUN = "import sys\nsys.path.insert(0, 'tools')\nimport helper\nprint(helper.VALUE)\n"
 CHILD = (
@@ -79,9 +73,9 @@ def test_the_policy_entry_point_passes_the_tree_and_defaults_to_none(tmp_path):
 
 @sandbox
 @pytest.mark.parametrize("flags", ["[]", "['-E']", "['-I']"])
-def test_a_child_python_with_a_fresh_env_cannot_dirty_the_checkout(repo, tmp_path, flags):
+def test_a_child_python_import_is_clean_or_rejected_for_checkout_bytecode(repo, tmp_path, flags):
     run, got = _collect(repo, tmp_path, {"tests/test_child.py": CHILD.format(flags=flags)})
-    if LINUX:  # the gap: the child makes tools/__pycache__ itself, collection refuses the run
+    if LINUX:  # bwrap cannot mount the new cache dir, so collection rejects the changed checkout
         assert got.unusable in ("collect-mutated", "collect-survivors"), got.unusable
         return
     assert not got.unusable, got.unusable
@@ -135,10 +129,10 @@ def test_must_pass_cache_dirs_in_the_run_tmp_and_home_are_still_writable(repo, t
 
 
 @sandbox
-def test_must_block_a_cache_dir_in_the_checkout_but_other_writes_are_still_seen(repo, tmp_path):
+def test_checkout_cache_and_unrelated_writes_are_detected(repo, tmp_path):
     run, got = _collect(repo, tmp_path, {"tests/test_co.py": CHECKOUT_WRITES})
-    # only the tracked-tree write is reported: the cache-dir attempt was refused, left no trace
-    want = {"extra tools/scratch.txt"} | ({GAP} if LINUX else set())  # Linux: the known gap
+    # The cache mkdir succeeds on Linux; both it and the unrelated checkout write are detected.
+    want = {"extra tools/scratch.txt"} | ({"extra tools/__pycache__"} if LINUX else set())
     assert got.unusable == "collect-mutated" and set(run.mutated) == want, run.mutated
 
 
@@ -152,6 +146,29 @@ def _real_run(repo, tmp_path, files):
         "r",
     )
     return run
+
+
+@sandbox
+@pytest.mark.skipif(not LINUX, reason="new cache directories are writable under bwrap")
+def test_leftover_bytecode_in_a_runtime_created_checkout_cache_fails_the_run(repo, tmp_path):
+    """bwrap cannot mount a cache directory created after launch; the post-run scan rejects its
+    bytecode, so the run cannot pass even though the write itself was permitted."""
+    test = (
+        "import pathlib, py_compile, sys\n"
+        "def test_create_bytecode_in_new_cache_dir():\n"
+        "    root = pathlib.Path(__file__).resolve().parent.parent\n"
+        "    cache = root / 'tests' / '__pycache__'\n"
+        "    cache.mkdir()\n"
+        "    py_compile.compile(__file__, cfile=str(cache / ('test_cache.' + "
+        "sys.implementation.cache_tag + '.pyc')), doraise=True)\n"
+    )
+    run = _real_run(repo, tmp_path, {"tests/test_cache.py": test})
+    assert run.returncode == 0, run.log_path.read_text()
+    assert run.forged and any("tests/__pycache__/test_cache" in item for item in run.forged), (
+        run.forged,
+        run.why,
+    )
+    assert "FORGED_BYTECODE" in run.why and not run.observation.passed, run.why
 
 
 SIBLING = (

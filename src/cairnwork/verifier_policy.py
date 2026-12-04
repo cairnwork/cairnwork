@@ -1,4 +1,4 @@
-"""The sandbox policy for one verifier run (#2051: no __pycache__ writes in the checkout tree)."""
+"""Verifier sandbox policy (#2051: deny writes to existing checkout caches; scan leftovers)."""
 
 from __future__ import annotations
 

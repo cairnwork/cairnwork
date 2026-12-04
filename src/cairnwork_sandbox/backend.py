@@ -60,8 +60,8 @@ class Backend(Protocol):
 
         ``allow_ipc`` False denies named IPC (POSIX semaphores and shared memory, SysV IPC) where
         the backend shares it between runs; the blackbox run passes it (#311). A backend whose every
-        run already has its own IPC namespace may ignore it (bwrap). ``no_cache_under`` (#2051):
-        checkouts whose ``__pycache__`` dirs a run cannot write.
+        run already has its own IPC namespace may ignore it (bwrap). ``no_cache_under`` (#2051)
+        limits checkout cache writes; leftover bytecode fails verification.
         """
         ...
 
