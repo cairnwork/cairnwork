@@ -8,7 +8,7 @@ from cairnwork.candidate_added_names import reached_names
 from tests.test_candidate_added_names_2045 import DOC, DOCG, INI, OS, PY, RUN, SUB, B, P, T
 from tests.test_candidate_stdlib_root_1829 import _git
 
-TOX = "[testenv]\ncommands"
+TOX, SCRIPT = "[testenv]\ncommands", {"tools/run.py": "import zzmod\n"}
 NAMED = {
     "X1q-subprocess-dash-m-string": {B: SUB},
     "X1q-shell-string-dash-m": {B: f"{RUN}'python3 -m zzmod', shell=True)\n"},
@@ -75,6 +75,15 @@ FD = (
     "    mock.patch('x.y', f'{tmp_path}')\n    pytest.fail(f'truncated {1}')\n"
     "    mock.patch.object(m, 'X', f'{tmp_path}')\n"
 )
+NAMED |= {"python-script-file": {B: f"{RUN}[sys.executable, '-u', 'tools/run.py'])\n", **SCRIPT}}
+WIDE = {
+    "python-long-option": f"{RUN}[sys.executable, '--foo', '-m', 'zzmod'])\n",
+    "python-dash-c": f"{RUN}[sys.executable, '-c', 'import zzmod'])\n",
+    "python-stdin": f"{RUN}[sys.executable, '-'], input=b'import zzmod')\n",
+    "python-bare-dash-m": f"{RUN}[sys.executable, '-m'])\n",
+    "variable-head-dash-p": "import subprocess\n\n\ndef t(pt):\n"
+    "    subprocess.run([pt, '-p', 'x'])\n",
+}
 
 
 def _reached(tmp_path, files):
@@ -127,3 +136,9 @@ def test_a_config_or_argfile_that_cannot_be_read_leaves_strict_open(tmp_path, fi
 def test_a_symlink_where_pytest_reads_source_is_open(tmp_path, files):
     got = _reached(tmp_path, {**X, **files})  # an argfile carries pytest options only
     assert got.strict_open and ("" in got.dynamic_prefixes or "a.txt" in files)
+
+
+@pytest.mark.parametrize("text", list(WIDE.values()), ids=list(WIDE))
+def test_a_python_or_variable_command_this_step_cannot_read_is_wide(tmp_path, text):
+    got = _reached(tmp_path, {B: text})
+    assert got.strict_open and "" in got.dynamic_prefixes
