@@ -14,6 +14,7 @@ from conftest import commit_change, git
 from run_root_scope import lock_held, own_run_id, own_run_names
 
 import cairnwork.verifiers as verifiers
+import cairnwork_sandbox
 from cairnwork.journal import Journal
 from cairnwork.notary import Notary
 from cairnwork.ownership import OwnershipLedger
@@ -159,8 +160,6 @@ def test_owner_only_files_are_not_readable_where_the_sandbox_allows_reading(proj
 
 
 def test_escaped_process_is_killed(project):
-    import cairnwork_sandbox
-
     code = (
         "import subprocess, sys\n"
         "def test_spawn():\n"
@@ -324,22 +323,22 @@ def test_tests_can_run_git_in_the_checkout_they_do_not_own(project):
 
 
 def test_account_may_write_next_to_the_repo_and_a_replaced_checkout_fails(project):
-    """cairnwork#38 under the account: the sticky work directory takes new files. Since #240 the
-    checkout is the account's own copy, so it can move it away and plant a symlink, as in owner
-    mode; the owner then compares nothing and reports the checkout replaced."""
+    """cairnwork#38 under the account: new files may sit beside the repo. Seatbelt refuses to move
+    the checkout away (#2051); elsewhere the symlink swap is reported as the checkout replaced."""
     code = (
-        "import os\n"
-        "from pathlib import Path\n"
-        "repo = Path(__file__).resolve().parents[1]\n"
-        "def test_layout():\n"
-        "    (repo.parent / 'nexus-runtime-targets').mkdir()\n"
-        "    os.rename(repo, repo.parent / 'moved')\n"
+        "import os\nfrom pathlib import Path\nrepo = Path(__file__).resolve().parents[1]\n"
+        "def test_layout():\n    (repo.parent / 'nexus-runtime-targets').mkdir()\n"
+        "    try:\n        os.rename(repo, repo.parent / 'moved')\n    except OSError:\n"
+        "        print('REFUSED', repo.is_dir() and not repo.is_symlink())\n        raise\n"
         "    os.symlink(repo.parent / 'moved', repo)\n"
     )
     result = verify(project, {"tests/test_layout.py": code}, "tests/test_layout.py")
     log = result.log_path.read_text()
-    assert result.outcomes == {"tests/test_layout.py::test_layout": "passed"}, log
-    assert result.mutated == ("checkout replaced",) and not result.observation.passed, log
+    seatbelt = getattr(cairnwork_sandbox.platform_backend(), "name", None) == "seatbelt"
+    want = ("failed", ()) if seatbelt else ("passed", ("checkout replaced",))
+    assert result.outcomes == {"tests/test_layout.py::test_layout": want[0]}, log
+    assert ("REFUSED True" in log) == seatbelt, log  # printed only after the mkdir beside it
+    assert result.mutated == want[1] and not result.observation.passed, log
     clone_id = result.log_path.parent.name.split(".")[0]
     assert not (ACCOUNT.run_root / f"{clone_id}.work").exists(), "work directory left behind"
 
