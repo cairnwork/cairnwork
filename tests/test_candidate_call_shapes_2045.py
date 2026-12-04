@@ -176,6 +176,7 @@ UNSEEN = [  # a write the reader cannot follow: a (None, None) pair
     "sys.modules['subprocess'].run(['x'], env={'PYTHONPATH': 'v'})",
     "__import__('subprocess').run(['x'], env={'PYTHONPATH': 'v'})",
     "import ctypes\nctypes.CDLL(None).setenv(b'PYTHONPATH', b'v', 1)",
+    "import ctypes\nlibc = ctypes.CDLL(None)\nlibc.setenv(b'PYTHONPATH', b'v', 1)",
     "exec(\"os.environ['PYTHONPATH'] = 'v'\")",
     "eval(compile(\"os.putenv('PYTHONPATH', 'v')\", 'x', 'eval'))",
     "code = \"os.environ['PYTHONPATH'] = 'v'\"\nexec(code)",
