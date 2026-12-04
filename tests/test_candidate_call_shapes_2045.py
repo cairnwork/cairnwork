@@ -121,6 +121,14 @@ NAMED = [  # a named PYTHONPATH write; nothing it writes is unseen
     f"subprocess.check_output(['x'], env={D})",
     f"subprocess.run(['x'], env={D})",
     f"os.environ.update({D})",
+    "import posix\nposix.environ[b'PYTHONPATH'] = b'v'",  # the same environ under other module names
+    "from posix import environ\nenviron[b'PYTHONPATH'] = b'v'",
+    "import tempfile\ntempfile._os.environ['PYTHONPATH'] = 'v'",
+    f"asyncio.get_event_loop().subprocess_exec(object, 'x', env={D})",
+    f"asyncio.get_event_loop().subprocess_shell('x', env={D})",
+    f"import nox\n@nox.session\ndef s(session):\n    session.conda_install('x', env={D})",
+    "import nox\n@nox.session\ndef s(session):\n    session.virtualenv.env['PYTHONPATH'] = 'v'",
+    "import nox\n@nox.session\ndef s(session):\n    session.virtualenv.env.update(PYTHONPATH='v')",
 ]
 UNSEEN = [  # a write the reader cannot follow: a (None, None) pair
     f"for e in (os.environ,):\n    {E}",
@@ -156,6 +164,26 @@ UNSEEN = [  # a write the reader cannot follow: a (None, None) pair
     f"class P(subprocess.Popen):\n    pass\nP(['x'], env={D})",
     "a, b = os, 1\na.environ['PYTHONPATH'] = 'v'",
     "m = [os]\nm[0].environ['PYTHONPATH'] = 'v'",
+    # dynamic reach to os or a launcher: the reader does not follow it
+    "os.__dict__['environ']['PYTHONPATH'] = 'v'",
+    "sys.modules['os'].environ['PYTHONPATH'] = 'v'",
+    "__import__('os').environ['PYTHONPATH'] = 'v'",
+    "import importlib\nimportlib.import_module('o' + 's').environ['PYTHONPATH'] = 'v'",
+    "globals()['os'].environ['PYTHONPATH'] = 'v'",
+    "import builtins\nbuiltins.__import__('os').environ['PYTHONPATH'] = 'v'",
+    "x = vars(subprocess)\nx['run'](['x'], env={'PYTHONPATH': 'v'})",
+    "getattr(subprocess, 'ru' + 'n')(['x'], env={'PYTHONPATH': 'v'})",
+    "sys.modules['subprocess'].run(['x'], env={'PYTHONPATH': 'v'})",
+    "__import__('subprocess').run(['x'], env={'PYTHONPATH': 'v'})",
+    "import ctypes\nctypes.CDLL(None).setenv(b'PYTHONPATH', b'v', 1)",
+    "exec(\"os.environ['PYTHONPATH'] = 'v'\")",
+    "eval(compile(\"os.putenv('PYTHONPATH', 'v')\", 'x', 'eval'))",
+    "code = \"os.environ['PYTHONPATH'] = 'v'\"\nexec(code)",
+    "exec(open('x.py').read())",
+    "def t(monkeypatch):\n    monkeypatch.context().__enter__().setenv('PYTHONPATH', 'v')",
+    "import pytest\ndef t(request):\n    request.getfixturevalue('monkeypatch').setenv('PYTHONPATH', 'v')",
+    "def tox_testenv_create(venv, action):\n    venv.envconfig.setenv['PYTHONPATH'] = 'v'",
+    "def tox_before_run_commands(tox_env):\n    tox_env.conf['set_env']['PYTHONPATH'] = 'v'",
 ]
 ESCAPE = [  # taken in a way that is neither a known read nor a known write
     "g = os.environ.fromkeys",
@@ -192,6 +220,10 @@ QUIET_ENV = [
     "d = {k: v for k, v in os.environ.items()}",
     "e = os.environ.copy()\nprint(e)",
     "for k, v in os.environ.items():\n    print(k)",
+    # honest shapes near the new rules: a plain module import, a constant key, a compiled regex
+    "import importlib\nimportlib.import_module('json').dumps({})",
+    "import sys\nprint(sys.modules['json'], getattr(sys, 'argv'))",
+    "import re\npattern = re.compile('x')\nprint(getattr(pattern, 'pattern'))",
 ]
 
 
