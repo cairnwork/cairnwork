@@ -1,6 +1,5 @@
-"""#2045 shared shape check, parts 2 and 3: environment writes (a consumer calls
-``module_env_writes``; a ``(None, None)`` pair means *unseen*) and pytest runs (a consumer calls
-``module_pytest_runs``; ``[None]`` means unseen):
+"""#2045 shared shape check, part 2: environment writes (a consumer calls ``module_env_writes``;
+a ``(None, None)`` pair means *unseen*):
 
 * ``env_writes(node, aliases)``: the ``(key, value)`` pairs one statement or call writes.
 * ``environ_escapes(module, aliases)``: nodes that *take* ``os.environ`` / ``os.environb`` /
@@ -14,25 +13,12 @@ from __future__ import annotations
 import ast
 import builtins
 import re
-import shlex
 
 _ENVIRON = frozenset({"os.environ", "os.environb", "session.env"})  # session: nox's argument
 _RUNNERS = {f"subprocess.{f}" for f in ("run", "Popen", "call", "check_call", "check_output")}
 _RUNNERS |= {"session.run", "session.run_install", "session.install", "session.run_always"}
 _RUNNERS |= {f"asyncio.create_subprocess_{f}" for f in ("exec", "shell")}
 _EXECS = re.compile(r"os\.(exec|spawn|posix_spawn)(\w*)")
-_SHELLS = frozenset({"os.system", "os.popen", "subprocess.getoutput", "subprocess.getstatusoutput"})
-_SHELLS |= {"asyncio.create_subprocess_shell"}
-_PYTEST_WORD = re.compile(r"(py\.test|pytest)(-?\d[\d.]*)?(\.exe)?")
-_PYTEST_MODULE = re.compile(r"(py\.test|_?pytest(\..*)?)")
-_HINT = re.compile(r"py\.?test")
-_SHELL_NAMES = frozenset({"sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh"})
-_CLUSTER = re.compile(r"-[a-z]*c[a-z]*")  # sh -c, bash -lc
-_PYTHON = re.compile(r"python[\d.]*")
-_PYOPT = re.compile(r"-([BdEhiIOPqsSuvVxbR]*)([mc])(.*)")  # -m pytest, -mpytest, -Impytest, -c code
-_MAINS = frozenset({"pytest.main", "pytest.cmdline.main", "_pytest.config.main"})
-_ENTRY_POINTS = _MAINS | {"pytest.console_main"}
-_RUN_MODULES = frozenset({"pytest", "_pytest", "runpy", "subprocess", "os", "asyncio"})
 _GUARDED = frozenset({"os", "sys", "site", "subprocess", "pytest", "_pytest", "runpy", "asyncio"})
 _READERS = {"dict", "len", "list", "sorted", "set", "tuple", "print", "repr", "str", "copy.copy"}
 _METHODS = {"get", "copy", "items", "keys", "values", "update", "setdefault", "pop", "clear"}
@@ -286,161 +272,3 @@ def _mapping(node: ast.expr, aliases: dict[str, str]) -> list[Pair]:
     if called == "os.environ.copy" or qualname(node, aliases) in _ENVIRON:
         return []
     return [UNSEEN]
-
-
-def command_argv(node: ast.Call, aliases: dict[str, str]) -> list[str | None] | None:
-    """Words of the command a subprocess / ``session.run`` / ``os.system`` / ``os.exec*`` /
-    ``os.spawn*`` / asyncio call really runs: text for a constant word, None for any other;
-    ``[None]`` when the command cannot be seen at all or is reached through a rebound name.
-    None when the call runs no command. A string without ``shell=True`` is one word."""
-    argv = _command_argv(node, plain(aliases))
-    return [None] if argv is not None and through_rebound(node.func, aliases) else argv
-
-
-def _command_argv(node: ast.Call, aliases: dict[str, str]) -> list[str | None] | None:
-    name = qualname(node.func, aliases) or ""
-    if launcher := _EXECS.fullmatch(name):
-        return _launched(launcher[1], launcher[2], node.args)
-    if name not in _RUNNERS and name not in _SHELLS:
-        return None
-    if any(k.arg is None for k in node.keywords):
-        return [None]  # **opts may carry args, shell or executable
-    kw = {k.arg: k.value for k in node.keywords}
-    shell = name in _SHELLS or any(
-        k.arg == "shell" and not (isinstance(k.value, ast.Constant) and not k.value.value)
-        for k in node.keywords
-    )
-    first = node.args[0] if node.args else kw.get("args")
-    if name.startswith("session.") or name == "asyncio.create_subprocess_exec":
-        words = list(node.args)
-        if not words or isinstance(words[0], ast.Starred):
-            return [None]
-    elif isinstance(first, ast.List | ast.Tuple):
-        words = list(first.elts)
-    elif first is not None and _text(first) is not None:
-        words = [first]
-    else:
-        return [None]
-    texts = [_text(w) for w in words]
-    exe = kw.get("executable")
-    if exe is not None and not shell and not (isinstance(exe, ast.Constant) and exe.value is None):
-        if _text(exe) is None:
-            return [None]
-        texts[:1] = [_text(exe)]
-    argv = _split(texts, shell)
-    if shell and argv_pytest_args(argv) is None and any(t and _HINT.search(t) for t in texts):
-        return [None]  # a shell string that names pytest somewhere we could not split out
-    return argv
-
-
-def _launched(kind: str, form: str, args: list[ast.expr]) -> list[str | None]:
-    skip = 1 if kind == "spawn" else 0  # spawn*: the mode comes first
-    if any(isinstance(a, ast.Starred) for a in args) or len(args) < skip + 2:
-        return [None]
-    path, rest = args[skip], args[skip + 1 :]
-    if form.startswith("l"):  # execl* / spawnl*: one argument per word, the env last for *e
-        words = rest[1:-1] if form.endswith("e") else rest[1:]
-    elif isinstance(rest[0], ast.List | ast.Tuple):
-        words = rest[0].elts[1:]
-    else:
-        return [None]
-    return [_text(w) for w in [path, *words]]
-
-
-def _split(words: list[str | None], shell: bool) -> list[str | None]:
-    if not shell:
-        return words
-    try:
-        return [part for w in words for part in ([None] if w is None else shlex.split(w))]
-    except ValueError:
-        return [None]
-
-
-def argv_pytest_args(words: list[str | None]) -> list[str | None] | None:
-    """Arguments pytest gets when ``words`` (a command's argv) run it, else None. ``[None]`` when
-    pytest may be run but cannot be read: ``sh -c`` / ``python -c`` code that names pytest (or
-    is not text). Reads ``pytest``, ``py.test``, ``pytest-3``, ``pytest.exe``, and ``python``
-    with ``-m pytest`` (also ``-mpytest``, ``-Impytest``, ``pytest.__main__``, ``_pytest``).
-    This is the one reader of a command's words; the tox reader (#2074) calls it too."""
-    for i, word in enumerate(words):
-        base = (word or "").rsplit("/", 1)[-1]
-        rest = words[i + 1 :]
-        if _PYTEST_WORD.fullmatch(base):
-            return rest
-        if base in _SHELL_NAMES:
-            script = next(
-                (rest[j + 1 :][:1] for j, w in enumerate(rest) if _CLUSTER.match(w or "")), None
-            )
-            if script is not None:
-                return (
-                    [None] if not script or script[0] is None or _HINT.search(script[0]) else None
-                )
-        elif _PYTHON.fullmatch(base):
-            for j, w in enumerate(rest):
-                opt = _PYOPT.fullmatch(w or "")
-                if not opt and (w is None or not w.startswith("-")):
-                    break
-                if not opt:
-                    continue
-                value = opt[3] or (rest[j + 1] if j + 1 < len(rest) else None)
-                if opt[2] == "c":
-                    return [None] if value is None or _HINT.search(value) else None
-                if value is None:
-                    return [None]
-                if _PYTEST_MODULE.fullmatch(value):
-                    return rest[j + (1 if opt[3] else 2) :]
-                break
-    return None
-
-
-def pytest_args(node: ast.Call, aliases: dict[str, str]) -> list[str | None] | None:
-    """Arguments a call really passes to pytest (``[None]``: unseen), None when it runs none.
-    Reads ``pytest.main`` / ``pytest.cmdline.main`` / ``_pytest.config.main`` (no args, ``*`` or
-    ``**``: unseen), ``console_main`` and ``runpy.run_*`` (unseen), a launched command (see
-    :func:`argv_pytest_args`), ``getattr(pytest, name)(..)`` (unseen) and any of these through a
-    rebound name (unseen)."""
-    args = _pytest_args(node, plain(aliases))
-    return [None] if args is not None and through_rebound(node.func, aliases) else args
-
-
-def _pytest_args(node: ast.Call, aliases: dict[str, str]) -> list[str | None] | None:
-    func = node.func
-    name = qualname(func, aliases) or ""
-    if isinstance(func, ast.Call) and isinstance(func.func, ast.Name) and func.func.id == "getattr":
-        base = (qualname(func.args[0], aliases) or "").split(".")[0] if func.args else ""
-        if not _getattr(func) and base in _RUN_MODULES:
-            return [None]
-    if name == "pytest.console_main":
-        return [None]
-    if name.startswith("runpy.run_"):
-        text = _text(node.args[0]) if node.args else None
-        return None if text is not None and not _HINT.search(text) else [None]
-    if name in _MAINS:
-        if any(isinstance(a, ast.Starred) for a in node.args) or any(
-            k.arg is None for k in node.keywords
-        ):
-            return [None]
-        given = [*node.args[:1], *(k.value for k in node.keywords if k.arg == "args")]
-        if not given:
-            return [None]  # pytest reads sys.argv
-        out = (
-            [_text(e) for e in given[0].elts]
-            if isinstance(given[0], ast.List | ast.Tuple)
-            else _split([_text(given[0])], True)
-        )
-        return [*out, None] if any(k.arg == "plugins" for k in node.keywords) else out
-    argv = _command_argv(node, aliases)
-    return argv if argv is None or argv == [None] else argv_pytest_args(argv)
-
-
-def module_pytest_runs(module: ast.AST, aliases: dict[str, str]) -> list[list[str | None]]:
-    """The arguments of every pytest run ``module`` makes (see :func:`pytest_args`), plus one
-    unseen run for each pytest entry point that is taken instead of called (``m = pytest.main``).
-    This is the single call a consumer should use; treat a ``None`` argument as unseen."""
-    calls = (n for n in ast.walk(module) if isinstance(n, ast.Call))
-    runs = [args for n in calls if (args := pytest_args(n, aliases)) is not None]
-    parents = {c: p for p in ast.walk(module) for c in ast.iter_child_nodes(p)}
-    names = (n for n in ast.walk(module) if isinstance(n, ast.Name | ast.Attribute))
-    taken = [n for n in names if qualname(n, plain(aliases)) in _ENTRY_POINTS]
-    called = {n for n in taken if isinstance(c := parents.get(n), ast.Call) and c.func is n}
-    return runs + [[None] for n in taken if n not in called]
