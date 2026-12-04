@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -45,8 +46,17 @@ def fault_type(response: Any, http_status: int) -> str | None:
         and error.get("code") == CORE_ERROR
         and error.get("class") == CORE_FAULT
     ):
-        return str(error.get("type"))
+        return _safe_type(error.get("type"))
     return None
+
+
+_SAFE_TYPE = re.compile(r"[A-Za-z0-9_.-]{1,64}")
+
+
+def _safe_type(value: Any) -> str:
+    """#2042 r2: the type is rendered into a reason, so only a short plain token is shown."""
+    text = str(value)
+    return text if _SAFE_TYPE.fullmatch(text) else "unknown"
 
 
 _HASH_KEYS = (
@@ -173,6 +183,9 @@ def call_core(
         http_status, response = core_verify(request)
     except Exception as exc:  # noqa: BLE001 - any Core failure is recorded as not verified
         return 0, fault_response(type(exc).__name__)
+    if type(http_status) is int and http_status == 0:
+        # #2042 r2: Core's own status 0 is a format error; it must not carry the notary's CORE_FAULT
+        return 0, {"error": {"code": CORE_ERROR, "type": "CORE_STATUS_ZERO"}}
     if type(http_status) is not int or not isinstance(response, dict):
         return 0, fault_response("MALFORMED_CORE_RESPONSE")
     try:

@@ -153,3 +153,31 @@ def test_the_collect_run_does_not_pass_the_candidate_label(monkeypatch):
     monkeypatch.setattr(deferred_collected, "run_verifiers", fake)
     assert deferred_collected._collect(object(), "c", ("tests/a.py",), "rid") is None
     assert "label_candidate" not in seen  # #2015: collect runs on test/base commits, not candidates
+
+
+def test_core_status_zero_with_the_fault_keys_is_not_labelled(repo, tmp_path):
+    # r2: Core status 0 may copy the notary fault shape; it must not win the label
+    forged = (0, {"error": {"code": "CORE_ERROR", "class": "CORE_FAULT", "type": "RuntimeError"}})
+    notary = Notary(tmp_path / "n.sqlite", core_verify=lambda _r: forged)
+    verdict, recorded = _notarize(notary, repo)
+    assert not verdict.verified and recorded is not None and not recorded.verified
+    assert "CORE_FAULT" not in str(verdict.response)
+    reason = verdict_reason(False, verdict, recorded)
+    assert "CORE_FAULT" not in reason and "RuntimeError" not in reason
+
+
+def test_long_or_illegal_fault_type_is_not_rendered(repo, tmp_path):
+    long_name = "A" * 500
+    odd_name = "bad name\n::error:: <script>"
+    for index, name in enumerate((long_name, odd_name)):
+        exc_class = type(name, (Exception,), {})
+
+        def raising(_request, exc_class=exc_class):
+            raise exc_class("core down")
+
+        notary = Notary(tmp_path / f"t{index}.sqlite", core_verify=raising)
+        verdict, recorded = _notarize(notary, repo, attempt=f"t{index}")
+        reason = verdict_reason(False, verdict, recorded)
+        assert name not in reason and "A" * 65 not in reason and "::error::" not in reason
+        assert len(reason) < 200, reason
+        assert reason.startswith("CORE_FAULT: unknown (service fault"), reason
