@@ -25,6 +25,7 @@ _WRAPPERS = frozenset(  # commands that take a whole command line as one word
     "script pipenv hatch xvfb-run".split()
 )
 _VALUE_OPTS = frozenset({"--check-hash-based-pycs"})  # long python options taking a value
+_ENV_INPUT = re.compile(r"(PYTHONPATH|PYTEST_\w+)=|--env-file|-C$")  # env that feeds pytest
 _OBSCURE = re.compile(r"[*?\[$`{\\]")  # a glob or expansion can spell pytest
 _LOOP = frozenset({"subprocess_exec", "subprocess_shell"})  # asyncio loop methods
 _PYOPT = re.compile(r"-([BdEhiIOPqsSuvVxbR]*)([mcWX])(.*)")  # -m pytest, -mpytest, -Impytest, -IW x
@@ -162,8 +163,11 @@ def argv_pytest_args(words: list[str | None]) -> list[str | None] | None:
     with ``-m pytest`` (also ``-mpytest``, ``-Impytest``, ``pytest.__main__``, ``_pytest``).
     This is the one reader of a command's words; the tox reader (#2074) calls it too."""
     for i, word in enumerate(words):
-        base = _base(word)
+        base = _base(word).removeprefix("-")  # tox: ``-pytest`` ignores the exit code
         rest = words[i + 1 :]
+        if i and any(_ENV_INPUT.match(w or "") for w in words[:i]):
+            # env PYTHONPATH=v pytest: the input the roots reader needs is unseen
+            return [None] if argv_pytest_args(words[i:]) is not None else None
         if _PYTEST_WORD.fullmatch(base):
             return rest
         if base in _SHELL_NAMES:
