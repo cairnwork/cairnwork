@@ -1,11 +1,12 @@
 """#2045 shared shape check: which pytest config is live. A config pytest never picks counts
-for nothing; a picked config that cannot be read is reported so the caller fails closed.
-The call shapes (environment writes, pytest runs) are in the next PR of the stack."""
+for nothing; a picked config pytest may read otherwise (unreadable, a symlink, a case twin, a
+pytest.toml beside a pytest.ini) is reported so the caller fails closed. The call shapes
+(environment writes, pytest runs) are in candidate_call_shapes, the next PRs of the stack."""
 
 from __future__ import annotations
 
 import configparser
-import re
+import shlex
 import tomllib
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -15,7 +16,7 @@ from cairnwork.gitcmd import GitCommandError
 
 PYTEST_FILES = ("pytest.toml", ".pytest.toml", "pytest.ini", ".pytest.ini", "pyproject.toml")
 PYTEST_FILES += ("tox.ini", "setup.cfg")  # pytest's inifile order in one folder
-_TEST_LEAF = re.compile(r"(test_.*|.*_test|conftest)\.py")
+_KINDS = (PYTEST_FILES[:2], PYTEST_FILES[2:4])  # main's refuse_both_kinds: toml kind, ini kind
 _ERRORS = (GitCommandError, UnicodeError, ValueError, TypeError, AttributeError, RecursionError)
 _PARSE = (configparser.Error, tomllib.TOMLDecodeError, MemoryError)
 Found = tuple[tuple["PytestConfig", ...], tuple[str, ...]]
@@ -30,14 +31,19 @@ class PytestConfig:
 
 
 def selected_pytest_configs(repo, commit: str, tree: Iterable[str]) -> Found:
-    """The configs pytest picks for a run on the repository or on any test file in ``tree``: the
-    nearest folder above the run with a config pytest accepts, first in pytest's file order. A
-    config in any other folder is never live. Also returns why a picked config is unreadable."""
-    names = {path.casefold(): path for path in tree}
+    """The configs pytest picks for a run on the repository or on any file in ``tree`` (a run
+    can name any file, and ``python_files`` can match any name): for each folder holding a file
+    other than a config, and each folder above it, the nearest folder at or above it with a config
+    pytest accepts, first in pytest's file order. A config in no such folder is never live. Also
+    returns why a picked config may be read otherwise than here (see the module docstring)."""
+    paths = list(tree)
+    names: dict[str, list[str]] = {}
+    for path in paths:
+        names.setdefault(path.casefold(), []).append(path)
     starts = {""}
-    for path in names.values():
+    for path in paths:
         here, _, leaf = path.rpartition("/")
-        if _TEST_LEAF.fullmatch(leaf):
+        if leaf.casefold() not in PYTEST_FILES:
             parts = here.split("/") if here else []
             starts.update("/".join(parts[:i]) for i in range(len(parts) + 1))
     reasons: list[str] = []
@@ -55,13 +61,20 @@ def _pick(repo, commit, names, here, reasons, cache) -> PytestConfig | None:
     if here in cache:
         return cache[here]
     cache[here] = None
-    for leaf in PYTEST_FILES:
-        path = names.get(f"{here}/{leaf}".lstrip("/"))
-        if path is None:
+    found = {leaf: names.get(f"{here}/{leaf}".lstrip("/"), []) for leaf in PYTEST_FILES}
+    if all(any(found[leaf] for leaf in kind) for kind in _KINDS):
+        reasons.append(f"a pytest.toml and a pytest.ini in {here or '.'}: one would be ignored")
+    for leaf, paths in found.items():
+        if not paths:
             continue
-        if not path.endswith(leaf):
+        exact = f"{here}/{leaf}".lstrip("/")
+        path = exact if exact in paths else paths[0]
+        if len(paths) > 1:
+            reasons.append(f"config {path} has a case twin")
+        elif path != exact:
             reasons.append(f"config {path} is named in another case")
         try:
+            _regular(repo, commit, path)
             text = read_git_bytes(repo, "cat-file", "blob", f"{commit}:{path}").decode("utf-8")
             tables = _tables(leaf, text)
         except (*_ERRORS, *_PARSE):
@@ -73,18 +86,21 @@ def _pick(repo, commit, names, here, reasons, cache) -> PytestConfig | None:
     return cache[here]
 
 
+def _regular(repo, commit: str, path: str) -> None:
+    """A symlink (or a submodule) config is read by pytest through its target: not read here."""
+    folder, _, leaf = path.rpartition("/")
+    listing = read_git_bytes(repo, "ls-tree", "-z", f"{commit}:{folder}").split(b"\0")
+    want = b"\t" + leaf.encode("utf-8", "surrogateescape")
+    if not any(e.endswith(want) and e.startswith(b"100") for e in listing):
+        raise ValueError(f"config {path} is not a regular file")
+
+
 def _tables(leaf: str, text: str) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
     if leaf.endswith(".toml"):
-        doc = tomllib.loads(text)
-        top = doc.get("tool", {}).get("pytest") if leaf == "pyproject.toml" else doc.get("pytest")
-        if top is None:
-            return None if leaf == "pyproject.toml" else ((), ())
-        tables = [top, top.get("ini_options", {})]
-        if any("python_paths" in t for t in tables):
-            raise ValueError("python_paths is a plugin option, not pytest's")
-        paths = [p for t in tables for p in _strings(t.get("pythonpath"))]
-        addopts = [a for t in tables for a in _strings(t.get("addopts"))]
-        return tuple(w for p in paths for w in p.split()), tuple(addopts)
+        table = _toml(leaf, tomllib.loads(text))
+        if table is None:
+            return None
+        return tuple(_paths(table.get("pythonpath"))), tuple(_strings(table.get("addopts")))
     parser = configparser.RawConfigParser()
     parser.read_string(text)
     section = "tool:pytest" if leaf == "setup.cfg" else "pytest"
@@ -92,9 +108,38 @@ def _tables(leaf: str, text: str) -> tuple[tuple[str, ...], tuple[str, ...]] | N
         return None if leaf in ("tox.ini", "setup.cfg") else ((), ())
     if parser.has_option(section, "python_paths"):
         raise ValueError("python_paths is a plugin option, not pytest's")
-    paths = [parser.get(section, "pythonpath", fallback="")]
+    paths = shlex.split(parser.get(section, "pythonpath", fallback=""))
     addopts = parser.get(section, "addopts", fallback=None)
-    return tuple(" ".join(paths).split()), () if addopts is None else (addopts,)
+    return tuple(paths), () if addopts is None else (addopts,)
+
+
+def _toml(leaf: str, doc: dict) -> dict | None:
+    """pytest.toml reads ``[pytest]``; pyproject.toml as main's ``_pyproject`` (#928): a
+    ``[tool.pytest]`` key besides ``ini_options`` makes it live and wins over an empty
+    ``ini_options``; an empty ``[tool.pytest]`` is no config (tox.ini, setup.cfg come next); an
+    ``ini_options`` table, even empty, is live; both non-empty is pytest's usage error."""
+    if leaf != "pyproject.toml":
+        return _checked(doc.get("pytest", {}))
+    top = doc.get("tool", {}).get("pytest")
+    if top is None:
+        return None
+    native = {k: v for k, v in _checked(top).items() if k != "ini_options"}
+    if native and top.get("ini_options"):
+        raise ValueError("both [tool.pytest] and [tool.pytest.ini_options] are set")
+    return native or (_checked(top["ini_options"]) if "ini_options" in top else None)
+
+
+def _checked(table) -> dict:
+    if not isinstance(table, dict):
+        raise TypeError("a pytest table is not a table")
+    if "python_paths" in table:
+        raise ValueError("python_paths is a plugin option, not pytest's")
+    return table
+
+
+def _paths(value) -> list[str]:
+    """pytest splits a pythonpath string like a shell and takes list items whole."""
+    return shlex.split(value) if isinstance(value, str) else _strings(value)
 
 
 def _strings(value) -> list[str]:
