@@ -157,6 +157,21 @@ def test_AC5_the_gate_host_installed_packages_do_not_change_the_result(tmp_path,
     assert reached_names(repo, commit) == first and "zzmod" in first.named
 
 
+# reached only through a rebound name, a taken entry point, sh -c / python -c, ** or a handed
+# environ: unseen; a ``python_paths`` key (pytest-pythonpath) or override: wide
+OPEN |= {
+    "rebound-pytest": {B: f"import pytest\npytest = __import__('x')\npytest.main([{P}])\n"},
+    "taken-main": {B: f"import pytest\nm = pytest.main\nm([{P}])\n"},
+    "sh-c": {B: f"{RUN}['sh', '-c', 'pytest -p plugx'])\n"},
+    "python-c": {B: f"{RUN}[sys.executable, '-c', 'import pytest; pytest.main()'])\n"},
+    "main-kwargs": {B: "import pytest\nkw = {}\npytest.main(**kw)\n"},
+    "rebound-os": {B: "import os\nos = __import__('x')\nos.environ['PYTEST_PLUGINS'] = 'p'\n"},
+    "environ-handed-on": {B: "import os\nf(os.environ)\n"},
+    "python-paths-key": {INI: "[pytest]\npython_paths = src\n"},
+    "python-paths-override": {INI: "[pytest]\naddopts = -o python_paths=src\n"},
+}
+
+
 @pytest.mark.parametrize("files", list(OPEN.values()), ids=list(OPEN))
 def test_plugin_arguments_that_cannot_be_seen_leave_strict_open(tmp_path, files):
     assert _reached(tmp_path, files).strict_open
