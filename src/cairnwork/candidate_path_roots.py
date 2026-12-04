@@ -142,6 +142,8 @@ def _env_writers(repo: Path, candidate: str, tree: dict[str, str], roots: Roots)
         except (GitCommandError, OSError, UnicodeError, ValueError):
             roots.wide = True  # an unreadable config may write the path
             continue
+        if re.search(r"PYTEST_ADDOPTS|PYTEST_PLUGINS", text):
+            roots.wide = True  # the run's pytest options come from the environment
         if "PYTHONPATH" not in text:
             continue
         if leaf == "noxfile.py":

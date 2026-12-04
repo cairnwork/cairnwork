@@ -93,7 +93,7 @@ _STDLIB |= STDLIB_NAMES
 _NAMES = frozenset(n.casefold() for n in _STDLIB | (_ALWAYS_SHADOW - {"conftest"}))
 _MODULE_SUFFIXES = (".py", ".pyc", ".pyo", ".so", ".pyd")
 _CONFIGS = frozenset({n for n, _, _ in _CANDIDATES})
-_OVERRIDE = re.compile(r"(^|\s)(-o|--override-ini|@|-c|--config-file|--rootdir)|pythonpath|python_paths", re.IGNORECASE)
+_OVERRIDE = re.compile(r"(^|\s)(-o|--override-ini|(?<!-k )(?<!-m )@|-c|--config-file|--rootdir)|pythonpath|python_paths", re.IGNORECASE)
 _PATH_KEYS = frozenset({"pythonpath", "python_paths"})
 _STARTUP = frozenset({"sitecustomize.py", "usercustomize.py"})
 

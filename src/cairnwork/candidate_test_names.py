@@ -30,9 +30,22 @@ from cairnwork.candidate_shadow import (
 from cairnwork.test_commit_paths import _keys
 
 _INI = frozenset({"pytest.ini", "tox.ini", "setup.cfg", ".pytest.ini"})
-_CONFIG = _INI | {"pyproject.toml", "setup.py", "entry_points.txt"}
+_CONFIG = _INI | {
+    "pyproject.toml",
+    "setup.py",
+    "entry_points.txt",
+    "pytest.toml",
+    ".pytest.toml",
+    "noxfile.py",
+}
 _ENTRY = re.compile(r"=\s*([\w.]+)")
 _WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_CTX = re.compile(r"import|-m\b|-p\b|patch|exec|eval|main|run|call|Popen", re.IGNORECASE)
+_ENV = re.compile(r"PYTEST_ADDOPTS|PYTEST_PLUGINS")
+_DASH_P = re.compile(r"""(?:^|[\s,'"\[(])-p\s*['"]?\s*,?\s*['"]?([A-Za-z_][\w.]*)""")
+_GLOB = re.compile(r"doctest[-_]glob", re.IGNORECASE)
+_ARG_PREV = frozenset({"-k", "-m", "-o", "-p", "-c", "--ignore", "--deselect", "-W", "--maxfail"})
+_TEXT_CAP = 1 << 20
 
 
 @dataclass
@@ -41,6 +54,8 @@ class TestNames:
     strict: set[str] = field(default_factory=set)  # plugin names: an installed module can be one
     dynamic: bool = False
     test_dirs: set[str] = field(default_factory=set)
+    doc_glob: bool = False  # a doctest glob is set: any text file may be a doctest
+    doc_encoding: bool = False
 
 
 def builds_import_name(tree: ast.AST) -> bool:
@@ -66,6 +81,11 @@ def test_reachable_names(repo: Path, trees: list[dict[str, str]]) -> TestNames:
         blobs.update(_read_source_blobs(repo, batch))
     out = TestNames()
     _read_configs(wanted, blobs, out)
+    if out.doc_glob:  # the glob can name any file: read them all (size-capped like the rest)
+        extra = [(p, o) for p, o in sorted(items) if not _wanted(p) and o not in blobs]
+        for batch in _source_batches(repo, sorted({o for _, o in extra})):
+            blobs.update(_read_source_blobs(repo, batch))
+        wanted += [(p, o) for p, o in extra if o in blobs]
     files: dict[str, list[tuple[bytes, ast.AST | None]]] = {}
     for path, oid in wanted:
         if path.casefold().endswith(".py") and oid in blobs:
@@ -137,11 +157,11 @@ def _collect(files, wanted, blobs, out: TestNames) -> None:
             out.test_dirs.add(path.rpartition("/")[0])
     for path, oid in wanted:
         if (
-            path.casefold().endswith((".txt", ".rst", ".md"))
+            not path.casefold().endswith(".py")
             and oid in blobs
             and path.rsplit("/", 1)[-1] not in _CONFIG
         ):
-            _doc_text(blobs[oid].decode("utf-8", "replace"), out)
+            _doc_text(_decode_doc(blobs[oid], out), out)
     for versions in files.values():  # a doctest in any module may run (--doctest-modules)
         for _, tree in versions:
             for node in ast.walk(tree) if tree is not None else ():
@@ -170,21 +190,66 @@ def _file_names(raw: bytes, tree: ast.AST | None, path: str, out: TestNames) -> 
     except (SyntaxError, ValueError, UnicodeError, MemoryError, RecursionError):
         out.dynamic = True
     out.dynamic = out.dynamic or builds_import_name(tree)
-    names |= _string_tokens(tree)
+    names |= _string_tokens(tree, out)
     plugins = _plugin_names(tree, out)
     out.strict.update(k for n in plugins for k in _keys(n))
     names |= plugins
     return names
 
 
-def _string_tokens(tree: ast.AST) -> set[str]:
-    """Identifiers inside short string constants: a name a test hands to a subprocess
-    (``-m x``), ``pytest.main(['-p', 'x'])`` or ``mock.patch('x.f')`` is reached by import too."""
-    out: set[str] = set()
+def _decode_doc(raw: bytes, out: TestNames) -> str:
+    """Text of a doctest file: UTF-16 when it says so (BOM or NUL bytes), else UTF-8."""
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff") or b"\x00" in raw[:512]:
+        try:
+            return raw.decode("utf-16")
+        except UnicodeError:
+            out.dynamic = out.dynamic or out.doc_encoding
+    return raw.decode("utf-8", "replace")
+
+
+def _text_of(node: ast.AST) -> tuple[str, bool] | None:
+    """The text a string expression builds and whether part of it is only known at run time."""
+    if isinstance(node, ast.Constant):
+        if isinstance(node.value, str):
+            return node.value[:_TEXT_CAP], False
+        if isinstance(node.value, bytes):
+            return node.value[:_TEXT_CAP].decode("latin-1"), False
+        return None
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left, right = _text_of(node.left), _text_of(node.right)
+        if left is None and right is None:
+            return None
+        lt, rt = left or ("\0", True), right or ("\0", True)
+        return lt[0] + rt[0], lt[1] or rt[1]
+    if isinstance(node, ast.JoinedStr):
+        text, opaque = "", False
+        for part in node.values:
+            piece = _text_of(part.value if isinstance(part, ast.FormattedValue) else part)
+            if piece is None:
+                text, opaque = text + "\0", True
+            else:
+                text, opaque = text + piece[0], opaque or piece[1]
+        return text, opaque
+    return None
+
+
+def _string_tokens(tree: ast.AST, out: TestNames) -> set[str]:
+    """Identifiers inside string constants, joined strings, f-strings and bytes: a name a test
+    hands to a subprocess (``-m x``), ``pytest.main(['-p', 'x'])`` or ``mock.patch('x.f')`` is
+    reached by import too. A string built from run-time parts inside such a call may name any
+    module (dynamic)."""
+    names: set[str] = set()
     for node in ast.walk(tree):
-        if isinstance(node, ast.Constant) and isinstance(node.value, str) and len(node.value) < 200:
-            out.update(_WORD.findall(node.value))
-    return out
+        if isinstance(node, ast.Constant | ast.BinOp | ast.JoinedStr):
+            if (res := _text_of(node)) is not None:
+                names.update(_WORD.findall(res[0]))
+        elif isinstance(node, ast.Call):
+            args = [*node.args, *(k.value for k in node.keywords)]
+            items = [e for a in args for e in (a.elts if isinstance(a, ast.List | ast.Tuple) else [a])]
+            if any((r := _text_of(i)) is not None and r[1] for i in items):
+                if _CTX.search(ast.unparse(node)[:4000]):
+                    out.dynamic = True
+    return names
 
 
 def _doc_text(text: str, out: TestNames, record: bool = True) -> set[str]:
@@ -197,7 +262,9 @@ def _doc_text(text: str, out: TestNames, record: bool = True) -> set[str]:
     for example in examples:
         try:
             names |= _parse_top_level_imports(example.source.encode(), "<doctest>")
-            out.dynamic = out.dynamic or builds_import_name(ast.parse(example.source))
+            parsed = ast.parse(example.source)
+            out.dynamic = out.dynamic or builds_import_name(parsed)
+            names |= _string_tokens(parsed, out)
         except (SyntaxError, ValueError, UnicodeError, MemoryError, RecursionError):
             out.dynamic = True
     if record:
@@ -230,6 +297,11 @@ def _read_configs(wanted, blobs, out: TestNames) -> None:
             continue
         try:
             text = blobs[oid].decode("utf-8")
+            if _GLOB.search(text):
+                out.doc_glob = True
+                out.doc_encoding = out.doc_encoding or "doctest_encoding" in text.casefold()
+            if _ENV.search(text):
+                out.dynamic = True  # PYTEST_ADDOPTS / PYTEST_PLUGINS set for the run
             for name in _config_plugins(leaf, text):
                 out.named.update(_keys(name.split(".")[0]))
                 out.strict.update(_keys(name.split(".")[0]))
@@ -247,6 +319,10 @@ def _read_configs(wanted, blobs, out: TestNames) -> None:
 
 def _config_plugins(leaf: str, text: str) -> list[str]:
     found: list[str] = []
+    if leaf in ("tox.ini", "noxfile.py"):  # a ``pytest -p name`` command line
+        found += [n for n in _DASH_P.findall(text) if n != "no"]
+    if leaf == "noxfile.py":
+        return found
     if leaf == "setup.py":
         if "pytest11" in text:
             for node in ast.walk(ast.parse(text)):
@@ -255,9 +331,13 @@ def _config_plugins(leaf: str, text: str) -> list[str]:
         return found
     if leaf.endswith(".toml"):
         data = tomllib.loads(text)
-        found += _addopts_plugins(
-            data.get("tool", {}).get("pytest", {}).get("ini_options", {}).get("addopts", "")
-        )
+        tables = [
+            data.get("tool", {}).get("pytest", {}).get("ini_options", {}),
+            data.get("tool", {}).get("pytest", {}),  # native table
+            data.get("pytest", {}),  # pytest.toml
+        ]
+        for table in tables:
+            found += _addopts_plugins(table.get("addopts", "") if isinstance(table, dict) else "")
         for group in (
             data.get("project", {}).get("entry-points", {}),
             data.get("tool", {}).get("poetry", {}).get("plugins", {}),
@@ -287,7 +367,7 @@ def _addopts_plugins(addopts: object) -> list[str]:
     )
     found: list[str] = []
     for i, tok in enumerate(tokens):
-        if tok.startswith("@") or (tok.startswith("-c") and not tok.startswith("--")):
+        if (tok.startswith("@") and (i == 0 or tokens[i - 1] not in _ARG_PREV)) or (tok.startswith("-c") and not tok.startswith("--")):
             raise ValueError("addopts reads an argument file or another config")
         if tok.split("=")[0] in ("--config-file", "--rootdir"):
             raise ValueError("addopts names another config or rootdir")

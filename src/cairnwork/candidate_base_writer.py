@@ -59,7 +59,9 @@ def base_writer_shadow(
         if path in links:  # a link is a module or a root whatever its name looks like
             if roots.wide or path.casefold() in roots.explicit:
                 return path
-            alias = path + ".py"
+            alias = _py_alias(path)
+            if _module_name(alias) is None:
+                alias = path + ".py"
         else:
             alias = _py_alias(path)
         for root, explicit in _applicable(alias, roots, implicit):
@@ -84,11 +86,15 @@ def _symlinks(repo: Path, commit: str) -> dict[str, str]:
 
 def _follow_root_links(roots: Roots, links: dict[str, str]) -> None:
     """A root that is a link puts the directory it points at on the path too."""
-    for _ in range(3):
+    for _ in range(64):
+        before = len(roots.explicit)
         for path, target in links.items():
             if path.casefold() in roots.explicit:
                 parent = path.rpartition("/")[0]
                 roots.explicit.add(posixpath.normpath(posixpath.join(parent, target)).casefold())
+        if len(roots.explicit) == before:
+            return
+    roots.wide = True  # a chain this long is not followed: any directory may be a root
 
 
 def _applicable(path: str, roots: Roots, implicit: set[str]):

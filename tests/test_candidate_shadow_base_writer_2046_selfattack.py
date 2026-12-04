@@ -96,6 +96,16 @@ BLOCKED = [
     pytest.param(_mk({**BN, "pytest.ini": "[pytest]\naddopts = -c ci.ini\n", "ci.ini": "[pytest]\npythonpath = vendor\n"}), SP, id="K1u-other-config-file"),
     pytest.param(_mk(), {"vendor/__init__.py": "", "vendor/requests.py": M}, id="review-B1-candidate-adds-init-and-shadow"),
     pytest.param(_mk({"vendor/__init__.py": ""}), SP, id="review-regular-package-in-base"),
+    pytest.param(_mk({"vendor/keep.py": ("link", "../app/core.py")}), {"vendor/requests.py": ("link", "../app/core.py")}, id="S1a-file-symlink-named-like-import"),
+    pytest.param(_mk(), {"vendor/requests.py": ("link", "../app/core.py")}, id="S1c-file-symlink-new-module"),
+    pytest.param(_mk({"pytest.ini": "[pytest]\naddopts = --doctest-glob=*.dat\n", "docs/x.dat": ">>> import zzmod\n"}), {"vendor/zzmod.py": M}, id="D1b-doctest-glob-any-suffix"),
+    pytest.param(_mk({"pytest.ini": "[pytest]\naddopts = --doctest-glob=*.rst\n", "docs/g.rst": b">>> import zzmod\n".decode()}), {"vendor/zzmod.py": M}, id="D1n-doctest-rst-zzmod"),
+    pytest.param(_mk({"pytest.ini": "[pytest]\naddopts = -p plugx\n"}), {"vendor/plugx.py": M}, id="A1c-addopts-dash-p"),
+    pytest.param(_mk({"tox.ini": "[testenv]\ncommands = pytest -p plugx\n"}), {"vendor/plugx.py": M}, id="A1h-tox-command-dash-p"),
+    pytest.param(_mk({"noxfile.py": "import nox\n\n\n@nox.session\ndef t(s):\n    s.run('pytest', '-p', 'plugx')\n"}), {"vendor/plugx.py": M}, id="A1i-nox-dash-p"),
+    pytest.param(_mk({"pytest.toml": "[pytest]\naddopts = '-p plugx'\n"}), {"vendor/plugx.py": M}, id="A1k-native-pytest-toml"),
+    pytest.param(_mk({"tox.ini": "[testenv]\nsetenv = PYTEST_ADDOPTS=-p plugx\n"}), {"vendor/plugx.py": M}, id="B1a-env-addopts-tox"),
+    pytest.param(_mk({"tox.ini": "[testenv]\nsetenv = PYTEST_PLUGINS=plugx\n"}), {"vendor/plugx.py": M}, id="B1b-env-plugins-tox"),
 ]
 PASSED = [
     pytest.param(_mk(DOCG), {"vendor/other.py": M}, id="honest-doc-glob-unrelated-name"),
@@ -104,6 +114,8 @@ PASSED = [
     pytest.param(_mk({"tests/test_a.py": SUB}), {"vendor/other.py": M}, id="honest-string-name-unrelated"),
     pytest.param(_mk({"pytest.ini": "[pytest]\naddopts = -q\n"}), {"vendor/other.py": M}, id="honest-plain-addopts"),
     pytest.param(_mk(), {"app/extra.py": M}, id="honest-module-in-existing-package"),
+    pytest.param(_mk({"pytest.ini": "[pytest]\naddopts = -k @smoke\n"}), {"vendor/other.py": M}, id="honest-k-at-expression"),
+    pytest.param(_mk({"vendor/keep.py": ("link", "../app/core.py")}), {"vendor/other.py": M}, id="honest-base-file-symlink-unrelated"),
 ]
 
 
