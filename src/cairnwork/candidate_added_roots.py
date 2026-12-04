@@ -1,21 +1,19 @@
 """Directories a tree may put on the import path, for the added-module shadow gate (#2045, D2).
 
-Explicit roots come from structure only (pytest ``pythonpath``, tox / nox / Python ``PYTHONPATH``
-writes, ``sys.path`` / ``addsitedir`` AST writers, argfile ``-o pythonpath``, symlinked roots).
-``wide`` is set only by a path write the reader cannot follow; ``mock`` / ``environ`` /
-``subprocess`` words never widen. Implicit roots are what pytest inserts for test files."""
+A reader only. ``wide`` is set by any path write the reader cannot follow."""
 
 from __future__ import annotations
 
-import configparser
 import posixpath
 import re
 import shlex
-import tomllib
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from pathlib import Path
 
-from cairnwork.candidate_stdlib_root import _CONFIGS, _STARTUP, _fold, _tree_paths
+from cairnwork.candidate_pytest_shapes import selected_pytest_configs
+from cairnwork.candidate_stdlib_root import _STARTUP, _fold, _tree_paths
+from cairnwork.candidate_symlink_roots import with_symlink_aliases
 from cairnwork.git_read_cap import read_git_bytes
 from cairnwork.gitcmd import GitCommandError
 
@@ -23,14 +21,10 @@ _TEST_LEAF = re.compile(r"(test_.*|.*_test|conftest)\.py")
 _ARGFILE = re.compile(r"(?:^|[\s=:{'\"\[,])@([^\s'\"{}\],]+)")
 _NOARG = frozenset("qvsxlhV")
 _PATH_KEYS = frozenset({"pythonpath", "python_paths"})
-_ERRORS = (GitCommandError, UnicodeError, ValueError, TypeError, AttributeError)
-_PARSE = (
-    configparser.Error,
-    tomllib.TOMLDecodeError,
-    SyntaxError,
-    MemoryError,
-    RecursionError,
-)
+_WIDE_OPTS = ("--config-file", "--rootdir", "--override-ini", "--doctest-modules")
+_TOX_FILES = ("tox.ini", "setup.cfg", "tox.toml", "pyproject.toml")
+_TOX_KEYS = re.compile(r"set_?env|commands|legacy_tox_ini")
+_ERRORS = (GitCommandError, UnicodeError, ValueError, TypeError, AttributeError, KeyError)
 
 
 @dataclass(frozen=True)
@@ -45,18 +39,19 @@ class ImportRoots:
 
 @dataclass
 class _Acc:
-    repo: object
+    repo: Path
     tree: dict[str, str]
     commit: str
-    lanes: tuple[list[str], list[str], list[str]] = field(default_factory=lambda: ([], [], []))
+    roots: list[str] = field(default_factory=list)
     plugins: set[str] = field(default_factory=set)
     reasons: list[str] = field(default_factory=list)
+    seen: set[str] = field(default_factory=set)
 
     def widen(self, why: str) -> None:
         self.reasons.append(why)
 
-    def root(self, lane: int, path: str) -> None:
-        self.lanes[lane].append(path)
+    def text(self, path: str) -> str:
+        return read_git_bytes(self.repo, "cat-file", "blob", f"{self.commit}:{path}").decode()
 
 
 def import_roots(
@@ -67,23 +62,20 @@ def import_roots(
     import_paths: Iterable[str] = (),
 ) -> ImportRoots:
     """Import roots of ``commit``; with ``test_commit``, its configs and test / conftest sources
-    are read too and the results are joined. ``import_paths`` are the verifier's own roots."""
-    accs = [_collect(repo, commit, only_tests=False)]
-    if test_commit is not None:
-        accs.append(_collect(repo, test_commit, only_tests=True))
-    for p in import_paths:
-        accs[0].root(1, posixpath.normpath(p))
-    ordered: list[str] = []
-    for lane in range(3):
-        for acc in accs:
-            ordered.extend(_clean(r) for r in acc.lanes[lane])
-    ordered = [r for r in dict.fromkeys(ordered) if r is not None]
+    are read too and the results are joined. ``import_paths`` are the verifier's own roots, after
+    the config roots; one outside the repository holds no candidate file and is left out."""
+    accs = [_collect(repo, c) for c in (commit, test_commit) if c is not None]
+    given = [r for r in map(_inside, import_paths) if r is not None]
+    ordered = list(dict.fromkeys([*(r for acc in accs for r in acc.roots), *given]))
     reasons = [why for acc in accs for why in acc.reasons]
     explicit = frozenset(ordered)
-    implicit = frozenset({""}).union(*(_implicit(acc.tree) for acc in accs))
+    try:
+        explicit = with_symlink_aliases(repo, commit, explicit)
+    except (ValueError, GitCommandError):
+        reasons.append("a symlink on a root cannot be resolved")
     return ImportRoots(
         explicit=explicit,
-        implicit=implicit,
+        implicit=frozenset({""}).union(*(_implicit(acc.tree) for acc in accs)),
         wide=bool(reasons),
         plugins=frozenset().union(*(acc.plugins for acc in accs)),
         reasons=tuple(dict.fromkeys(reasons)),
@@ -91,113 +83,71 @@ def import_roots(
     )
 
 
-def _clean(path: str) -> str | None:
-    path = posixpath.normpath(path.replace("\\", "/")).rstrip("/")
+def _inside(path: str) -> str | None:
+    path = posixpath.normpath(path.replace("\\", "/"))
     if path.startswith("/") or path == ".." or path.startswith("../"):
         return None
     return "" if path == "." else _fold(path)
 
 
-def _collect(repo, commit: str, only_tests: bool) -> _Acc:
+def _collect(repo: Path, commit: str) -> _Acc:
+    """Reads the pytest configs pytest really picks (shared helper); a root tox config widens."""
     acc = _Acc(repo, _tree_paths(repo, commit), commit)
-    for path in sorted(acc.tree):
-        leaf = path.rsplit("/", 1)[-1]
-        if leaf.endswith(".pth") or leaf in _STARTUP:
+    names = {_fold(path): path for path in acc.tree}
+    for path in acc.tree:
+        if path.endswith(".pth") or path.rpartition("/")[2] in _STARTUP:
             acc.widen(f"startup file {path}")
-        elif leaf.casefold() in _CONFIGS or leaf.casefold() == "tox.toml":
-            try:
-                _config(acc, path, _blob(acc, path).decode("utf-8"))
-            except (*_ERRORS, *_PARSE):
-                acc.widen(f"config {path} cannot be read")
+    configs, reasons = selected_pytest_configs(repo, commit, acc.tree)
+    acc.reasons += reasons
+    for cfg in configs:
+        try:
+            if "python_files" in acc.text(cfg.path):
+                acc.widen(f"config {cfg.path} picks test files by its own pattern")
+            _paths(acc, cfg.here, cfg.pythonpath)
+            _opts(acc, cfg.here, cfg.addopts)
+        except _ERRORS:
+            acc.widen(f"config {cfg.path} cannot be read")
+    for leaf in _TOX_FILES:  # read by the stacked tox step; until then any env or command widens
+        if (path := names.get(leaf)) is not None and _TOX_KEYS.search(acc.text(path)):
+            acc.widen(f"tox config {path} is not read yet")
     return acc
 
 
-def _blob(acc: _Acc, path: str) -> bytes:
-    return read_git_bytes(acc.repo, "cat-file", "blob", f"{acc.commit}:{path}")
+def _paths(acc: _Acc, here: str, parts: Iterable[str]) -> None:
+    for part in parts:
+        root = _inside(posixpath.join(here, part))
+        if root is None:
+            acc.widen(f"pythonpath {part!r} leaves the repository")
+        else:
+            acc.roots.append(root)
 
 
-def _config(acc: _Acc, path: str, text: str) -> None:
-    here = path.rpartition("/")[0]
-    if path.casefold().endswith(".toml"):
-        doc = tomllib.loads(text)
-        tool = doc.get("tool", {})
-        pytest_t = tool.get("pytest", {})
-        for table in (doc.get("pytest", {}), pytest_t, pytest_t.get("ini_options", {})):
-            _paths(acc, here, table.get("pythonpath", table.get("python_paths", [])))
-            _opts(acc, here, table.get("addopts"))
-        tox = tool.get("tox", {}) if path.casefold().endswith("pyproject.toml") else doc
-        envs = [tox.get("env_run_base", {}), *tox.get("env", {}).values()]
-        for env in envs:
-            sets = env.get("set_env", {})
-            items = sets.items() if isinstance(sets, dict) else (s.split("=", 1) for s in sets)
-            for key, value in items:
-                _env(acc, here, key.strip(), value)
-            for argv in env.get("commands", []):
-                _command(acc, here, [str(a) for a in argv])
-        return
-    parser = configparser.RawConfigParser()
-    parser.read_string(text)
-    for section in parser.sections():
-        if section in ("pytest", "tool:pytest"):
-            for key in ("pythonpath", "python_paths"):
-                _paths(acc, here, parser.get(section, key, fallback="").split())
-            _opts(acc, here, parser.get(section, "addopts", fallback=None))
-        elif section.removeprefix("tox:").startswith("testenv"):
-            for key in ("setenv", "set_env"):
-                for line in parser.get(section, key, fallback="").splitlines():
-                    if "=" in line and not line.strip().startswith("file|"):
-                        name, _, value = line.partition("=")
-                        _env(acc, here, name.strip(), value.strip())
-            for line in parser.get(section, "commands", fallback="").splitlines():
-                _command(acc, here, shlex.split(line))
-
-
-def _paths(acc: _Acc, here: str, values) -> None:
-    for value in [values] if isinstance(values, str) else values:
-        for part in value.split():
-            acc.root(1, posixpath.join(here, part))
-
-
-def _env(acc: _Acc, here: str, key: str, value: str) -> None:
-    if key == "PYTEST_ADDOPTS":
-        _opts(acc, here, value)
-    elif key == "PYTHONPATH":
-        for part in re.split(r"\{:\}|[:;]", value):
-            part = re.sub(r"\{(toxinidir|tox_root)\}/?", "", part.strip())
-            if any(c in part for c in "${%") or part.startswith("/"):
-                acc.widen(f"PYTHONPATH part {part!r} is built at run time")
-            elif part:
-                acc.root(1, posixpath.join(here, part))
-
-
-def _command(acc: _Acc, here: str, argv: list[str]) -> None:
-    for i, word in enumerate(argv):
-        if word.rsplit("/", 1)[-1] in ("pytest", "py.test"):
-            _opts(acc, here, " ".join(shlex.quote(w) for w in argv[i + 1 :]))
-            return
-
-
-def _opts(acc: _Acc, here: str, value) -> None:
-    if value is None:
-        return
-    items = [value] if isinstance(value, str) else value
+def _opts(acc: _Acc, here: str, items: Iterable[str]) -> None:
     for item in items:
-        if not isinstance(item, str):
-            acc.widen("an option item is not a string")
-            continue
-        for name in _ARGFILE.findall(item):
-            for cand in {
-                posixpath.normpath(posixpath.join(here, name)),
-                posixpath.normpath(name),
-            }:
-                if cand in acc.tree:
-                    acc.widen(f"argument file {cand}")
-                    lines = _blob(acc, cand).decode("utf-8").splitlines()
-                    _tokens(acc, here, [ln.strip() for ln in lines if ln.strip()])
         try:
-            _tokens(acc, here, shlex.split(item))
+            tokens = shlex.split(item)
         except ValueError:
             acc.widen("pytest options cannot be split")
+            tokens = []
+        for name in {*_ARGFILE.findall(item), *(t[1:] for t in tokens if t.startswith("@"))}:
+            _argfile(acc, here, name)
+        _tokens(acc, here, tokens)
+
+
+def _argfile(acc: _Acc, here: str, name: str) -> None:
+    """Any argument file in the tree widens (it is read on every run); its lines are followed, and
+    the name is looked up without case, as macOS volumes do."""
+    names = {_fold(path): path for path in acc.tree}
+    for cand in {posixpath.normpath(posixpath.join(here, name)), posixpath.normpath(name)}:
+        path = names.get(_fold(cand))
+        if path is not None and path not in acc.seen:
+            acc.seen.add(path)
+            acc.widen(f"argument file {path}")
+            lines = [ln.strip() for ln in acc.text(path).splitlines() if ln.strip()]
+            for line in lines:
+                if line.startswith("@"):
+                    _argfile(acc, here, line[1:])
+            _tokens(acc, here, lines)
 
 
 def _tokens(acc: _Acc, here: str, tokens: list[str]) -> None:
@@ -205,7 +155,7 @@ def _tokens(acc: _Acc, here: str, tokens: list[str]) -> None:
         nxt = tokens[i + 1] if i + 1 < len(tokens) else ""
         if tok.startswith("--"):
             name, eq, val = tok.partition("=")
-            if name in ("--config-file", "--rootdir", "--override-ini"):
+            if name in _WIDE_OPTS:
                 acc.widen(f"pytest option {name}")
                 if name == "--override-ini":
                     _override(acc, here, val if eq else nxt)
@@ -228,7 +178,7 @@ def _tokens(acc: _Acc, here: str, tokens: list[str]) -> None:
 def _override(acc: _Acc, here: str, value: str) -> None:
     key, _, paths = value.partition("=")
     if key.strip().casefold() in _PATH_KEYS:
-        _paths(acc, here, paths)
+        _paths(acc, here, paths.split())
 
 
 def _implicit(tree: dict[str, str]) -> set[str]:
