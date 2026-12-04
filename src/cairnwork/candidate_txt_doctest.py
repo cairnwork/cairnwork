@@ -26,6 +26,9 @@ _CONFTEST_MARKS = (
     b"doctest-glob",
     b"doctest_encoding",
     b"_pytest.doctest",
+    b"_pytest import doctest",
+    b"_is_doctest",
+    b"_is_main_py",
     b"doctestmodule",
     b"doctestitem",
     b"doctesttextfile",
@@ -33,6 +36,9 @@ _CONFTEST_MARKS = (
 # doctest addopts words that never change which files are collected.
 _INERT_DOCTEST_WORDS = frozenset({"--doctest-modules", "--doctest-continue-on-failure"})
 _SYMLINK_MODE = "120000"
+# Encodings a doctest file may be read in when the encoding is not known for sure (a doctest
+# option in addopts or a conftest is not parsed here). A file with examples in any of them counts.
+_PROBE_ENCODINGS = ("utf-8-sig", "latin-1", "utf-16")
 
 
 def collected_text_paths(repo: Path, commit: str, paths: list[str]) -> dict[str, str]:
@@ -61,17 +67,21 @@ def collected_text_paths(repo: Path, commit: str, paths: list[str]) -> dict[str,
 
 
 def _has_examples(repo: Path, commit: str, path: str, encoding: str) -> bool:
-    """False for a file under the fail-closed `*` that doctest could not read examples from
-    (binary, undecodable, or no parseable example): pytest would not run anything from it. A blob
-    that cannot be read here stays collected."""
+    """False for a file under the fail-closed `*` that no candidate encoding reads examples from
+    (binary, or undecodable in every encoding, or no parseable example): pytest would not run
+    anything from it. A file that reads examples in any encoding pytest might use stays collected.
+    A blob that cannot be read here stays collected."""
     try:
         raw = read_git_bytes(repo, "cat-file", "blob", f"{commit}:{path}")
     except GitCommandError:
         return True
-    try:
-        return bool(doctest_source(raw, encoding))
-    except (ValueError, UnicodeError):
-        return False
+    for candidate in dict.fromkeys((encoding, *_PROBE_ENCODINGS)):
+        try:
+            if doctest_source(raw, candidate):
+                return True
+        except (ValueError, UnicodeError):
+            continue
+    return False
 
 
 def _tree_modes(repo: Path, commit: str) -> dict[str, str]:
@@ -93,7 +103,20 @@ def _config_surface(repo: Path, commit: str, modes: dict[str, str]) -> tuple[set
         if name in _CONFIG_NAMES:
             if mode == _SYMLINK_MODE:
                 raise ValueError(f"{path} is a symlinked pytest config")
-            text = read_git_bytes(repo, "cat-file", "blob", f"{commit}:{path}").decode("utf-8")
+            raw = read_git_bytes(repo, "cat-file", "blob", f"{commit}:{path}")
+            try:
+                text = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                # pytest does not read a config it cannot decode; only a pytest section in it can
+                # change collection, so a config without one is inert (not an unknown surface)
+                text = raw.decode("latin-1")
+                if all(
+                    _section(text, section, form, path) is None
+                    for config_name, section, form in _CANDIDATES
+                    if config_name == name
+                ):
+                    continue
+                raise
             for config_name, section, form in _CANDIDATES:
                 if config_name == name:
                     table = _section(text, section, form, path)
