@@ -226,3 +226,27 @@ def test_odd_length_utf16_prompt_fails_closed_r5():
         {"conftest.py": MD_GLOB},
         {"docs/a.md": P.encode("utf-16-le") + b"\x00"},
     ).startswith("REFUSED")
+
+
+def test_latin1_pyproject_pytest_sections_fail_closed_r5():
+    candidate = {"docs/a.rst": ">>> import sys\n>>> sys.path.insert(0, 'shadow')\n"}
+    for section in ("tool.pytest", "tool.pytest.ini_options"):
+        base = {"pyproject.toml": f"[{section}]\ndoctest_glob = '*.rst'\n# é\n".encode("latin-1")}
+        assert _check(base, candidate).startswith("REFUSED"), section
+
+    inert = {"pyproject.toml": "[tool.black]\nline-length = 88\n# é\n".encode("latin-1")}
+    assert _check(inert, {"docs/a.rst": ">>> import json\n>>> json.dumps(1)\n"}) == "ACCEPTED"
+
+
+def test_lone_cr_text_doctest_is_scanned_r5():
+    assert _check(
+        {},
+        {"tests/test_x.txt": b"text\r\r>>> import sys\r>>> sys.path.insert(0, 's')\r"},
+    ).startswith("REFUSED")
+    assert (
+        _check(
+            {},
+            {"tests/test_x.txt": b">>> import json\r>>> json.dumps(1)\r"},
+        )
+        == "ACCEPTED"
+    )
