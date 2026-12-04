@@ -199,7 +199,7 @@ def _visit(
         if via and relevant and loadable and b_hit != a_hit:
             where = a_dir if stem in names else up if stem == "__init__" else None
             report = (visible, _CHANGED.format(visible), where)
-    elif report is None and a_kind != "dir" and b_kind == "file":  # reached a file, now none
+    elif report is None and b_kind == "file":  # reached a file, now none or a directory
         if via and relevant and loadable:
             report = (visible, _REMOVED.format(visible), None)
     elif report is None and a_kind != "dir" and b_kind == "dir":  # a package reached, now none
