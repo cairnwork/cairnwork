@@ -20,10 +20,11 @@ _RUNNERS |= {"session.run", "session.run_install", "session.install", "session.r
 _RUNNERS |= {f"asyncio.create_subprocess_{f}" for f in ("exec", "shell")}
 _EXECS = re.compile(r"os\.(exec|spawn|posix_spawn)(\w*)")
 _GUARDED = frozenset({"os", "sys", "site", "subprocess", "pytest", "_pytest", "runpy", "asyncio"})
-_READERS = {"dict", "len", "list", "sorted", "set", "tuple", "print", "repr", "str", "copy.copy"}
+_READERS = {"dict", "len", "list", "sorted", "set", "tuple", "print", "repr", "str"}
 _METHODS = {"get", "copy", "items", "keys", "values", "update", "setdefault", "pop", "clear"}
 _METHODS |= {"__getitem__", "__setitem__", "__delitem__", "__contains__", "__ior__", "popitem"}
 _HANDED = _ENVIRON | {"os", "os.putenv"}  # handed to an unknown call, they may be written
+_SESSIONS = "#session"  # alias key: the first parameter names of the module's functions
 Pair = tuple[str | None, ast.expr | None]
 UNSEEN: Pair = (None, None)
 
@@ -61,9 +62,16 @@ def import_aliases(module: ast.AST) -> dict[str, str]:
             if dotted is None or names.setdefault(local, dotted) != dotted:
                 bound.add(local)
     loaded = {n.id for n in ast.walk(module) if isinstance(n, ast.Name)} - set(names)
-    for star in stars:
-        for name in loaded - set(dir(builtins)):
-            names[name] = f"?{star}.{name}" if len(stars) > 1 else f"{star}.{name}"
+    for name in loaded - set(dir(builtins)) if stars else ():
+        hits = [f"{star}.{name}" for star in stars]
+        # several stars: the name may be any of them, so the environment one, marked
+        names[name] = (
+            "?" + next((h for h in hits if h in _ENVIRON), hits[-1]) if len(hits) > 1 else hits[0]
+        )
+    funcs = [f for f in ast.walk(module) if isinstance(f, ast.FunctionDef | ast.AsyncFunctionDef)]
+    sessions = {f.args.args[0].arg for f in funcs if f.args.args}
+    if sessions:
+        names[_SESSIONS] = " ".join(sorted(sessions))
     for node in ast.walk(module):
         if isinstance(node, ast.Assign | ast.AnnAssign | ast.NamedExpr) and node.value is not None:
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
@@ -102,7 +110,23 @@ def qualname(node: ast.AST | None, aliases: dict[str, str]) -> str | None:
             break
     if not isinstance(node, ast.Name):
         return None
-    return ".".join([aliases.get(node.id, node.id), *reversed(parts)])
+    # a function's first parameter is the nox session (any name): ``nx.env``, ``sess.run``
+    sessions = aliases.get(_SESSIONS, "").split()
+    head = (
+        "session"
+        if node.id in sessions and node.id not in aliases
+        else aliases.get(node.id, node.id)
+    )
+    return _collapse(".".join([head, *reversed(parts)]))
+
+
+def _collapse(dotted: str) -> str:
+    """``posixpath.os.environ`` is ``os.environ``: a module reaches ``os`` by its own import."""
+    segs = dotted.split(".")
+    for i in range(1, len(segs) - 1):
+        if segs[i] == "os" and segs[i + 1] in ("environ", "environb", "putenv"):
+            return ".".join(segs[i:])
+    return dotted
 
 
 def _getattr(node: ast.AST) -> bool:
@@ -188,8 +212,23 @@ def environ_escapes(module: ast.AST, aliases: dict[str, str]) -> list[ast.AST]:
     parents = {c: p for p in ast.walk(module) for c in ast.iter_child_nodes(p)}
     plain_aliases = plain(aliases)
     found = (n for n in ast.walk(module) if isinstance(n, ast.Name | ast.Attribute | ast.Call))
-    found = (n for n in found if qualname(n, plain_aliases) in _ENVIRON)
-    return [n for n in found if not _known_use(n, parents, plain_aliases)]
+    return [n for n in found if _escape(n, parents, plain_aliases)]
+
+
+def _escape(n: ast.AST, parents: dict, aliases: dict[str, str]) -> bool:
+    if qualname(n, aliases) in _ENVIRON:
+        return not _known_use(n, parents, aliases)
+    return _by_value(n, parents, aliases)
+
+
+def _by_value(n: ast.AST, parents: dict, aliases: dict[str, str]) -> bool:
+    """A runner, an exec or a bare guarded ``os`` taken as a value (a partial, a thread target, a
+    list item, a base class, a call argument): it may be called later, so it is unseen."""
+    p = parents.get(n)
+    if (isinstance(p, ast.Call) and p.func is n) or (isinstance(p, ast.Attribute) and p.value is n):
+        return False
+    name = qualname(n, aliases) or ""
+    return name in _RUNNERS or bool(_EXECS.fullmatch(name)) or name == "os"
 
 
 def _known_use(n: ast.AST, parents: dict, aliases: dict[str, str]) -> bool:
