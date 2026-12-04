@@ -17,7 +17,7 @@ REASON = {"t1": "collect-timeout", "t2": "collect-over-cap"}
 def _stub(monkeypatch, barrier=None, base_barrier=None):
     monkeypatch.setattr(deferred_collected, "_exists", lambda *a: True)
 
-    def verifiers(ctx, commit, specs, run_id):
+    def verifiers(ctx, commit, specs, run_id, **_kw):
         if commit == "boom":
             raise RuntimeError("x")
         return (

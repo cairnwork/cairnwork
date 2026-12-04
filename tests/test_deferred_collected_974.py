@@ -215,7 +215,7 @@ def test_a_run_without_a_usable_record_names_the_reason(monkeypatch, caplog, why
     """#1792: the unusable reason was lost; now the log and the message carry it (code same)."""
     monkeypatch.setattr(deferred_collected, "_exists", lambda *a: True)
 
-    def verifiers(ctx, commit, specs, run_id):
+    def verifiers(ctx, commit, specs, run_id, **_kw):
         return (SimpleNamespace(log_path="/nonexistent/x/log", commit=commit),)
 
     monkeypatch.setattr(deferred_collected, "run_verifiers", verifiers)
@@ -249,7 +249,7 @@ def _stub(monkeypatch, usable_for):
     is in ``usable_for``; a commit named 'boom' makes run_verifiers raise."""
     monkeypatch.setattr(deferred_collected, "_exists", lambda *a: True)
 
-    def verifiers(ctx, commit, specs, run_id):
+    def verifiers(ctx, commit, specs, run_id, **_kw):
         if commit == "boom":
             raise RuntimeError("x")
         return (

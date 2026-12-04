@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from typing import Any
 
 from cairnwork import protection
@@ -23,6 +24,21 @@ from cairnwork_protocol import (
 )
 
 CORE_ERROR = "CORE_ERROR"
+CORE_FAULT = "CORE_FAULT"  # #2042: class label for a Core raise / malformed / unserialisable reply
+
+
+def fault_response(error_type: str) -> dict[str, Any]:
+    """The stored reply for a Core fault: code stays CORE_ERROR, the class and type are recorded."""
+    return {"error": {"code": CORE_ERROR, "type": error_type, "class": CORE_FAULT}}
+
+
+def fault_type(response: Any) -> str | None:
+    """The error type when ``response`` records a Core fault, else None (verdict-neutral label)."""
+    error = response.get("error") if isinstance(response, dict) else None
+    if isinstance(error, dict) and error.get("class") == CORE_FAULT:
+        return str(error.get("type"))
+    return None
+
 
 _HASH_KEYS = (
     "acceptance_contract_hash",
@@ -138,3 +154,19 @@ def _frozen(value: dict[str, Any]) -> dict[str, Any]:
 
 def _digest(value: dict[str, Any]) -> str:
     return "sha256:" + hashlib.sha256(_dumps(value).encode("utf-8")).hexdigest()
+
+
+def call_core(
+    core_verify: Callable[[dict[str, Any]], tuple[int, dict[str, Any]]], request: dict[str, Any]
+) -> tuple[int, dict[str, Any]]:
+    """One Core call; a raise, a malformed reply or an unserialisable one is a CORE_FAULT record."""
+    try:
+        http_status, response = core_verify(request)
+    except Exception as exc:  # noqa: BLE001 - any Core failure is recorded as not verified
+        return 0, fault_response(type(exc).__name__)
+    if type(http_status) is not int or not isinstance(response, dict):
+        return 0, fault_response("MALFORMED_CORE_RESPONSE")
+    try:
+        return http_status, _frozen(response)
+    except (TypeError, ValueError, RecursionError):
+        return 0, fault_response("UNSERIALISABLE_CORE_RESPONSE")

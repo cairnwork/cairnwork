@@ -150,7 +150,9 @@ def test_collect_passes_context_and_requires_exactly_one_run(monkeypatch, tmp_pa
     monkeypatch.setattr(
         deferred_collected,
         "run_verifiers",
-        lambda ctx, commit, specs, run_id: seen.append((ctx, commit, specs, run_id)) or (run,),
+        lambda ctx, commit, specs, run_id, **_k: (
+            seen.append((ctx, commit, specs, run_id)) or (run,)
+        ),
     )
     monkeypatch.setattr(deferred_collected, "read_collected", lambda got: Collected())
 
@@ -163,9 +165,9 @@ def test_collect_passes_context_and_requires_exactly_one_run(monkeypatch, tmp_pa
 
     assert not run.log_path.parent.exists()
 
-    monkeypatch.setattr(deferred_collected, "run_verifiers", lambda *args: ())
+    monkeypatch.setattr(deferred_collected, "run_verifiers", lambda *args, **_k: ())
     assert deferred_collected._collect(CTX, "commit", (PATH,), "empty") is None
-    monkeypatch.setattr(deferred_collected, "run_verifiers", lambda *args: (run, run))
+    monkeypatch.setattr(deferred_collected, "run_verifiers", lambda *args, **_k: (run, run))
     assert deferred_collected._collect(CTX, "commit", (PATH,), "two") is None
 
 
