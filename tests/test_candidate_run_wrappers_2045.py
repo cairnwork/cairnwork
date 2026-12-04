@@ -8,7 +8,7 @@ import ast
 import pytest
 
 from cairnwork.candidate_call_shapes import import_aliases
-from cairnwork.candidate_run_shapes import module_pytest_runs
+from cairnwork.candidate_run_shapes import argv_pytest_args, module_pytest_runs
 
 PRE = "import subprocess, os, sys, pytest, asyncio, functools, threading, itertools\n"
 WRAPPERS = (
@@ -120,3 +120,26 @@ def test_env_and_shell_prefixes_and_sh_c_are_read(code: str) -> None:
 @pytest.mark.parametrize("code", QUIET)
 def test_a_command_that_is_not_pytest_stays_no_run(code: str) -> None:
     assert _runs(code) == []
+
+
+GLUED = [  # from the #2074 review: tox's ignore-exit-code dash is glued to the program
+    (["-pytest", "-p", "plugx"], ["-p", "plugx"]),
+    (["-py.test", "-p", "plugx"], ["-p", "plugx"]),
+    (["-python", "-mpytest", "-p", "plugx"], ["-p", "plugx"]),
+    (["-sh", "-c", "pytest -p plugx"], [None]),
+    (["-python", "-c", "import pytest; pytest.main(['-p','plugx'])"], [None]),
+    (["env", "PYTHONPATH=vendor", "pytest", "-q"], [None]),
+    (["env", "PYTEST_ADDOPTS=-p plugx", "pytest"], [None]),
+    (["env", "PYTEST_PLUGINS=plugx", "pytest"], [None]),
+    (["env", "PYTHONPATH=vendor", "python", "-mpytest"], [None]),
+    (["env", "--env-file", "e", "pytest"], [None]),
+    (["env", "A=1", "pytest", "-q"], ["-q"]),
+    (["-pip", "install", "x"], None),
+]
+
+
+@pytest.mark.parametrize(("words", "expected"), GLUED)
+def test_a_glued_dash_and_env_that_sets_pytest_inputs_are_read(
+    words: list, expected: object
+) -> None:
+    assert argv_pytest_args(words) == expected
