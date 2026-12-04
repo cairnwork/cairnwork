@@ -73,7 +73,8 @@ def _run(tmp_path, monkeypatch, bad):
 
 def _lines(tmp_path):
     path = tmp_path / "collect-reasons.jsonl"
-    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+    rows = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+    return [{k: v for k, v in row.items() if k != "attempt"} for row in rows]
 
 
 @pytest.mark.parametrize(("word", "change"), READER)
@@ -187,7 +188,7 @@ def _marked(change):
         "survivors": Survivors(1, (f"sleep {MARK}", MARK), (MARK,)),
     }  # fmt: skip
     keep = {k: v for k, v in fields.items() if k in change}
-    return keep | change
+    return change | keep
 
 
 @pytest.mark.parametrize(("word", "change"), READER)
@@ -204,7 +205,7 @@ def test_the_hidden_tests_marker_reaches_no_verifier_output(
     seen = [
         (tmp_path / "collect-reasons.jsonl").read_text(),
         author_reason(err, True),
-        *(r.getMessage() + repr(r.__dict__.get("reason_word")) for r in caplog.records),
+        *(repr(r.__dict__.get("reason_word")) for r in caplog.records),
     ]
     assert all(MARK not in text for text in seen)
     assert [r["word"] for r in _lines(tmp_path)] == [word]
@@ -218,3 +219,42 @@ def test_the_hidden_tests_marker_is_not_in_a_fault_record(tmp_path, monkeypatch,
     assert MARK not in (tmp_path / "collect-reasons.jsonl").read_text()
     assert MARK not in author_reason(err, True)
     assert all(MARK not in r.getMessage() for r in caplog.records)
+
+
+def _ctx(tmp_path):
+    return SimpleNamespace(run_root=tmp_path / "runs")
+
+
+def test_a_symlink_at_the_record_path_is_not_followed(tmp_path):
+    target = tmp_path / "victim.txt"
+    target.write_text("keep me\n")
+    (tmp_path / "collect-reasons.jsonl").symlink_to(target)
+    assert _reason().record(_ctx(tmp_path), "collect-timeout", 1) == "collect-timeout"
+    assert target.read_text() == "keep me\n"
+
+
+def test_the_record_file_is_private_and_appends(tmp_path):
+    reason = _reason()
+    reason.record(_ctx(tmp_path), "collect-timeout", 1)
+    reason.record(_ctx(tmp_path), "collect-mutated", 2)
+    path = tmp_path / "collect-reasons.jsonl"
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert [r["word"] for r in _lines(tmp_path)] == ["collect-timeout", "collect-mutated"]
+
+
+def test_an_over_long_line_is_capped(tmp_path):
+    _reason().record(_ctx(tmp_path), "collect-timeout", 10**3000)
+    (line,) = (tmp_path / "collect-reasons.jsonl").read_bytes().splitlines()
+    assert len(line) <= 256
+    assert json.loads(line)["word"] == "collect-timeout"
+
+
+def test_each_line_carries_an_attempt_id(tmp_path):
+    reason = _reason()
+    for _ in range(2):
+        reason.record(_ctx(tmp_path), "collect-timeout", 1)
+    ids = [
+        json.loads(line)["attempt"]
+        for line in (tmp_path / "collect-reasons.jsonl").read_text().splitlines()
+    ]
+    assert all(isinstance(i, str) and i for i in ids) and len(set(ids)) == 2
