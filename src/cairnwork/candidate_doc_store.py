@@ -34,7 +34,9 @@ def doc_store_signal(tree: ast.AST) -> bool:
                 safe.add(id(node.target))
         elif isinstance(node, ast.Dict):
             for key, value in zip(node.keys, node.values, strict=True):
-                if _is_doc_const(key) and not _literal(value, key.value == "__test__"):
+                if not isinstance(key, ast.Constant) or key.value not in _DOC_NAMES:
+                    continue
+                if not _literal(value, key.value == "__test__"):
                     return True
         elif isinstance(node, ast.Call):
             if _is_test_receiver(node.func):
