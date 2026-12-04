@@ -1,4 +1,4 @@
-"""#2045 D2: import roots named by Python sources (AST writers, links)."""
+"""#2045 D2: import roots named by Python sources (AST writers, environment writes, links)."""
 
 from __future__ import annotations
 
@@ -67,6 +67,17 @@ NAMED = [  # (source, the one root it names)
     ),
     ("    sys.path.insert(0, os.path.abspath(os.path.dirname(__file__) + '/../src'))\n", "src"),
     ("    sys.path.append(str(Path(__file__).resolve().parent / 'lib'))\n", "tests/lib"),
+    (f"    os.environ['PYTHONPATH'] = {J}\n", TV),
+    ("    os.environ['PYTHONPATH'] = 'a:vendor'\n", "vendor"),
+    ("    os.environ.setdefault('PYTHONPATH', 'vendor')\n", "vendor"),
+    ("    os.environ.update(PYTHONPATH='vendor')\n", "vendor"),
+    ("    subprocess.run(['x'], env={'PYTHONPATH': 'vendor'})\n", "vendor"),
+    ("    subprocess.run(['x'], env=dict(os.environ, PYTHONPATH='vendor'))\n", "vendor"),
+    ("    from os import environ as e\n    e['PYTHONPATH'] = 'vendor'\n", "vendor"),
+    ("    os.environ |= {'PYTHONPATH': 'vendor'}\n", "vendor"),
+    ("    dict.update(os.environ, {'PYTHONPATH': 'vendor'})\n", "vendor"),
+    ("    mock.patch.dict(os.environ, {'PYTHONPATH': 'vendor'}).start()\n", "vendor"),
+    ("    with patch.dict('os.environ', PYTHONPATH='vendor'):\n        pass\n", "vendor"),
 ]
 
 
@@ -75,6 +86,19 @@ def test_a_readable_writer_names_one_root(tmp_path: Path, body: str, root: str) 
     roots = _roots(tmp_path, _w(body))
     assert not roots.wide, roots.reasons
     assert root in roots.explicit
+
+
+def test_nox_session_env_names_a_root(tmp_path: Path) -> None:
+    nox = (
+        "import nox\n\n\n@nox.session\ndef t(session):\n    session.env['PYTHONPATH'] = 'vendor'\n"
+    )
+    roots = _roots(tmp_path, {"noxfile.py": nox})
+    assert not roots.wide and "vendor" in roots.explicit
+
+
+def test_pytest_addopts_written_in_source_is_read(tmp_path: Path) -> None:
+    roots = _roots(tmp_path, _w("    os.environ['PYTEST_ADDOPTS'] = '-p vendorplug'\n"))
+    assert not roots.wide and "vendorplug" in roots.plugins
 
 
 WIDE = [
@@ -96,6 +120,19 @@ WIDE = [
     "    s = sys\n    s.path.insert(0, 'vendor')\n",
     "    g(sys)\n",
     "    f = site.addsitedir\n    f('vendor')\n",
+    "    subprocess.run(['x'], env={'PYTHONPATH': f'{ROOT}/vendor'})\n",
+    "    os.environ.update(build_env())\n",
+    "    subprocess.run(['x'], env=make_env())\n",
+    "    os.environ[name] = value\n",
+    "    os.environ.update({**extra})\n",
+    "    os.environ['PYTEST_ADDOPTS'] = opts\n",
+    "    e = os.environ\n    e['PYTHONPATH'] = 'vendor'\n",
+    "    from tests.support import s\n    s.path.insert(0, 'vendor')\n",
+    "    from tests.a import sys\n    sys.path.insert(0, 'vendor')\n",
+    "    from tests.a import path as p\n    p.append('vendor')\n",
+    "    from tests.support import s\n    s.path += ['vendor']\n",
+    "    os.sys.path.insert(0, 'vendor')\n",
+    "    mock.patch.dict(os.environ, extra).start()\n",
 ]
 
 
@@ -120,6 +157,13 @@ QUIET = [
     "    env = {**os.environ, 'LANG': 'C'}\n",
     "    importlib.import_module(name)\n",
     "    monkeypatch.setattr(sys, 'argv', [])\n    getattr(sys, 'version_info')\n",
+    "    OPTIONS = {'PYTHONPATH': 'vendor'}\n",
+    "    call('PYTHONPATH', 'vendor', PYTHONPATH='vendor')\n",
+    '    """os.environ[\'PYTHONPATH\'] = \'vendor\'"""\n',
+    "    os.environ.get('PYTHONPATH', os.getcwd())\n    os.getenv('PYTHONPATH', d)\n",
+    "    os.environ.get('PYTEST_ADDOPTS', str(1))\n",
+    "    mock.patch.dict(os.environ, {'HOME': 'h'}, clear=True).start()\n",
+    "    self.path.insert(0, 'vendor')\n    cfg.path.append('vendor')\n",
 ]
 
 
