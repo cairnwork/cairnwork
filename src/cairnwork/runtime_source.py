@@ -260,3 +260,20 @@ def refusal(prior: str, runs, task, judged: str, test_files, result) -> str:
                 f"tests: {shown}"
             )
     return ""
+
+
+def spoiled(run) -> bool:
+    """A recorded candidate run whose record is missing or contradicts pytest's own status: the
+    recorder may have changed the verdict, so the caller re-runs the plain specs (main's path)."""
+    return run.spec.record_fixtures and (
+        run.collect_record is None or "disagrees with the recorded session status" in run.why
+    )
+
+
+def candidate_runs_checked(run, specs, result):
+    """Run the candidate with the recorder on; re-run the plain specs when a run is spoiled.
+    The recorder never decides alone."""
+    runs = run(recording(specs), f"{result.attempt_id}-v", label_candidate=True)
+    if any(spoiled(r) for r in runs):
+        runs = run(specs, f"{result.attempt_id}-p", label_candidate=True)
+    return runs
