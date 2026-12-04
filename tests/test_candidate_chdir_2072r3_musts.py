@@ -1,4 +1,5 @@
 """Reviewer must-block / must-pass list for PR #2072 round 3 (validated on head a938e7ae)."""
+
 from __future__ import annotations
 
 import pytest
@@ -27,7 +28,7 @@ E = (
     "chr(62)*3 + ' import os\\n' + chr(62)*3 + \" os.chdir('deep')\\n\" + chr(62)*3"
     " + ' import pathlib\\n' + chr(62)*3 + \" pathlib.Path.cwd().name\\n'deep'\\n\""
 )
-# J splits the prompt-bearing literals over a join (">>>" literal present, chdir word split across pieces)
+# J splits the prompt-bearing literals over a join (">>>" literal present, chdir word split across pieces)  # noqa: E501
 J = (
     "''.join([\">>> import os\\n>>> os.c\", \"hdir('deep')\\n>>> import pathlib\\n>>> "
     "pathlib.Path.cwd().name\\n'deep'\\n\"])"
@@ -40,7 +41,7 @@ MUST_BLOCK = {
     "list-target-chr": f"[__doc__, _x] = [{E}, 1]\n",
     "for-target-chr": f"for __doc__ in [{E}]:\n    pass\n",
     "for-target-join": f"for __doc__ in [{J}]:\n    pass\n",
-    "with-as-target-chr": f"import contextlib\nwith contextlib.nullcontext({E}) as __doc__:\n    pass\n",
+    "with-as-target-chr": f"import contextlib\nwith contextlib.nullcontext({E}) as __doc__:\n    pass\n",  # noqa: E501
     "test-dict-update-chr": f"__test__ = {{}}\n__test__.update(a={E})\n",
     "test-dict-setdefault-chr": f"__test__ = {{}}\n__test__.setdefault('a', {E})\n",
     "test-dict-setitem-call-chr": f"__test__ = {{}}\n__test__.__setitem__('a', {E})\n",

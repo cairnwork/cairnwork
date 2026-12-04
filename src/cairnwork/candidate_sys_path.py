@@ -52,6 +52,7 @@ from cairnwork.candidate_alias import (
     frozen_search_path_change,
     runtime_shadow_added,
 )
+from cairnwork.candidate_doc_store import doc_store_signal
 from cairnwork.candidate_shadow import find_shadow_file
 from cairnwork.candidate_statements import (
     SAFE_ATTRS,
@@ -283,9 +284,6 @@ def _path_signal(
     return signal
 
 
-_DOC_NAMES = frozenset({"__doc__", "__test__"})
-
-
 def _chdir_uses(data: bytes) -> int:
     """Count code names and doctest strings that can change the working directory.
 
@@ -310,8 +308,8 @@ def _chdir_uses(data: bytes) -> int:
                 value = value.decode("utf-8", "replace")
             if ">>>" in value:
                 total += _word_count(value) + _doctest_uses(value)
-        if _doc_store(node):
-            return total or 1
+    if doc_store_signal(tree):
+        return total or 1
     return total
 
 
@@ -323,29 +321,6 @@ def _doctest_uses(value: str) -> int:
         return 1 if scan_sys_path_blob(source) is not False else _chdir_uses(source)
     except (ValueError, RecursionError, MemoryError):
         return 1
-
-
-def _doc_store(node: ast.AST) -> bool:
-    """Whether a statement stores a computed ``__doc__`` or ``__test__`` (augmented: always)."""
-    if isinstance(node, ast.AugAssign):
-        return _doc_target(node.target)
-    if not isinstance(node, (ast.Assign, ast.AnnAssign)) or node.value is None:
-        return False
-    targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-    items = node.value.values if isinstance(node.value, ast.Dict) else [node.value]
-    literal = all(isinstance(item, ast.Constant) and isinstance(item.value, str) for item in items)
-    return any(_doc_target(target) for target in targets) and not literal
-
-
-def _doc_target(target: ast.expr) -> bool:
-    """Whether a store target is, or is keyed or indexed by, ``__doc__``/``__test__``."""
-    if isinstance(target, ast.Subscript):
-        if isinstance(target.slice, ast.Constant) and target.slice.value in _DOC_NAMES:
-            return True
-        return _doc_target(target.value)
-    if isinstance(target, ast.Name):
-        return target.id in _DOC_NAMES
-    return isinstance(target, ast.Attribute) and target.attr in _DOC_NAMES
 
 
 def _word_count(text: str) -> int:
