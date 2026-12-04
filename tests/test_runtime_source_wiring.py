@@ -24,7 +24,9 @@ def _record(root: Path, *, shadow: bool, helper: bool) -> CollectedRecord:
         loaded.append(("colorsys", color))
         imports.append((color, ("helper",)))
     if helper:
-        loaded.append(("helper", str(root / "lib" / "helper.py")))
+        helper_file = str(root / "lib" / "helper.py")
+        loaded.append(("helper", helper_file))
+        imports.append((helper_file, ()))
     return CollectedRecord(
         frozenset(),
         (),

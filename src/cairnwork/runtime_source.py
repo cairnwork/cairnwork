@@ -286,7 +286,7 @@ def refusal(prior: str, runs, task, judged: str, test_files, result) -> str:
 
 def recorded_refusal(run, ctx, judged, specs, task, test_files, result, observations) -> str:
     """Only passing owner observations ask the recorder for an additional refusal."""
-    if ctx.account is not None or not specs or not all(item.passed for item in observations):
+    if not specs or ctx.account is not None or not all(item.passed for item in observations):
         return ""
     try:
         recorded = run(
