@@ -44,8 +44,6 @@ B6C = "import subprocess\nn = 'zzmod'\nsubprocess.run(f'python -m {n}', shell=Tr
 B6D = "from importlib import import_module as im\nn = 'zzmod'\nim(f'{n}')\n"
 NO = {INI: "[pytest]\naddopts = -p no:qqmod\n", "other/x.py": "import qqmod\n"}
 DYN = "import importlib\nn = 'a'\nimportlib.import_module(f'mypkg.{n}')\n"
-
-
 Z, OS = "import zzmod\n", "import os\n"
 REL = {"tests/__init__.py": "", "tests/helpers.py": Z}
 IMPL = "import importlib\nimportlib.import_module("
@@ -71,6 +69,8 @@ PLUG |= {
     "env-augmented": {B: f"{OS}os.environ['PYTEST_PLUGINS'] += ',plugx'\n"},
     "env-annotated": {B: f"{OS}os.environ['PYTEST_PLUGINS']: str = 'plugx'\n"},
     "M13-dash-p-equals": {INI: "[pytest]\naddopts = -p=plugx\n"},
+    "cmdline-main": {B: f"import pytest\npytest.cmdline.main([{P}])\n"},
+    "config-main": {B: f"import _pytest.config\n_pytest.config.main([{P}])\n"},
 }
 OPEN = {
     "pytest-main-variable": {B: f"import pytest\nargs = [{P}]\npytest.main(args)\n"},
@@ -117,11 +117,6 @@ def test_a_plugin_name_is_strict_and_not_a_conftest_plugin(tmp_path, files):
     assert "plugx" in got.strict and "plugx" not in got.conftest_plugins
 
 
-def test_a_conftest_pytest_plugins_name_is_its_own_set_not_strict(tmp_path):
-    got = _reached(tmp_path, {"tests/conftest.py": "pytest_plugins = ['plugx.fixtures']\n"})
-    assert got.conftest_plugins == {"plugx"} and "plugx" not in got.strict
-
-
 def test_a_disabled_plugin_and_an_unreached_import_are_not_names(tmp_path):
     got = _reached(tmp_path, NO)
     assert "qqmod" not in got.named | got.strict
@@ -157,8 +152,7 @@ def test_AC5_the_gate_host_installed_packages_do_not_change_the_result(tmp_path,
     assert reached_names(repo, commit) == first and "zzmod" in first.named
 
 
-# reached only through a rebound name, a taken entry point, sh -c / python -c, ** or a handed
-# environ: unseen; a ``python_paths`` key (pytest-pythonpath) or override: wide
+# rebound name, taken entry point, sh/python -c, ** or handed environ: unseen; python_paths: wide
 OPEN |= {
     "rebound-pytest": {B: f"import pytest\npytest = __import__('x')\npytest.main([{P}])\n"},
     "taken-main": {B: f"import pytest\nm = pytest.main\nm([{P}])\n"},
@@ -180,9 +174,10 @@ def test_plugin_arguments_that_cannot_be_seen_leave_strict_open(tmp_path, files)
 ANN = ["pytest_plugins: list[str] = ['plugx']", "pytest_plugins = []\npytest_plugins += ['plugx']"]
 
 
-@pytest.mark.parametrize("text", ANN, ids=["annotated", "augmented"])
-def test_annotated_and_augmented_pytest_plugins_are_conftest_plugins(tmp_path, text):
-    assert "plugx" in _reached(tmp_path, {"tests/conftest.py": text}).conftest_plugins
+@pytest.mark.parametrize("text", ["pytest_plugins = ['plugx.f']", *ANN])
+def test_a_conftest_pytest_plugins_name_is_its_own_set_not_strict(tmp_path, text):
+    got = _reached(tmp_path, {"tests/conftest.py": text})
+    assert got.conftest_plugins == {"plugx"} and "plugx" not in got.strict
 
 
 @pytest.mark.parametrize("text", list(PASS.values()), ids=list(PASS))
