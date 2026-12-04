@@ -29,6 +29,10 @@ _WIDE_OPTS = ("--config-file", "--rootdir", "--override-ini", "--doctest-modules
 _TOX_FILES = ("tox.ini", "setup.cfg", "tox.toml", "pyproject.toml")
 _TOX_KEYS = re.compile(r"set_?env|commands|legacy_tox_ini", re.I)
 _OWN_RULES = re.compile(r"python_files|import[-_]mode", re.I)
+_WIDE_ENV = frozenset({"PYTEST_PLUGINS", "PYTHONHOME", "PYTHONUSERBASE", "PYTHONSTARTUP"})
+_CD_KEYS = ("changedir", "change_dir")
+_TOX_DIR = re.compile(r"\{(?:toxinidir|tox_root)\}/?")
+_POSARGS = re.compile(r"\{posargs:([^{}]*)\}")
 _ERRORS = (GitCommandError, UnicodeError, ValueError, TypeError, AttributeError, KeyError)
 _PARSE = (configparser.Error, tomllib.TOMLDecodeError, MemoryError, RecursionError)
 
@@ -52,6 +56,7 @@ class _Acc:
     plugins: set[str] = field(default_factory=set)
     reasons: list[str] = field(default_factory=list)
     seen: set[str] = field(default_factory=set)
+    cwds: set[str] = field(default_factory=set)  # tox changedir values, relative to the root
 
     def widen(self, why: str) -> None:
         self.reasons.append(why)
@@ -139,29 +144,62 @@ def _tox(acc: _Acc, leaf: str, text: str) -> None:
     tox = doc.get("tool", {}).get("tox", {}) if leaf == "pyproject.toml" else doc
     if "legacy_tox_ini" in tox:
         _tox_ini(acc, tox["legacy_tox_ini"])
+    _cwds(acc, tox)
     _tox_table(acc, tox)
+
+
+def _cwd(acc: _Acc, value) -> None:
+    text = _TOX_DIR.sub("", value) if isinstance(value, str) else "{"
+    root = _inside(text or ".") if not any(c in text for c in "{}$%") else None
+    if root is None:
+        acc.widen(f"tox changedir {value!r} is built at run time or leaves the repository")
+    else:
+        acc.cwds.add(root)
+
+
+def _cwds(acc: _Acc, table: dict) -> None:
+    for key, value in table.items():
+        if key in _CD_KEYS:
+            _cwd(acc, value)
+        elif isinstance(value, dict):
+            _cwds(acc, value)
 
 
 def _tox_table(acc: _Acc, table: dict) -> None:
     """Every ``set_env`` / ``commands*`` key at any depth (``env_run_base``, ``env_base``, ...)."""
     for key, value in table.items():
         if key in ("set_env", "setenv"):
+            if isinstance(value, dict) and "file" in value:
+                acc.widen("tox set_env reads an environment file")
             items = value.items() if isinstance(value, dict) else (s.split("=", 1) for s in value)
             for name, val in items:
                 _env(acc, name.strip(), val)
         elif key.startswith("commands"):
             for argv in value:
-                _command(acc, [_word(acc, w) for w in argv])
+                _command(acc, [w for word in argv for w in _word(acc, word)])
         elif isinstance(value, dict):
             _tox_table(acc, value)
 
 
-def _word(acc: _Acc, word) -> str:
-    if isinstance(word, dict) and word.get("replace") == "posargs":
-        return shlex.join(word.get("default", []))
-    if not isinstance(word, str):
-        acc.widen("a tox command word cannot be read")
-    return str(word)
+def _word(acc: _Acc, word) -> list[str]:
+    if isinstance(word, dict) and word.get("replace") == "posargs" and "default" in word:
+        default = word["default"]
+        return [_subst(acc, w) for w in default] if isinstance(default, list) else _bad(acc)
+    return [_subst(acc, word)] if isinstance(word, str) else _bad(acc)
+
+
+def _bad(acc: _Acc) -> list[str]:
+    acc.widen("a tox command word cannot be read")
+    return []
+
+
+def _subst(acc: _Acc, text: str) -> str:
+    """Expands what tox expands exactly (the root, a ``posargs`` default); any other ``{...}``,
+    ``[]`` or ``$`` is built at run time, so it widens."""
+    text = _POSARGS.sub(lambda m: m[1], _TOX_DIR.sub("", text))
+    if any(c in text for c in "{}$") or text == "[]":
+        acc.widen(f"tox text {text!r} is built at run time")
+    return text
 
 
 def _tox_ini(acc: _Acc, text: str) -> None:
@@ -176,7 +214,7 @@ def _tox_ini(acc: _Acc, text: str) -> None:
                 for line in value.splitlines():
                     name, eq, val = line.partition("=")
                     if key.startswith("commands"):
-                        _command(acc, shlex.split(line))
+                        _command(acc, [_subst(acc, w) for w in shlex.split(line)])
                     elif line.strip().startswith("file|"):
                         acc.widen(f"tox {section} reads an environment file")
                     elif eq:
@@ -192,16 +230,21 @@ def _paths(acc: _Acc, here: str, parts: Iterable[str]) -> None:
             acc.roots.append(root)
 
 
-def _env(acc: _Acc, key: str, value: str) -> None:
-    if key == "PYTEST_ADDOPTS":
+def _env(acc: _Acc, key: str, value) -> None:
+    value = _TOX_DIR.sub("", value) if isinstance(value, str) else "{"
+    if key == "PYTHONPATH":
+        value = value.replace("{:}", ":")
+    if any(c in value for c in "{}") or key in _WIDE_ENV:
+        acc.widen(f"tox env {key} is built at run time or changes imports")
+    elif key == "PYTEST_ADDOPTS":
         _opts(acc, "", [value])
     elif key == "PYTHONPATH":
-        for part in re.split(r"\{:\}|[:;]", value):
-            part = re.sub(r"\{(toxinidir|tox_root)\}/?", "", part.strip())
-            if any(c in part for c in "${%") or part.startswith("/"):
+        for part in value.split(":"):
+            if any(c in part for c in "$%;") or part.startswith("/"):
                 acc.widen(f"PYTHONPATH part {part!r} is built at run time or absolute")
-            elif part:
-                _paths(acc, "", [part])
+            elif part.strip():
+                for here in {"", *acc.cwds}:
+                    _paths(acc, here, [part.strip()])
 
 
 def _command(acc: _Acc, argv: list[str]) -> None:
