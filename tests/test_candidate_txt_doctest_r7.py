@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import codecs
 import doctest
+from pathlib import Path
 
 from test_candidate_narrow_1941 import verdict
 
@@ -54,7 +55,7 @@ def test_base64_text_does_not_crash_the_probe(monkeypatch):
     raise out of the scan (r7 finding 2). No text encoding reads examples, so none found."""
     raw = base64.encodebytes(P.encode("ascii"))
     monkeypatch.setattr(mod, "read_git_bytes", lambda *a: raw)
-    assert mod._example_encodings(None, "c", "tests/test_b64.txt", "utf-8-sig") == []
+    assert mod._example_encodings(Path("."), "c", "tests/test_b64.txt", "utf-8-sig") == []
 
 
 def test_base64_text_file_is_accepted_end_to_end():
@@ -81,7 +82,7 @@ def test_parses_each_distinct_decoded_text_once(monkeypatch):
 
     monkeypatch.setattr(doctest.DocTestParser, "get_examples", counting)
     monkeypatch.setattr(mod, "read_git_bytes", lambda *a: raw)
-    mod._example_encodings(None, "c", "tests/test_a.txt", "utf-8-sig")
+    mod._example_encodings(Path("."), "c", "tests/test_a.txt", "utf-8-sig")
     assert len(calls) == len(set(calls))
     assert len(calls) <= len(texts)
 
