@@ -124,6 +124,7 @@ WIDE = [
     "    os.environ.update(build_env())\n",
     "    subprocess.run(['x'], env=make_env())\n",
     "    os.environ[name] = value\n",
+    "    os.environ[name] = 'vendor'\n",
     "    os.environ.update({**extra})\n",
     "    os.environ['PYTEST_ADDOPTS'] = opts\n",
     "    e = os.environ\n    e['PYTHONPATH'] = 'vendor'\n",
