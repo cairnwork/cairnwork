@@ -56,6 +56,8 @@ BROKEN = [
     ("pytest.toml", "[pytest]\npythonpath = [1]\n"),
     ("pytest.toml", "[pytest]\naddopts = [2]\n"),
     ("Pytest.INI", "[pytest]\n"),
+    ("pytest.ini", "[pytest]\npython_paths = vendor\n"),  # a plugin option pytest ignores
+    ("pyproject.toml", '[tool.pytest.ini_options]\npython_paths = ["vendor"]\n'),
 ]
 
 
