@@ -245,7 +245,9 @@ def _string_tokens(tree: ast.AST, out: TestNames) -> set[str]:
                 names.update(_WORD.findall(res[0]))
         elif isinstance(node, ast.Call):
             args = [*node.args, *(k.value for k in node.keywords)]
-            items = [e for a in args for e in (a.elts if isinstance(a, ast.List | ast.Tuple) else [a])]
+            items = [
+                e for a in args for e in (a.elts if isinstance(a, ast.List | ast.Tuple) else [a])
+            ]
             if any((r := _text_of(i)) is not None and r[1] for i in items):
                 if _CTX.search(ast.unparse(node)[:4000]):
                     out.dynamic = True
@@ -367,7 +369,9 @@ def _addopts_plugins(addopts: object) -> list[str]:
     )
     found: list[str] = []
     for i, tok in enumerate(tokens):
-        if (tok.startswith("@") and (i == 0 or tokens[i - 1] not in _ARG_PREV)) or (tok.startswith("-c") and not tok.startswith("--")):
+        if (tok.startswith("@") and (i == 0 or tokens[i - 1] not in _ARG_PREV)) or (
+            tok.startswith("-c") and not tok.startswith("--")
+        ):
             raise ValueError("addopts reads an argument file or another config")
         if tok.split("=")[0] in ("--config-file", "--rootdir"):
             raise ValueError("addopts names another config or rootdir")
