@@ -152,7 +152,9 @@ MUST_BLOCK = {
     "M10-ini-unicode-escape-only-examples": lambda: _check(
         {
             "pytest.ini": "[pytest]\ndoctest_encoding = unicode_escape\n",
-            "conftest.py": "def pytest_configure(config):\n    config.option.doctestglob = ['*.md']\n",
+            "conftest.py": (
+                "def pytest_configure(config):\n    config.option.doctestglob = ['*.md']\n"
+            ),
         },
         {"docs/a.md": DOC_ESC},
     ),
