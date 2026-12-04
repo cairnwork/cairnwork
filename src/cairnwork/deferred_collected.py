@@ -34,7 +34,7 @@ import shutil
 from contextvars import ContextVar
 from pathlib import Path
 
-from cairnwork import base_fixture_names
+from cairnwork import base_fixture_names, collect_reason
 from cairnwork.collect_reader import Collected, read_collected
 from cairnwork.conftest_check import conftest_of
 from cairnwork.deferred_tests import TestCommitRejected
@@ -84,7 +84,11 @@ def _check(ctx, task, paths: tuple[str, ...], targets, run_id: str) -> Collected
         if _collect_all(ctx, task.base_commit, _probe_files(task, on_base), f"{run_id}p") is None:
             return NONE
         why = _why().pop(f"{run_id}t", "collect-no-record")
-        LOG.warning("DEFERRED_TESTS_COLLECT_FAILED: %s (%d files)", why, len(files))
+        word = collect_reason.record(ctx, why, len(files))  # #1792: the bare word, verifier-side
+        LOG.warning(
+            "DEFERRED_TESTS_COLLECT_FAILED: %s (%d files)", why, len(files),
+            extra={"reason_word": word},
+        )  # fmt: skip
         raise TestCommitRejected(
             "DEFERRED_TESTS_COLLECT_FAILED",
             f"pytest's collect-only run on the test commit gave no usable record ({why}: timeout,"
