@@ -207,6 +207,8 @@ def test_the_hidden_tests_marker_reaches_no_verifier_output(
         author_reason(err, True),
         *(repr(r.__dict__.get("reason_word")) for r in caplog.records),
     ]
+    if word != "collect-survivors":  # only that warning prints the survivor argv text (#2052)
+        seen += [r.getMessage() for r in caplog.records]
     assert all(MARK not in text for text in seen)
     assert [r["word"] for r in _lines(tmp_path)] == [word]
     assert set(_lines(tmp_path)[0]) == {"word", "files"}
