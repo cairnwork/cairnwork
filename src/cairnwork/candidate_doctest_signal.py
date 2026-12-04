@@ -20,8 +20,23 @@ from cairnwork.git_read_cap import read_git_bytes
 from cairnwork.gitcmd import GitCommandError
 
 _NAME = re.compile(
-    r"doctest[-_]?(modules|glob)|DoctestModule|DoctestTextfile|_pytest\.doctest", re.IGNORECASE
+    r"doctest[-_]?(modules|glob|encoding)|DoctestModule|DoctestTextfile|_pytest\.doctest",
+    re.IGNORECASE,
 )
+# argparse actions that only store what the command line says. Any other action (a custom class,
+# a helper's value) runs code while pytest parses addopts and may set any option.
+_PLAIN_ACTIONS = {
+    "store",
+    "store_true",
+    "store_false",
+    "store_const",
+    "append",
+    "append_const",
+    "count",
+    "extend",
+    "help",
+    "version",
+}
 _TEXT_GLOB = "test*.txt"  # pytest's default --doctest-glob
 _ENTRY_POINT_FILES = {"pyproject.toml", "setup.cfg", "setup.py"}
 # Hooks that only report or run tests; any other pytest_* hook may change what is collected.
@@ -216,8 +231,11 @@ def _unsafe_shape(tree: ast.Module) -> bool:
         elif isinstance(node, ast.Attribute) and node.attr in ("option", "__dict__"):
             if node.attr != "option" or not _plain_option_read(node, parents):
                 return True
-        elif _binds_hook_name(node) or _registers_plugin(node):
+        elif _binds_hook_name(node) or _registers_plugin(node) or _custom_option(node):
             return True
+        elif isinstance(node, ast.Name) and node.id in ("setattr", "delattr"):
+            if not _literal_name_call(node, parents):
+                return True  # setattr(namespace, "doctest" + "modules", True), s = setattr
         elif isinstance(node, ast.Constant) and node.value in (
             "option",
             "pytest_plugins",
@@ -258,6 +276,33 @@ def _registers_plugin(node: ast.AST) -> bool:
             and isinstance(arg.value, str)
         )
     return False
+
+
+def _custom_option(node: ast.AST) -> bool:
+    """argparse imported, or a call whose ``action`` or ``dest`` is not a plain literal or whose
+    keywords come from ``**mapping``: parsing addopts may then set doctestmodules."""
+    if isinstance(node, ast.Import):
+        return any(a.name.split(".")[0] == "argparse" for a in node.names)
+    if isinstance(node, ast.ImportFrom):
+        return (node.module or "").split(".")[0] == "argparse"
+    if not isinstance(node, ast.Call):
+        return False
+    for kw in node.keywords:
+        value = kw.value.value if isinstance(kw.value, ast.Constant) else None
+        if kw.arg is None or (kw.arg == "action" and value not in _PLAIN_ACTIONS):
+            return True
+        if kw.arg == "dest" and not (isinstance(value, str) and not _NAME.search(value)):
+            return True
+    return False
+
+
+def _literal_name_call(node: ast.Name, parents: dict) -> bool:
+    """``setattr``/``delattr`` called directly with a string-literal attribute name."""
+    call = parents.get(id(node))
+    if not (isinstance(call, ast.Call) and call.func is node and len(call.args) >= 2):
+        return False
+    name = call.args[1]
+    return isinstance(name, ast.Constant) and isinstance(name.value, str)
 
 
 def _binds_hook_name(node: ast.AST) -> bool:
