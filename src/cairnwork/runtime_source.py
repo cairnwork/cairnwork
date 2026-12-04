@@ -26,6 +26,7 @@ from dataclasses import dataclass, replace
 
 from cairnwork.collected_names import CollectedRecord
 from cairnwork.gitcmd import run_git_bytes
+from cairnwork.node_file import file_part
 from cairnwork.textclean import log_safe
 
 CODE = "CANDIDATE_RUNTIME_SOURCE_SHADOW"
@@ -246,7 +247,7 @@ def refusal(prior: str, runs, task, judged: str, test_files, result) -> str:
         return ""
     for run in runs:
         record = getattr(run, "collect_record", None)
-        seeds = [*map(str, test_files), *(t.split("::")[0] for t in run.spec.targets)]
+        seeds = [*map(str, test_files), *(file_part(t) for t in run.spec.targets)]
         found = judge(record, changed, seeds)
         if found.warn:
             result.failure_evidence.append(
