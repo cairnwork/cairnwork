@@ -120,11 +120,20 @@ BADENV = [
     "PYTEST_ADDOPTS=-p {env:P:plugx}",
     "PYTHONPATH=a;vendor",
 ]
-BADCMD = ["pytest -p {env:P:plugx}", "pytest {posargs}", "pytest []", "{envpython} -m pytest"]
+BADCMD = [
+    "sh -c 'pytest -p plugx'",
+    "python -c 'import pytest'",
+    "pytest -p {env:P:plugx}",
+    "pytest {posargs}",
+    "pytest []",
+    "{envpython} -m pytest",
+]
 BADCD = ["/abs", "../x", "{envtmpdir}"]
 TOX_PLUGS = [
     "[testenv]\ncommands = pytest {posargs:-p plugx}\n",
     "[testenv]\ncommands = py.test -p plugx\n",
+    "[testenv]\ncommands = python -Impytest -p plugx\n",
+    "[testenv]\ncommands = pytest-3 -p plugx\n",
 ]
 TOX_TOML = [
     'commands = [["pytest", {replace="posargs", default=["-p", "plugx"]}]]',
