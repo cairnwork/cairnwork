@@ -10,7 +10,9 @@ from test_candidate_stdlib_root_1829 import BODY, _gate
 BLOCK = "CANDIDATE_SYS_PATH_MUTATION"
 TEST = "import requests\nimport helperlib\n\n\ndef test_x():\n    assert requests.get(1) == helperlib.run(2)\n"
 HELPER = "import sys\n\n\ndef add_vendor():\n    sys.path.insert(0, 'vendor')\n"
+DEPS = '[project]\nname = "p"\ndependencies = ["requests", "helperlib"]\n'
 BASE = {
+    "pyproject.toml": DEPS,
     "tests/test_a.py": TEST,
     "app/__init__.py": "",
     "app/boot.py": HELPER,
@@ -50,6 +52,7 @@ BLOCKED = [
     ),
     pytest.param(
         {
+            "pyproject.toml": DEPS,
             "tests/test_a.py": TEST,
             "app/__init__.py": "",
             "app/core.py": BODY,
@@ -85,6 +88,7 @@ BLOCKED = [
     ),
     pytest.param(
         {
+            "pyproject.toml": DEPS,
             "checks/check_api.py": "import requests\n\n\ndef test_x():\n    assert requests\n",
             "pytest.ini": "[pytest]\npython_files = check_*.py\n",
             "app/__init__.py": "",

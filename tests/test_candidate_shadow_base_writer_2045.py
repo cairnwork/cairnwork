@@ -8,7 +8,9 @@ BLOCK = "CANDIDATE_SYS_PATH_MUTATION"
 TEST = "import requests\nimport helperlib\n\n\ndef test_x():\n    assert requests.get(1) == helperlib.run(2)\n"
 HELPER = "import sys\n\n\ndef add_vendor():\n    sys.path.insert(0, 'vendor')\n"
 BASE_CLASS = "import sys\n\n\nclass Base:\n    def setup_paths(self):\n        sys.path.insert(0, 'vendor')\n"
+DEPS = '[project]\nname = "p"\ndependencies = ["requests", "helperlib"]\n'
 BASE = {
+    "pyproject.toml": DEPS,
     "tests/test_a.py": TEST,
     "app/__init__.py": "",
     "app/boot.py": HELPER,

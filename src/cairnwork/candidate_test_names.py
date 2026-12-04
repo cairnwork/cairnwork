@@ -1,0 +1,291 @@
+"""Names a test run can import, read from the tree and nothing else (#2045).
+
+Sources: test files, ``conftest.py``, doctests (``.py`` docstrings and ``test*.txt``), ``-p`` in
+pytest ``addopts``, literal ``pytest_plugins`` and ``pytest11`` entry points, plus whatever
+modules those reach by import. A name built at run time, a plugin list that is not a literal or a
+config that cannot be read means the run may reach any name (``dynamic``)."""
+
+from __future__ import annotations
+
+import ast
+import configparser
+import doctest
+import posixpath
+import re
+import shlex
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from cairnwork.candidate_shadow import (
+    _IMPORT_CALLS,
+    _call_name,
+    _indirect_import,
+    _is_test_file,
+    _module_name,
+    _parse_top_level_imports,
+    _read_source_blobs,
+    _source_batches,
+)
+from cairnwork.test_commit_paths import _keys
+
+_INI = frozenset({"pytest.ini", "tox.ini", "setup.cfg", ".pytest.ini"})
+_CONFIG = _INI | {"pyproject.toml", "setup.py", "entry_points.txt"}
+_ENTRY = re.compile(r"=\s*([\w.]+)")
+
+
+@dataclass
+class TestNames:
+    named: set[str] = field(default_factory=set)
+    strict: set[str] = field(default_factory=set)  # plugin names: an installed module can be one
+    dynamic: bool = False
+    test_dirs: set[str] = field(default_factory=set)
+
+
+def builds_import_name(tree: ast.AST) -> bool:
+    """An import call whose module name is not a string literal, or an import function taken as a
+    value (the shapes ``find_shadow_file`` fails closed on for test files)."""
+    called = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
+    for node in ast.walk(tree):
+        if _indirect_import(node, called):
+            return True
+        if isinstance(node, ast.Call) and _call_name(node.func) in _IMPORT_CALLS:
+            first = node.args[0] if node.args else None
+            if not (isinstance(first, ast.Constant) and isinstance(first.value, str)):
+                return True
+    return False
+
+
+def test_reachable_names(repo: Path, trees: list[dict[str, str]]) -> TestNames:
+    """Collect the names from the given trees (candidate, and the test commit when it differs)."""
+    items = {(p, o) for tree in trees for p, o in tree.items()}
+    wanted = [(p, o) for p, o in sorted(items) if _wanted(p)]
+    blobs: dict[str, bytes] = {}
+    for batch in _source_batches(repo, sorted({o for _, o in wanted})):
+        blobs.update(_read_source_blobs(repo, batch))
+    out = TestNames()
+    _read_configs(wanted, blobs, out)
+    files: dict[str, list[tuple[bytes, ast.AST | None]]] = {}
+    for path, oid in wanted:
+        if path.casefold().endswith(".py") and oid in blobs:
+            files.setdefault(path, []).append((blobs[oid], _parse(blobs[oid], path, out)))
+    _collect(files, wanted, blobs, out)
+    return out
+
+
+def _wanted(path: str) -> bool:
+    leaf = path.rsplit("/", 1)[-1].casefold()
+    text_doc = leaf.startswith("test") and leaf.endswith(".txt")
+    return leaf.endswith(".py") or leaf in _CONFIG or text_doc
+
+
+def _parse(raw: bytes, path: str, out: TestNames) -> ast.AST | None:
+    try:
+        return ast.parse(raw, filename=path)
+    except (SyntaxError, ValueError, UnicodeError, MemoryError, RecursionError):
+        out.dynamic = out.dynamic or _pytest_loads(path)
+        return None
+
+
+def _pytest_loads(path: str) -> bool:
+    """Only a file pytest itself collects or loads can hide an import; a broken data fixture
+    elsewhere cannot run (main #1065 keeps it from refusing a fix)."""
+    leaf = path.rsplit("/", 1)[-1]
+    return leaf.startswith("test_") or leaf.endswith("_test.py") or leaf == "conftest.py"
+
+
+def _is_test_source(path: str, tree: ast.AST | None) -> bool:
+    if _is_test_file(path):
+        return True
+    return tree is not None and any(
+        (isinstance(n, ast.FunctionDef) and n.name.startswith("test"))
+        or (isinstance(n, ast.ClassDef) and n.name.startswith("Test"))
+        or (
+            isinstance(n, ast.Import)
+            and any(a.name.split(".")[0] in ("pytest", "unittest") for a in n.names)
+        )
+        or (
+            isinstance(n, ast.ImportFrom)
+            and (n.module or "").split(".")[0] in ("pytest", "unittest")
+        )
+        for n in ast.walk(tree)
+    )
+
+
+def _collect(files, wanted, blobs, out: TestNames) -> None:
+    providers: dict[str, set[str]] = {}
+    for path in files:
+        parts = path.split("/")[:-1]
+        if (module := _module_name(path)) is not None:
+            parts.append(module)
+        for part in parts:
+            for key in _keys(part):
+                providers.setdefault(key, set()).add(path)
+    seen: set[str] = set()
+    pending: list[str] = []
+
+    def push(paths) -> None:
+        for path in paths:
+            if path not in seen:
+                seen.add(path)
+                pending.append(path)
+
+    for path, versions in files.items():
+        if any(_is_test_source(path, tree) for _, tree in versions):
+            push([path])
+            out.test_dirs.add(path.rpartition("/")[0])
+    for path, oid in wanted:
+        if (
+            path.casefold().endswith(".txt")
+            and oid in blobs
+            and path.rsplit("/", 1)[-1] not in _CONFIG
+        ):
+            _doc_text(blobs[oid].decode("utf-8", "replace"), out)
+    for versions in files.values():  # a doctest in any module may run (--doctest-modules)
+        for _, tree in versions:
+            for node in ast.walk(tree) if tree is not None else ():
+                if isinstance(
+                    node, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
+                ):
+                    _doc_text(ast.get_docstring(node, clean=False) or "", out)
+    for key in list(out.named):  # config plugins and text doctests: reach what they import
+        push(providers.get(key, ()))
+    while pending:
+        path = pending.pop()
+        for raw, tree in files[path]:
+            for name in _file_names(raw, tree, path, out):
+                for key in _keys(name):
+                    out.named.add(key)
+                    push(providers.get(key, ()))
+
+
+def _file_names(raw: bytes, tree: ast.AST | None, path: str, out: TestNames) -> set[str]:
+    if tree is None:
+        out.dynamic = out.dynamic or _pytest_loads(path)
+        return set()
+    names: set[str] = set()
+    try:
+        names |= _parse_top_level_imports(raw, path)
+    except (SyntaxError, ValueError, UnicodeError, MemoryError, RecursionError):
+        out.dynamic = True
+    out.dynamic = out.dynamic or builds_import_name(tree)
+    plugins = _plugin_names(tree, out)
+    out.strict.update(k for n in plugins for k in _keys(n))
+    names |= plugins
+    return names
+
+
+def _doc_text(text: str, out: TestNames, record: bool = True) -> set[str]:
+    names: set[str] = set()
+    try:
+        examples = doctest.DocTestParser().get_examples(text)
+    except ValueError:
+        out.dynamic = True
+        return names
+    for example in examples:
+        try:
+            names |= _parse_top_level_imports(example.source.encode(), "<doctest>")
+            out.dynamic = out.dynamic or builds_import_name(ast.parse(example.source))
+        except (SyntaxError, ValueError, UnicodeError, MemoryError, RecursionError):
+            out.dynamic = True
+    if record:
+        for name in names:
+            out.named.update(_keys(name))
+    return names
+
+
+def _plugin_names(tree: ast.AST, out: TestNames) -> set[str]:
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        targets = node.targets if isinstance(node, ast.Assign) else [getattr(node, "target", None)]
+        if not any(isinstance(t, ast.Name) and t.id == "pytest_plugins" for t in targets):
+            continue
+        value = getattr(node, "value", None)
+        items = value.elts if isinstance(value, ast.List | ast.Tuple | ast.Set) else [value]
+        for item in items:
+            if isinstance(item, ast.Constant) and isinstance(item.value, str):
+                names.add(item.value.split(".")[0])
+            else:
+                out.dynamic = True
+    return names
+
+
+def _read_configs(wanted, blobs, out: TestNames) -> None:
+    """Plugins named by addopts and entry points in the configs."""
+    for path, oid in wanted:
+        leaf = path.rsplit("/", 1)[-1].casefold()
+        if leaf not in _CONFIG or oid not in blobs:
+            continue
+        try:
+            text = blobs[oid].decode("utf-8")
+            for name in _config_plugins(leaf, text):
+                out.named.update(_keys(name.split(".")[0]))
+                out.strict.update(_keys(name.split(".")[0]))
+        except (
+            UnicodeError,
+            ValueError,
+            configparser.Error,
+            tomllib.TOMLDecodeError,
+            SyntaxError,
+            TypeError,
+            AttributeError,
+        ):
+            out.dynamic = True
+
+
+def _config_plugins(leaf: str, text: str) -> list[str]:
+    found: list[str] = []
+    if leaf == "setup.py":
+        if "pytest11" in text:
+            for node in ast.walk(ast.parse(text)):
+                if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                    found += _ENTRY.findall(node.value)
+        return found
+    if leaf.endswith(".toml"):
+        data = tomllib.loads(text)
+        found += _addopts_plugins(
+            data.get("tool", {}).get("pytest", {}).get("ini_options", {}).get("addopts", "")
+        )
+        for group in (
+            data.get("project", {}).get("entry-points", {}),
+            data.get("tool", {}).get("poetry", {}).get("plugins", {}),
+        ):
+            found += [
+                str(v).split(":")[0].strip() for v in dict(group.get("pytest11", {})).values()
+            ]
+        return found
+    parser = configparser.ConfigParser(interpolation=None, strict=False)
+    parser.read_string(text)
+    for section in ("pytest", "tool:pytest"):
+        if parser.has_option(section, "addopts"):
+            found += _addopts_plugins(parser.get(section, "addopts"))
+    if parser.has_section("pytest11"):
+        found += [v.split(":")[0].strip() for _, v in parser.items("pytest11")]
+    for section in ("options.entry_points", "entry_points"):
+        if parser.has_option(section, "pytest11"):
+            found += [m.split(":")[0] for m in _ENTRY.findall(parser.get(section, "pytest11"))]
+    return found
+
+
+def _addopts_plugins(addopts: object) -> list[str]:
+    tokens = (
+        shlex.split(addopts)
+        if isinstance(addopts, str)
+        else [str(t) for t in (addopts if isinstance(addopts, list) else [])]
+    )
+    found: list[str] = []
+    for i, tok in enumerate(tokens):
+        value = tokens[i + 1] if tok == "-p" and i + 1 < len(tokens) else ""
+        if tok.startswith("-p") and tok != "-p" and not tok.startswith("--"):
+            value = tok[2:]
+        if value and not value.startswith("no:"):
+            found.append(value)
+    return found
+
+
+def directory_root(directory: str, tree: dict[str, str]) -> str:
+    """The directory pytest inserts for a test file in ``directory``: the first one upward with no
+    ``__init__.py`` (rootdir/conftest insertion)."""
+    while directory and posixpath.join(directory, "__init__.py") in tree:
+        directory = directory.rpartition("/")[0]
+    return directory
