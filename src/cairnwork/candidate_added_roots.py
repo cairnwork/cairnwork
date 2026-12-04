@@ -127,7 +127,9 @@ def _collect(repo: Path, commit: str) -> _Acc:
             continue
         try:
             text = acc.text(path)
-            if path != leaf:  # a tox file below the root is not read: any env or command widens
+            if (
+                path != leaf or leaf == "setup.cfg"
+            ):  # a tox file below the root is not read: any env or command widens
                 if _TOX_KEYS.search(text):
                     acc.widen(f"tox config {path} is not read")
             else:
@@ -207,6 +209,10 @@ def _tox_ini(acc: _Acc, text: str) -> None:
     doc = configparser.RawConfigParser()
     doc.read_string(text)
     for section in doc.sections():
+        for key in _CD_KEYS:
+            if doc.has_option(section, key):
+                _cwd(acc, doc.get(section, key))
+    for section in doc.sections():
         for key, value in doc.items(section):
             if key in ("setenv", "set_env") or key.startswith("commands"):
                 if "{[" in value:
@@ -214,7 +220,9 @@ def _tox_ini(acc: _Acc, text: str) -> None:
                 for line in value.splitlines():
                     name, eq, val = line.partition("=")
                     if key.startswith("commands"):
-                        _command(acc, [_subst(acc, w) for w in shlex.split(line)])
+                        _command(
+                            acc, [_subst(acc, w) for w in shlex.split(_POSARGS.sub(r"\1", line))]
+                        )
                     elif line.strip().startswith("file|"):
                         acc.widen(f"tox {section} reads an environment file")
                     elif eq:
@@ -240,7 +248,7 @@ def _env(acc: _Acc, key: str, value) -> None:
         _opts(acc, "", [value])
     elif key == "PYTHONPATH":
         for part in value.split(":"):
-            if any(c in part for c in "$%;") or part.startswith("/"):
+            if any(c in part for c in "$%; \t") or part.startswith("/"):
                 acc.widen(f"PYTHONPATH part {part!r} is built at run time or absolute")
             elif part.strip():
                 for here in {"", *acc.cwds}:
