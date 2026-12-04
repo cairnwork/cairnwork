@@ -132,7 +132,7 @@ MISSED = [  # each was read as no run, or as a wrong exact argument, before
     ("subprocess.run(['python', '-X', 'dev', '-mpytest', '-p', 'x'])", PX),
     *((f"subprocess.run(['{p}', '-mpytest', '-p', 'x'])", PX) for p in ("python3.13t", "pypy3")),
     ("subprocess.run(['python.exe', '-mpytest'])", [[]]),
-    *((f"os.system('pytest -p plugx{o}')", [["-p", None]]) for o in (";echo", "|tee log", "&")),
+    *((f"os.system('pytest -p plugx{o}')", NONE) for o in (";echo", "|tee log", "&")),
     ("os.system('pytest -pplugx;true')", NONE),
     ("subprocess.run('pytest -p plugx|cat', shell=True)", NONE),
     ("pytest.main(['-q'], [Plug()])", QX),
