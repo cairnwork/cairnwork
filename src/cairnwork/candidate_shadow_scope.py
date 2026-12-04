@@ -168,8 +168,9 @@ def _nested_pytest_reads_root_config(repo: Path, candidate: str, entries: list) 
             (path.endswith(".py") and has_nested_pytest(_blob(repo, candidate, path)))
             or (
                 path in text_doctests
-                and has_nested_pytest(
-                    doctest_source(_blob(repo, candidate, path), text_doctests[path])
+                and any(
+                    has_nested_pytest(doctest_source(_blob(repo, candidate, path), enc))
+                    for enc in text_doctests[path]
                 )
             )
             for path in paths

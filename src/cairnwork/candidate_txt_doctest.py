@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import doctest
+import encodings
 import fnmatch
+import pkgutil
 import shlex
+from encodings import aliases as _codec_aliases
 from pathlib import Path
 from typing import Any
 
@@ -38,7 +41,7 @@ _INERT_DOCTEST_WORDS = frozenset({"--doctest-modules", "--doctest-continue-on-fa
 _SYMLINK_MODE = "120000"
 # Encodings a doctest file may be read in when the encoding is not known for sure (a doctest
 # option in addopts or a conftest is not parsed here). A file with examples in any of them counts.
-_PROBE_ENCODINGS = (
+_PROBE_HEAD = (
     "utf-8-sig",
     "latin-1",
     "utf-16",
@@ -65,15 +68,28 @@ _PROBE_ENCODINGS = (
     "cp1148",
     "cp1149",
 )
+
+
+def _stdlib_codec_names() -> tuple[str, ...]:
+    """Every stdlib codec name (aliases and encodings modules). Byte-to-byte codecs are not text:
+    decoding with one raises, so each such name is skipped where it is probed."""
+    names = set(_codec_aliases.aliases.values())
+    names.update(module.name for module in pkgutil.iter_modules(encodings.__path__))
+    return tuple(sorted(names))
+
+
+# Every text codec pytest may be told to read a doctest file in (not a finite list).
+_PROBE_ENCODINGS = tuple(dict.fromkeys((*_PROBE_HEAD, *_stdlib_codec_names())))
 # A `>>>` prompt in a wide encoding, for a file that no probe above reads examples from.
 _WIDE_PROMPTS = tuple(
     ">>>".encode(enc) for enc in ("utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be")
 )
 
 
-def collected_text_paths(repo: Path, commit: str, paths: list[str]) -> dict[str, str]:
-    """Map each changed non-.py path that pytest may collect as a doctest to the encoding its
-    examples are read in.
+def collected_text_paths(repo: Path, commit: str, paths: list[str]) -> dict[str, tuple[str, ...]]:
+    """Map each changed non-.py path that pytest may collect as a doctest to the encodings its
+    examples are read in (one, unless the encoding is pinned: then every encoding that reads
+    examples, each to be scanned).
 
     The collection surface is every pytest config and conftest in the commit, not only the root,
     because a nested config is read for the files under it. A config or conftest that cannot be
@@ -93,7 +109,7 @@ def collected_text_paths(repo: Path, commit: str, paths: list[str]) -> dict[str,
         globs.add(_FAIL_CLOSED_GLOB)
     pinned = fallback or encoding != _DEFAULT_ENCODING or _names_encoding(surface)
     exact = globs - {_FAIL_CLOSED_GLOB}
-    collected: dict[str, str] = {}
+    collected: dict[str, tuple[str, ...]] = {}
     for path in paths:
         if path.endswith(".py") or not _collected(path, globs):
             continue
@@ -106,26 +122,32 @@ def collected_text_paths(repo: Path, commit: str, paths: list[str]) -> dict[str,
             raise ValueError(
                 f"{commit}:{path} has examples in an encoding the doctest settings do not name"
             )
-        collected[path] = encoding if encoding in found or not found else found[0]
+        if pinned and found:
+            collected[path] = tuple(found)
+        else:
+            collected[path] = (encoding if encoding in found or not found else found[0],)
     return collected
 
 
 def _example_encodings(repo: Path, commit: str, path: str, encoding: str) -> list[str]:
-    """Encodings (the configured one first) in which the file reads doctest examples. Empty when
-    no probe reads any, so pytest would run nothing from it. A blob that cannot be read here
-    stays collected in the configured encoding. Wide-encoded prompts that no probe reads raise
-    (fail closed)."""
+    """Encodings (the configured one first) in which the file reads doctest examples, one per
+    distinct example text. Empty when no probe reads any, so pytest would run nothing from it. A
+    blob that cannot be read here stays collected in the configured encoding. Wide-encoded
+    prompts that no probe reads raise (fail closed)."""
     try:
         raw = read_git_bytes(repo, "cat-file", "blob", f"{commit}:{path}")
     except GitCommandError:
         return [encoding]
     found: list[str] = []
+    seen: set[bytes] = set()
     for candidate in dict.fromkeys((encoding, *_PROBE_ENCODINGS)):
         try:
-            if doctest_source(raw, candidate):
-                found.append(candidate)
+            source = doctest_source(raw, candidate)
         except (ValueError, UnicodeError):
             continue
+        if source and source not in seen:
+            seen.add(source)
+            found.append(candidate)
     if not found and any(prompt in raw for prompt in _WIDE_PROMPTS):
         # prompts pytest may run, in an encoding no probe reads: refuse rather than skip
         raise ValueError(f"{commit}:{path} has wide-encoded prompts no probe encoding reads")
@@ -221,7 +243,8 @@ def _add_table(
     table: dict[str, Any], config_dir: str, globs: set[str], encodings: set[str]
 ) -> None:
     """Add one config's patterns; a nested config's pattern also matches under its directory."""
-    patterns = set(_words(table, "doctest_glob")) | _addopt_globs(_words(table, "addopts"))
+    words = _words(table, "addopts")
+    patterns = set(_words(table, "doctest_glob")) | _addopt_globs(words)
     for pattern in patterns:
         globs.add(pattern)
         if config_dir:
@@ -231,6 +254,24 @@ def _add_table(
         if not isinstance(value, str):
             raise ValueError("doctest_encoding is not a string")
         encodings.add(value.strip())
+    encodings.update(value for value in _addopt_encodings(words) if value)
+
+
+def _addopt_encodings(words: list[str]) -> set[str]:
+    """Values of `-o doctest_encoding=X` and `--override-ini doctest_encoding=X` in addopts."""
+    values: set[str] = set()
+    for index, word in enumerate(words):
+        pair = ""
+        if word in ("-o", "--override-ini") and index + 1 < len(words):
+            pair = words[index + 1]
+        elif word.startswith("--override-ini="):
+            pair = word.split("=", 1)[1]
+        elif word.startswith("-o") and not word.startswith("--"):
+            pair = word[2:]
+        name, _, value = pair.partition("=")
+        if name.strip() == "doctest_encoding":
+            values.add(value.strip())
+    return values
 
 
 def _words(table: dict[str, Any], key: str) -> list[str]:

@@ -235,7 +235,10 @@ def _same_name_modules(paths: Iterable[str]) -> frozenset[str]:
 
 
 def _rebound_elsewhere(
-    repo: Path, commit: str, paths: list[str], text_doctests: dict[str, str] | None = None
+    repo: Path,
+    commit: str,
+    paths: list[str],
+    text_doctests: dict[str, tuple[str, ...]] | None = None,
 ) -> frozenset[str]:
     """Safe-attribute modules any changed Python file may rewrite through a handle. A file that
     cannot be read or parsed here is not trusted: every safe module counts as rewritten."""
@@ -248,7 +251,7 @@ def _rebound_elsewhere(
             raw = read_git_bytes(repo, "cat-file", "blob", f"{commit}:{path}")
             views = [raw] if path.endswith(".py") else []
             if path in doctests:
-                views.append(doctest_source(raw, doctests[path]))
+                views.extend(doctest_source(raw, enc) for enc in doctests[path])
             for view in views:
                 found |= rebound_safe_modules(ast.parse(view))
         except (GitCommandError, ValueError, SyntaxError, RecursionError, MemoryError):
@@ -263,14 +266,16 @@ def _path_signal(
     path: str,
     changed: dict[str, str],
     shadowed: frozenset[str],
-    encoding: str | None,
+    encodings: tuple[str, ...] | None,
 ) -> str:
     """Scan a changed file as Python (a .py file) and as the text doctest pytest may collect it as
-    (``encoding`` is its doctest encoding). The first signal found decides."""
+    (``encodings`` are its doctest encodings, each scanned). The first signal found decides."""
     signal = ""
     if path.endswith(".py"):
         signal = _blob_signal(repo, base, candidate, path, changed, shadowed)
-    if encoding is not None and not signal:
+    for encoding in encodings or ():
+        if signal:
+            break
         signal = _blob_signal(repo, base, candidate, path, changed, shadowed, encoding)
     return signal
 
