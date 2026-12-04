@@ -108,8 +108,10 @@ class _Scan:
             ):
                 for item in getattr(node.value, "elts", [node.value]):
                     self.take(item, self.plugins)
-            for key, value in calls.env_writes(node, aliases):
-                self.env(key, value)
+        for args in calls.module_pytest_runs(tree, aliases):  # [None]: a run that cannot be seen
+            self.pytest(args)
+        for key, value in calls.module_env_writes(tree, aliases):  # (None, None): unseen
+            self.env(key, value)
         if not doctest:
             self.doctests(raw.decode("utf-8", "replace"))
 
@@ -120,8 +122,6 @@ class _Scan:
     def _call(self, node: ast.Call, aliases: dict[str, str]) -> None:
         func = calls.qualname(node.func, aliases) or ""
         name = func.rsplit(".", 1)[-1]  # import renames undone: ``patch as p`` is ``patch``
-        if func == "pytest.main":
-            return self.pytest(calls.pytest_args(node, aliases) or [])
         if calls.command_argv(node, aliases) is not None:  # its words are read by step 2b
             return self.pytest([None]) or self.take(None, self.named)
         count, keys = _MODULE_ARGS.get(name, (0, set()))
