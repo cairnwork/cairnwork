@@ -8,6 +8,8 @@ cover."""
 
 import pytest
 
+from cairnwork.candidate_sys_path import refuse_new_sys_path_mutation
+from cairnwork.workspace import CandidateRejected
 from tests.test_stdlib_alias_2049 import (
     BLOCK,
     INIT,
@@ -17,6 +19,7 @@ from tests.test_stdlib_alias_2049 import (
     Link,
     RawLink,
     _gate,
+    _git,
 )
 
 V12 = {"pkg/v1/json.py": ONE, "pkg/v2/json.py": TWO}
@@ -60,7 +63,12 @@ FOUND = [
         {"pkg/hop": Link("../../repo/v2")},
         "B4-leaves-repo-mid-chain",
     ),
-    # sharp s folds to "ss" under casefold; macOS and Linux keep the two names apart
+]
+
+# sharp s folds to "ss" under casefold. A git tree keeps the two names apart, but a file system
+# that folds them (macOS APFS) makes one directory of them, so these trees are built in git's index
+# only: the gate reads git objects, never the checkout, so the tree is the same on every host.
+FOLDED = [
     _p(
         {**INIT, "pkg/strasse/json.py": ONE, "pkg/straße/json.py": TWO}
         | {"pkg/app": Link("strasse")},
@@ -158,7 +166,44 @@ HOLD = [
 ]
 
 
+def _commit(repo, files: dict, parent: str | None) -> str:
+    """Write ``files`` into the index (never onto the disk) and commit the index on ``parent``."""
+    blob = repo.parent / "blob"
+    for name, content in files.items():
+        if content is None:
+            _git(repo, "update-index", "--force-remove", "--", name)
+            continue
+        blob.write_bytes(bytes(content) if isinstance(content, RawLink) else content.encode())
+        oid = _git(repo, "hash-object", "-w", "--", str(blob))
+        mode = "120000" if isinstance(content, (Link, RawLink)) else "100644"
+        _git(repo, "update-index", "--add", "--cacheinfo", f"{mode},{oid},{name}")
+    tree = _git(repo, "write-tree")
+    return _git(repo, "commit-tree", tree, "-m", "c", *(["-p", parent] if parent else []))
+
+
+def _index_gate(tmp_path, base_files: dict, cand_files: dict, allowed: list[str]) -> str:
+    """``_gate`` with both commits built in git's index, so no file system folds two names."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    base = _commit(repo, base_files, None)
+    # the premise: the base tree really holds both folded names, on this host too
+    assert {*base_files} <= {*_git(repo, "ls-tree", "-r", "-z", "--name-only", base).split("\0")}
+    cand = _commit(repo, cand_files, base)
+    try:
+        refuse_new_sys_path_mutation(repo, base, cand, allowed)
+    except CandidateRejected as exc:
+        return str(exc)
+    return ""
+
+
 @pytest.mark.parametrize("launch", LAUNCHERS)
 @pytest.mark.parametrize(("base", "change"), [*FOUND, *HOLD])
 def test_probe_symlink_change_is_refused_under_launcher(tmp_path, base, change, launch):
     assert BLOCK in _gate(tmp_path, {**launch, **base}, change, list(change))
+
+
+@pytest.mark.parametrize("launch", LAUNCHERS)
+@pytest.mark.parametrize(("base", "change"), FOLDED)
+def test_probe_folded_names_are_refused_under_launcher(tmp_path, base, change, launch):
+    assert BLOCK in _index_gate(tmp_path, {**launch, **base}, change, list(change))
