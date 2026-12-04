@@ -184,14 +184,13 @@ def _local_directory_only() -> bool:
     )
 
 
-def _pyc_under(root: Path) -> str:
-    """#368: a filter for every ``*.pyc`` below root. Bytecode the run writes is never read back, so
-    a redirected sys.pycache_prefix cannot load a forged pyc it removes before the after-run scan.
-    Seatbelt matches a symlink by its target, so none may be created under a .pyc name there, and no
-    .pyc there may be unlinked (else RENAME_SWAP swaps a symlink in); one in the candidate commit is
-    the after-run scan's. '.' and '+' are the only regex metacharacters sbpl_path lets through."""
+def _pyc_under(root: Path, tail: str = r".*\.pyc$") -> str:
+    """#368: a filter for every ``*.pyc`` below root (#2051: tail selects ``__pycache__``). Bytecode
+    the run writes is never read back, so a redirected sys.pycache_prefix cannot load a forged pyc
+    it removes before the after-run scan. Seatbelt matches a symlink by its target: none may be
+    created under a .pyc name, none unlinked (RENAME_SWAP). '.' and '+' need regex escaping."""
     escaped = re.sub(r"([.+])", r"\\\1", sbpl_path(root))
-    return f'(regex #"^{escaped}/.*\\.pyc$")'
+    return f'(regex #"^{escaped}/{tail}")'
 
 
 def build_profile(
@@ -243,6 +242,7 @@ def build_profile(
         *[f"(deny file-read-data {rule})" for rule in pycs],
         *[f"(deny file-write-create (require-all {rule} (vnode-type SYMLINK)))" for rule in pycs],
         *[f"(deny file-write-unlink {rule})" for rule in pycs],
+        *[f"(deny file-write* {_pyc_under(p, r'(.*/)?__pycache__(/.*)?$')})" for p in write_roots],
         *([LIBINFO_RULE] if user_record else []),
         "(deny network*)",
         *([] if allow_ipc else ["(deny ipc*)"]),
