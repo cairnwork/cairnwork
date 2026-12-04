@@ -200,3 +200,17 @@ def test_a_platform_factor_counts_even_when_an_environment_is_named_after_it(tmp
 def test_a_factor_of_an_environment_a_bare_tox_does_not_run_does_not_count(tmp_path):
     files = {"tox.ini": ENV.format("b", "a", "a")}
     assert provided_names(*_commit(tmp_path, files)) == Provided(frozenset(), False)
+
+
+OS, RUN = "import os\n", {"alias": "import os as o\no.system('pip')\n"}
+RUN |= {"star": "from os import *\nsystem('pip')\n", "pip": "import pip\npip.main()\n"}
+RUN |= {"alias-exec": "import os as _o\n_o.execvp('pip', ['pip'])\n"}
+RUN |= {"spawn": OS + "os.spawnlp(os.P_WAIT, 'pip')\n", "exec": OS + "os.execvp('pip', ['pip'])\n"}
+RUN |= {"posix": "import posix\nposix.system('pip')\n", "pty": "import pty\npty.spawn('pip')\n"}
+RUN |= {"asyncio": "import asyncio\nasyncio.create_subprocess_exec('pip')\n"}
+
+
+@pytest.mark.parametrize("code", list(RUN.values()), ids=list(RUN))
+def test_setup_py_running_pip_through_os_under_another_name_is_open(tmp_path, code):
+    files = {"setup.py": code + SP + "setup(name='x')\n"}
+    assert provided_names(*_commit(tmp_path, files)).open

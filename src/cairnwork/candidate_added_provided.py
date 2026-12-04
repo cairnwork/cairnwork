@@ -31,7 +31,10 @@ _UNRESOLVED = re.compile(r"://|[${]")
 _FACTOR = re.compile(r"\s*([\w.!,-]+):\s+(?=\S)")  # tox ``py311,!py312: name``
 _SETUP_DEPS = {"install_requires", "extras_require", "tests_require"}
 _SETUPTOOLS = {"setuptools", "distutils.core"}
-_RUNS = re.compile(r"(subprocess|pip|runpy)(\..*)?|os\.(system|popen|exec\w*|\w*spawn\w*)")
+_RUNS = re.compile(
+    r"(subprocess|pip|runpy)(\..*)?|(os|posix)\.(system|popen|exec\w*|\w*spawn\w*)|pty\.spawn"
+    r"|asyncio\.create_subprocess_\w+"
+)
 _PY = re.compile(r"(c?py|pypy|graalpy|jython)[\d.]*t?")  # a tox python factor
 _HOST = re.compile(  # ``sys.platform`` or ISA strings tox adds to the factors
     r"linux|darwin|win32|cygwin|msys|aix|sunos\d*|(free|open|net)bsd\d*|emscripten|wasi|ios"
@@ -301,6 +304,12 @@ def _setup_py(read: _Read, text: str, here: str) -> None:
         f"{n.module}.{a.name}" for n in nodes if isinstance(n, ast.ImportFrom) for a in n.names
     }
     used |= {a.name for n in nodes if isinstance(n, ast.Import) for a in n.names}
+    alias = {a.asname: a.name for n in nodes if isinstance(n, ast.Import) for a in n.names}
+    star = {
+        n.module for n in nodes if isinstance(n, ast.ImportFrom) for a in n.names if a.name == "*"
+    }
+    used |= {alias[h] + d + t for h, d, t in (u.partition(".") for u in used) if alias.get(h)}
+    used |= {f"{m}.{n.id}" for m in star for n in nodes if isinstance(n, ast.Name)}  # os.*
     if any(_RUNS.fullmatch(name) for name in used):  # pip run at import, not declared
         raise ValueError("setup.py runs other programs")
     for node in (n for n in nodes if isinstance(n, ast.Call)):
