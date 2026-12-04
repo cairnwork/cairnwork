@@ -92,6 +92,19 @@ def link_files(repo, entries: Mapping[str, tuple[str, str]]) -> dict[str, bytes]
 
 def _resolve(path: str, targets: Mapping[str, str], entries: Mapping, dirs: set[str]) -> str | None:
     """The blob oid ``path`` resolves to, None for an in-tree directory; ValueError otherwise."""
+    whole = resolve_path(path, targets)
+    if not whole or whole in dirs:
+        return None
+    mode, oid = entries.get(whole, ("", ""))
+    if mode not in _REGULAR:
+        raise ValueError(f"{path!r}: symlink does not end at a file in the tree")
+    return oid
+
+
+def resolve_path(path: str, targets: Mapping[str, str]) -> str:
+    """``path`` with every symlink component followed (``targets``: link path -> link text), as
+    the kernel does; a path with no link is returned as is, whether or not it exists. Raises
+    ``ValueError`` for a link that is absolute, leaves the tree or loops."""
     pending, done, hops = path.split("/"), [], 0
     while pending:
         part = pending.pop(0)
@@ -111,13 +124,7 @@ def _resolve(path: str, targets: Mapping[str, str], entries: Mapping, dirs: set[
         if hops > _HOPS or target.startswith("/"):
             raise ValueError(f"{path!r}: symlink loops or is absolute")
         pending = target.split("/") + pending
-    whole = "/".join(done)
-    if not whole or whole in dirs:
-        return None
-    mode, oid = entries.get(whole, ("", ""))
-    if mode not in _REGULAR:
-        raise ValueError(f"{path!r}: symlink does not end at a file in the tree")
-    return oid
+    return "/".join(done)
 
 
 def _reflects(node: ast.AST) -> bool:

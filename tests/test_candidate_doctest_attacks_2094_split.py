@@ -1,10 +1,11 @@
-"""#2094 split (round 2): start-up code fails closed, config words that name in-tree modules.
+"""#2094 split (round 2) shapes under the closure / option follow-up of #2044.
 
-Rule 3 of candidate_doctest_signal: any conftest.py, any ``-p`` plugin and any pytest config value
-or addopts word whose component names an in-tree module (``.py`` stem, package directory, symlink
-or gitlink name) counts as a launch. Must-block cases are the round-2 bypass shapes (directory
-links around the closure, non-identifier module names, a ``.py`` link to a text file); the near
-passes keep the parts pytest does not import; the costs are asserted refused so they stay visible.
+Start-up code is judged by the closure rules (candidate_doctest_closure): a conftest, ``-p``
+plugin or config-named module joins the closure through the link resolver (invariant 2), and a
+config word that names an in-tree stem but does not resolve as a dotted import path fails closed.
+Must-block cases are the round-2 bypass shapes (directory links around the closure, non-identifier
+module names, a ``.py`` link to a text file); the passes are benign start-up code and config words
+now judged instead of refused; the costs are asserted refused so they stay visible.
 """
 # ruff: noqa: E501
 
@@ -20,12 +21,6 @@ EVIL = "import argparse\n\n\nclass W(Warning):\n    pass\n\n\nargparse.ArgumentP
 WARN = "[pytest]\nfilterwarnings = ignore::{}\n"
 
 STARTUP_BLOCKS = [
-    _c(
-        "conftest-fixtures-only",
-        {"conftest.py": "import pytest\n\n\n@pytest.fixture\ndef x():\n    return 1\n"},
-    ),
-    _c("conftest-nested-empty", {"tests/conftest.py": ""}),
-    _c("conftest-casefold", {"tests/CONFTEST.py": "X = 1\n"}),
     _c(
         "conftest-getoption-o-decoy",
         {
@@ -93,6 +88,17 @@ NAMED_BLOCKS = [
     ),
 ]
 NAMED_PASSES = [
+    _c(
+        "conftest-fixtures-only",
+        {"conftest.py": "import pytest\n\n\n@pytest.fixture\ndef x():\n    return 1\n"},
+    ),
+    _c("conftest-nested-empty", {"tests/conftest.py": ""}),
+    _c("conftest-casefold", {"tests/CONFTEST.py": "X = 1\n"}),
+    _c(
+        "in-tree-category-module",
+        {"pkg/warns.py": "class W(Warning):\n    pass\n", "pytest.ini": WARN.format("pkg.warns.W")},
+    ),
+    _c("testpaths-names-package", {"pytest.ini": "[pytest]\ntestpaths = pkg\n"}),
     _c("w-builtin-category", {"evilmod.py": EVIL, "pytest.ini": WARN.format("DeprecationWarning")}),
     _c(
         "w-message-field-names-module",
@@ -111,11 +117,6 @@ NAMED_PASSES = [
     _c("testpaths-plain-directory", {"pytest.ini": "[pytest]\ntestpaths = tests\n"}),
 ]
 COSTS = [
-    _c(
-        "fp-in-tree-category-module",
-        {"pkg/warns.py": "class W(Warning):\n    pass\n", "pytest.ini": WARN.format("pkg.warns.W")},
-    ),
-    _c("fp-testpaths-names-package", {"pytest.ini": "[pytest]\ntestpaths = pkg\n"}),
     _c("fp-addopts-installed-plugin", {"pytest.ini": "[pytest]\naddopts = -p pytest_cov\n"}),
 ]
 

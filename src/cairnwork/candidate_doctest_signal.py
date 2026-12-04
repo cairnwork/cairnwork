@@ -17,18 +17,22 @@ can be bound and was bypassed by the next form each round. The rules now do not 
    config line break other than ``\\n`` (the two ini parsers may split it differently), a committed
    bytecode or extension module (Python may run it instead of the source read here), or a
    symlinked pytest input.
-3. Start-up code counts as a launch (fail closed): pytest imports it before it collects, and it can
-   switch doctests on. That is any ``conftest.py`` (a link included), any ``-p`` plugin, and any
-   pytest config value or ``addopts`` word that names an in-tree module: a component of the text
-   (split on ``.``, ``:``, ``=``, ``,``, ``/``, quotes, brackets and blanks) equals, case and
-   Unicode form aside, the stem of an in-tree ``.py`` file, the directory of an ``__init__.py``, or
-   the name of a symlink or gitlink (an import goes through a link under the link's own name, so a
-   link to a directory counts). Every key is read (a plugin may import any key's value); for
-   ``filterwarnings`` only the category field, the one part pytest imports. A stem that itself
-   holds a separator is matched as a substring. Judging such code instead of refusing it is left
-   to the closure / option follow-up of #2044.
+3. Start-up code is judged, not refused (candidate_doctest_closure.py): every ``conftest.py``,
+   ``-p`` / ``pytest_plugins`` / ``import_plugin`` plugin, in-tree module named by a config value or
+   ``addopts`` word (every key: a plugin may import any key's value; for ``filterwarnings`` only
+   the category field), the in-tree modules they import and their ancestor ``__init__.py`` form
+   the closure, judged by K1, K3, G1-G5 and the import-path scanner. Two invariants carry it and
+   list no cases: (1) a ``getoption`` value is never bound - it is read only in a test, comparison
+   with literals, f-string or ``str``/``bool``/``int``/``repr``/``len``, every other use fails
+   closed (candidate_doctest_options.py); (2) every dotted-name lookup follows each path component
+   through symlinks as the kernel does and fails closed on a gitlink or a link that does not
+   resolve, and a config word that names an in-tree stem but does not resolve as a dotted import
+   path fails closed. A ``-p`` / ``pytest_plugins`` name with no in-tree file (an installed plugin)
+   fails closed.
 4. Every Python file of the tree is judged by T1-T4 (candidate_doctest_names.py): dunders,
-   ``pytest_`` names, ``doctest`` and ``_pytest`` / ``pluggy`` names.
+   ``pytest_`` names (allowed in a closure file only in the K1 positions), ``doctest`` and
+   ``_pytest`` / ``pluggy`` names; a closure file reached through a link is judged under its real
+   path as well.
 
 Fail closed: git, parse, decode, over-cap or any other error while deciding counts as enabled.
 Capability ceiling: library state changed by a plain method call in a module imported at
@@ -37,8 +41,9 @@ starts pytest with another environment is the launcher gate's case), ``PYTEST_AD
 written to disk at run time, ``doctest_namespace`` objects; entry points in setup.py / setup.cfg
 built at run time (they act only once the candidate is installed, and installing runs the
 candidate's build code, which no source rule can bound). The cost is a refusal of a stdlib-named
-add or change in a repository with a conftest, a ``-p`` plugin or a config word that names an
-in-tree module.
+add or change in a repository whose start-up code breaks a closure rule (see the closure, names,
+hooks and options modules for the false refusals of each rule), uses an installed ``-p`` plugin,
+or has a config word that looks like an in-tree module but does not resolve.
 """
 
 from __future__ import annotations
@@ -50,9 +55,9 @@ import importlib.machinery
 import re
 import shlex
 import tomllib
-import unicodedata
 from collections.abc import Iterable, Mapping
 
+from cairnwork.candidate_doctest_closure import closure
 from cairnwork.candidate_doctest_names import tree_unsafe
 from cairnwork.candidate_doctest_text import (
     link_files,
@@ -87,8 +92,6 @@ _FAILURES = (
 )
 _SCAN_FAIL: tuple[bool, dict[str, set[str]]] = (True, {})
 _PLAIN_HEADER = re.compile(r"\[[^\[\]#;]*\]")
-_SEPARATORS = re.compile(r"[\s.:=,/\\'\"\[\]()]+")
-_NAMED_LINKS = frozenset({"120000", "160000"})  # symlinks and gitlinks
 # Files Python can import or run in place of a ``.py`` source (bytecode, extension modules).
 _COMPILED = (".pyc", ".pyo", ".pyd", ".so", *importlib.machinery.EXTENSION_SUFFIXES)
 # Line breaks other than ``\n`` that ``str.splitlines`` honours and configparser does not.
@@ -136,10 +139,6 @@ def doctest_scan(repo, commit: str, tree: dict[str, str]) -> tuple[bool, dict[st
         return _SCAN_FAIL
 
 
-def _fold(text: str) -> str:
-    return unicodedata.normalize("NFC", text).casefold()
-
-
 def _leaf(path: str) -> str:
     return path.rsplit("/", 1)[-1].casefold()
 
@@ -155,85 +154,66 @@ def _is_pytest_input(path: str) -> bool:
 
 def _scan(repo, commit: str, tree: dict[str, str]) -> tuple[bool, dict[str, set[str]]]:
     entries = tree_entries(repo, commit)
-    if any(_leaf(path) == "conftest.py" for path in entries):
-        return _SCAN_FAIL  # start-up code (module docstring 3)
-    links = {path for path, (mode, _oid) in entries.items() if mode == "120000"}
+    links = {path: oid for path, (mode, oid) in entries.items() if mode == "120000"}
     if any(_is_pytest_input(path) for path in links):
         return _SCAN_FAIL  # the gate reads link text, not the target
     regular = regular_blobs(entries)
-    blobs = read_blobs(repo, regular.values())
+    blobs = read_blobs(repo, [*regular.values(), *links.values()])
+    targets = {path: blobs[oid].decode("utf-8", "surrogateescape") for path, oid in links.items()}
     files = {path: blobs[oid] for path, oid in regular.items()}
     files.update(link_files(repo, entries))  # a link is read as its target, under its own name
     py = {path: raw for path, raw in files.items() if path.casefold().endswith(".py")}
     other = {path: raw for path, raw in files.items() if path not in py}
-    if _config_scan(files, _module_stems(entries)):
+    launched, plugins, texts = _config_scan(files)
+    if launched:
         return _SCAN_FAIL
     text_signal, imported = text_doctests(other)
     if text_signal:
         return _SCAN_FAIL
+    trees = closure(files, entries, targets, plugins, texts)  # ValueError: fail closed
+    if any(tree_unsafe(parsed, True) for parsed in trees.values()):
+        return _SCAN_FAIL
     for path, raw in sorted(py.items()):
-        if tree_unsafe(ast.parse(raw, filename=path)):
+        if path not in trees and tree_unsafe(ast.parse(raw, filename=path), False):
             return _SCAN_FAIL
     return False, imported
 
 
-def _config_scan(files: Mapping[str, bytes], stems: set[str]) -> bool:
-    """True when pytest config, entry-point or metadata files, or committed bytecode or extension
-    modules may switch doctests on or load start-up code (module docstring 2 and 3)."""
+def _config_scan(files: Mapping[str, bytes]) -> tuple[bool, set[str], list[str]]:
+    """``(launched, plugins, texts)``: whether pytest config, entry-point or metadata files, or
+    committed bytecode or extension modules may switch doctests on (module docstring 2); the ``-p``
+    plugins; and every config text whose in-tree module names join the closure (docstring 3)."""
+    plugins: set[str] = set()
+    texts: list[str] = []
+    launched = (True, plugins, texts)
     for path in sorted(files):
         leaf, raw = _leaf(path), files[path]
         if leaf.endswith(_COMPILED):
-            return True  # e.g. an unchecked-hash __pycache__/conftest.*.pyc
+            return launched  # e.g. an unchecked-hash __pycache__/conftest.*.pyc
         if (
             leaf == "entry_points.txt" or leaf in _ENTRY_POINT_FILES
         ) and b"pytest11" in raw.lower():
-            return True  # egg-info / dist-info metadata that python -m pytest loads
+            return launched  # egg-info / dist-info metadata that python -m pytest loads
         if leaf == "pyproject.toml" and _toml_entry_points(raw):
-            return True
+            return launched
         if leaf not in _CONFIGS:
             continue
         text = raw.decode("utf-8").replace("\r\n", "\n")
         if any(char in text for char in _OTHER_BREAKS):
-            return True  # iniconfig and configparser may split these lines differently
+            return launched  # iniconfig and configparser may split these lines differently
         if not leaf.endswith(".toml") and _odd_header(text):
-            return True
+            return launched
         parse = _toml_pytest_options if leaf.endswith(".toml") else _ini_pytest_options
         for table in parse(text):
             addopts = table.get("addopts", "")
             words = _addopts_words(addopts)
             if _has_doctest_addopts(addopts) or _mentions_doctest(words) or _odd_encoding(table):
-                return True
+                return launched
             if any(word.startswith("@") for word in words):
-                return True  # an argument file can hold any option
-            if _addopts_plugins(words):
-                return True  # a -p plugin runs at start-up
-            if any(_names_module(value, stems) for value in _config_texts(table)):
-                return True
-    return False
-
-
-def _module_stems(entries: Mapping[str, tuple[str, str]]) -> set[str]:
-    """Folded names an import may reach in the tree (module docstring 3)."""
-    stems: set[str] = set()
-    for path, (mode, _oid) in entries.items():
-        parts = path.split("/")
-        leaf = parts[-1]
-        if leaf.casefold().endswith(".py"):
-            stem = leaf[:-3]
-            if stem.casefold() == "__init__":
-                stem = parts[-2] if len(parts) > 1 else ""
-            stems.add(_fold(stem))
-        elif mode in _NAMED_LINKS:
-            stems.add(_fold(leaf))
-    stems.discard("")
-    return stems
-
-
-def _names_module(text: str, stems: set[str]) -> bool:
-    folded = _fold(text)
-    if not stems.isdisjoint(_SEPARATORS.split(folded)):
-        return True
-    return any(_SEPARATORS.search(stem) and stem in folded for stem in stems)
+                return launched  # an argument file can hold any option
+            plugins |= _addopts_plugins(words)
+            texts += _config_texts(table)
+    return False, plugins, texts
 
 
 def _config_texts(table: Mapping) -> list[str]:

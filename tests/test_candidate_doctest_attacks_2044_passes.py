@@ -139,16 +139,10 @@ PASSES = [
     ),
     _c("plain-module-getattr-string", {"pkg/plain.py": "NAME = '__getattr__'\n"}),
     _c("plain-doc-txt", {"docs/g.txt": "plain\n"}),
-]
-# documented false refusals (spec: 誤拒代價): asserted refused so the cost stays visible
-# #2094 split: any conftest is start-up code and fails closed; judging it (and passing these
-# benign conftests again) is the closure / option follow-up PR of #2044.
-CONFTEST_COSTS = [
+    # conftest files judged by the closure rules (#2044 closure / option follow-up)
+    _conf("augassign-in-early-hook", header("n = 0", "n += 1", "return str(n)")),
+    _conf("report-getoption-fstring", header("return f\"env: {config.getoption('env')}\"")),
     _conf("fixtures-only", "import pytest\n\n\n@pytest.fixture\ndef x():\n    return 1\n"),
-    _conf(
-        "fixture-request-getoption",
-        "import pytest\n\n\n@pytest.fixture\ndef slow(request):\n    return request.config.getoption('runslow')\n",
-    ),
     _conf(
         "fixture-reads-doc",
         "import pytest\n\n\n@pytest.fixture\ndef doc(request):\n    return request.node.__doc__\n",
@@ -159,16 +153,6 @@ CONFTEST_COSTS = [
     _conf(
         "plain-match",
         "MODE = 1\nmatch MODE:\n    case 1:\n        pass\n    case other:\n        pass\n",
-    ),
-    _conf(
-        "match-in-report-header",
-        header(
-            "match config.getoption('verbose'):",
-            "    case 1:",
-            "        return 'one'",
-            "    case other:",
-            "        return str(other)",
-        ),
     ),
     _conf(
         "addoption-literal",
@@ -189,10 +173,6 @@ CONFTEST_COSTS = [
     _conf(
         "report-getoption-if",
         header("if config.getoption('runslow'):", "    return 'slow'", "return 'fast'"),
-    ),
-    _conf(
-        "report-getoption-fstring",
-        header("value = config.getoption('env')", "return f'env: {value}'"),
     ),
     _conf("report-rootpath", header("return f'root: {config.rootpath}'")),
     _conf("report-option-read", header("return str(config.option.verbose)")),
@@ -242,7 +222,27 @@ CONFTEST_COSTS = [
     _conf("benign-helper-import", "import helper\n", **{"helper.py": "def go(x):\n    return x\n"}),
     _conf("relative-benign-import", "from . import helper\n", **{"helper.py": HELPER}),
 ]
+# documented false refusals (spec: 誤拒代價): asserted refused so the cost stays visible
 COSTS = [
+    # invariant 1: a getoption value that is returned, assigned or a match subject fails closed
+    _conf(
+        "fp-fixture-return-getoption",
+        "import pytest\n\n\n@pytest.fixture\ndef slow(request):\n    return request.config.getoption('runslow')\n",
+    ),
+    _conf(
+        "fp-match-getoption-subject",
+        header(
+            "match config.getoption('verbose'):",
+            "    case 1:",
+            "        return 'one'",
+            "    case other:",
+            "        return str(other)",
+        ),
+    ),
+    _conf(
+        "fp-getoption-assigned-then-fstring",
+        header("value = config.getoption('env')", "return f'env: {value}'"),
+    ),
     _conf(
         "literal-pytest-plugins-closure-word",
         "pytest_plugins = ['helper']\n",
