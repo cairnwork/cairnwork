@@ -290,7 +290,12 @@ def recorded_refusal(run, ctx, judged, specs, task, test_files, result, observat
         return ""
     try:
         recorded = run(
-            ctx, judged, recording(specs), f"{result.attempt_id}-r", label_candidate=True
+            ctx,
+            judged,
+            recording(specs),
+            f"{result.attempt_id}-r",
+            label_candidate=True,
+            discard_private=True,
         )
     except Exception:  # noqa: BLE001 - a recorder failure cannot turn a passing run into success
         return log_safe("RUNTIME_RECORD_UNAVAILABLE: candidate runtime source recorder failed")

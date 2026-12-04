@@ -68,8 +68,8 @@ def _judge(monkeypatch, tmp_path, *, plain_pass=True, record=None, record_why=""
     )
     ctx = cast(VerifyContext, SimpleNamespace(account=account))
 
-    def run(_ctx, _judged, these, run_id, *, label_candidate):
-        calls.append((run_id, tuple(these)))
+    def run(_ctx, _judged, these, run_id, *, label_candidate, discard_private=False):
+        calls.append((run_id, tuple(these), discard_private))
         recorded = any(s.record_fixtures for s in these)
         if recorded and record_fault == "raise":
             raise RuntimeError("recorder failed")
@@ -153,6 +153,7 @@ def test_clean_record_without_shadow_keeps_plain_verdict(monkeypatch, tmp_path):
     record = _record(tmp_path, shadow=False, helper=True)
     result, calls, observed = _judge(monkeypatch, tmp_path, record=record)
     assert result.verified and len(calls) == 2
+    assert calls[0][2] is False and calls[1][2] is True
     assert len(observed) == 1 and observed[0].passed
 
 

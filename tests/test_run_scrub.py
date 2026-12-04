@@ -7,6 +7,7 @@ import shlex
 import shutil
 import stat
 import sys
+from dataclasses import dataclass
 from typing import Any
 
 import pytest
@@ -14,6 +15,7 @@ import pytest
 import cairnwork.blackbox_exec as blackbox_exec
 import cairnwork.verifiers as verifiers
 from cairnwork.pytest_config import PytestSettings
+from cairnwork.recovery import _leftover_names
 from cairnwork.run_scrub import close_private, stale_run_error
 from cairnwork.verifier_account import VerifierAccount, VerifierAccountError
 from cairnwork.verifier_spec import VerifierSpec
@@ -156,6 +158,52 @@ def test_a_raised_verifier_still_drops_its_run_dir(tmp_path, monkeypatch):
     assert not (private / "run").exists()
     assert (private / "verifier.log").read_text() == "kept"
     assert stat.S_IMODE(private.stat().st_mode) == 0o700
+
+
+@pytest.mark.parametrize("outcome", ("pass", "fail", "raise"))
+def test_recorder_discards_its_private_dir_on_every_ordinary_exit(tmp_path, monkeypatch, outcome):
+    attempt = "a" + "1" * 16
+    private = tmp_path / f"{attempt}-x-v0.abcd1234"
+
+    @dataclass(frozen=True)
+    class Run:
+        passed: bool
+        fixture_names: object = None
+        collect_record: object = None
+
+    def mkdtemp(prefix, dir):
+        assert private.name == f"{prefix}abcd1234"
+        private.mkdir()
+        return str(private)
+
+    def run_one(_batch, _spec, _checkout, _plugins, _ini, private, _channel):
+        (private / "run" / "home").mkdir(parents=True)
+        (private / "verifier.log").write_text("recorder")
+        if outcome == "raise":
+            raise RuntimeError("recorder failed")
+        return Run(outcome == "pass")
+
+    monkeypatch.setattr(verifiers.tempfile, "mkdtemp", mkdtemp)
+    monkeypatch.setattr(verifiers.pytest_config, "installed_plugins", lambda _python: ())
+    monkeypatch.setattr(verifiers, "_run_one_in", run_one)
+    monkeypatch.setattr(verifiers.fixture_probe, "finish_record", lambda *args: None)
+    nothing: Any = None
+    batch = verifiers._Batch(
+        VerifyContext(nothing, nothing), sys.executable, nothing, nothing, PytestSettings(),
+        nothing, discard_private=True,
+    )  # fmt: skip
+    if outcome == "raise":
+        with pytest.raises(RuntimeError, match="recorder failed"):
+            verifiers._run_one(
+                batch, VerifierSpec("recorder", ()), _Checkout(tmp_path, f"{attempt}-x-v0")
+            )
+    else:
+        result = verifiers._run_one(
+            batch, VerifierSpec("recorder", ()), _Checkout(tmp_path, f"{attempt}-x-v0")
+        )
+        assert result.passed == (outcome == "pass")
+    assert not private.exists()
+    assert _leftover_names(tmp_path, attempt) == []
 
 
 def test_a_raised_blackbox_still_drops_its_run_dir(tmp_path, monkeypatch):
