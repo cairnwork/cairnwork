@@ -79,12 +79,20 @@ def test_a_child_python_with_a_fresh_env_cannot_dirty_the_checkout(repo, tmp_pat
 def test_control_an_ordinary_deferred_test_still_collects_clean(repo, tmp_path):
     run, got = _collect(repo, tmp_path, {"tests/test_plain.py": PLAIN})
     assert not got.unusable, got.unusable
-    assert (
-        got.ids == ("tests/test_plain.py::test_plain",)
-        or "tests/test_plain.py::test_plain" in got.ids
-    )
+    assert "tests/test_plain.py::test_plain" in got.ids
+    assert not run.mutated
 
 
+COMMITTED_CACHE = (
+    "import pathlib\n"
+    "root = pathlib.Path(__file__).resolve().parent.parent\n"
+    "def test_write_into_committed_cache_dir_is_refused():\n"
+    "    try:\n"
+    "        (root / 'pkg' / '__pycache__' / 'new.txt').write_text('x')\n"
+    "    except PermissionError:\n"
+    "        return\n"
+    "    raise AssertionError('write into committed __pycache__ allowed')\n"
+)
 TMP_AND_HOME = (
     "import os, pathlib\n"
     "for var in ('TMPDIR', 'HOME'):\n"
@@ -121,3 +129,40 @@ def test_must_block_a_cache_dir_in_the_checkout_but_other_writes_are_still_seen(
     assert got.unusable == "collect-mutated" and run.mutated == ("extra tools/scratch.txt",), (
         run.mutated
     )
+
+
+def _real_run(repo, tmp_path, files):
+    head = commit_change(repo, files)
+    ctx = VerifyContext(repo, tmp_path / "runs", python=sys.executable)
+    (run,) = run_verifiers(
+        ctx,
+        head,
+        (VerifierSpec("r", tuple(sorted(f for f in files if f.startswith("tests/")))),),
+        "r",
+    )
+    return run
+
+
+SIBLING = (
+    "import pathlib\n"
+    "def test_sibling_of_checkout_cache_is_writable():\n"
+    "    root = pathlib.Path(__file__).resolve().parent.parent\n"
+    "    d = root.parent / 'sib' / '__pycache__'\n"
+    "    d.mkdir(parents=True, exist_ok=True)\n"
+    "    (d / 'x').write_text('x')\n"
+)
+
+
+@sandbox
+def test_must_pass_cache_dir_beside_the_checkout_is_still_writable(repo, tmp_path):
+    # kills a caller that widens no_cache_under to checkout.parent (mutant D)
+    run = _real_run(repo, tmp_path, {"tests/test_sib.py": SIBLING})
+    assert run.returncode == 0 and not run.mutated and not run.why, (run.mutated, run.why)
+
+
+@sandbox
+def test_must_block_write_into_a_committed_cache_dir_in_the_checkout(repo, tmp_path):
+    # kills a deny rule that covers only the __pycache__ directory node (mutant B)
+    files = {"pkg/__pycache__/keep.txt": "k\n", "tests/test_cache.py": COMMITTED_CACHE}
+    run = _real_run(repo, tmp_path, files)
+    assert run.returncode == 0 and not run.mutated and not run.why, (run.mutated, run.why)
