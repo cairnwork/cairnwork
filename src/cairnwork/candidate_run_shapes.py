@@ -115,7 +115,7 @@ def _inline(words: list[str | None]) -> bool:
     for i, w in enumerate(words):
         if i and w and re.search(r"\s", w) and any(_base(x) in _WRAPPERS for x in words[:i]):
             try:
-                parts = shlex.split(w)
+                parts: list[str | None] = list(shlex.split(w))
             except ValueError:
                 return True
             if argv_pytest_args(parts) is not None or _obscure(w) or _inline(parts):
