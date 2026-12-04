@@ -57,3 +57,24 @@ BAD = {
 @pytest.mark.parametrize("files", list(BAD.values()), ids=list(BAD))
 def test_a_tox_file_this_step_cannot_read_is_open(tmp_path, files):
     assert provided_names(*_commit(tmp_path, files)).open
+
+
+BAD |= {"tox-vcs-deps": {"tox.ini": "[testenv]\ndeps =\n    git+https://x/y.git#egg=zz_mod\n"}}
+GATE = {"tox.ini": TOX + "[testenv]\ndeps = b\n[testenv:lint]\ndeps = c\n"}
+
+
+@pytest.mark.parametrize("envs", [("lint",), ("py311,lint",), ("py311", "ALL"), None])
+def test_an_environment_the_gate_runs_outside_the_list_or_unknown_is_open(tmp_path, envs):
+    """``tox -e`` runs environments a bare tox does not; ``None``: the gate's are not known."""
+    assert provided_names(*_commit(tmp_path, GATE), tox_envs=envs).open
+
+
+@pytest.mark.parametrize("envs", [(), ("py311",)])
+def test_environments_the_gate_runs_inside_the_list_are_read(tmp_path, envs):
+    got = provided_names(*_commit(tmp_path, GATE), tox_envs=envs)
+    assert got == Provided(frozenset({"b"}), False)
+
+
+def test_unknown_environments_without_a_tox_file_change_nothing(tmp_path):
+    got = provided_names(*_commit(tmp_path, {"requirements.txt": "b\n"}), tox_envs=None)
+    assert got == Provided(frozenset({"b"}), False)
