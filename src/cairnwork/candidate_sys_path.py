@@ -40,10 +40,9 @@ Write-side residuals (#1178): subprocess/shell/archive writes, ``open`` reached 
 from __future__ import annotations
 
 import ast
-import io
+import doctest
 import re
 import subprocess
-import tokenize
 import unicodedata
 from collections.abc import Iterable
 from pathlib import Path
@@ -284,17 +283,18 @@ def _path_signal(
     return signal
 
 
+_DOC_NAMES = frozenset({"__doc__", "__test__"})
+
+
 def _chdir_uses(data: bytes) -> int:
     """Count code names and doctest strings that can change the working directory.
 
-    AST constants contain evaluated string values, including escapes and implicit
-    concatenation. Dynamic docstrings and expressions containing a doctest prompt are
-    conservatively treated as signals. No path is exempt (#2053 r6)."""
+    AST constants hold evaluated strings; a doctest prompt string is scanned through its
+    examples as code, and a computed ``__doc__``/``__test__`` store is a signal (#2072, #2053)."""
     text = data.decode("utf-8", "replace")
     try:
-        _ = list(tokenize.generate_tokens(io.StringIO(text).readline))
         tree = ast.parse(text)
-    except (tokenize.TokenError, SyntaxError, ValueError, RecursionError, MemoryError):
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
         return 1  # an unscannable source is a signal, even when it has no chdir spelling
     total = 0
     for node in ast.walk(tree):
@@ -305,40 +305,47 @@ def _chdir_uses(data: bytes) -> int:
         elif isinstance(node, ast.alias):
             total += _word_count(node.name)
         elif isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes)):
-            value = (
-                node.value.decode("utf-8", "replace")
-                if isinstance(node.value, bytes)
-                else node.value
-            )
+            value = node.value
+            if isinstance(value, bytes):
+                value = value.decode("utf-8", "replace")
             if ">>>" in value:
-                total += _word_count(value)
-        elif isinstance(node, ast.expr) and _expression_has_doctest(node):
-            return total or 1
-        if _dynamic_doc_assignment(node):
+                total += _word_count(value) + _doctest_uses(value)
+        if _doc_store(node):
             return total or 1
     return total
 
 
-def _expression_has_doctest(node: ast.expr) -> bool:
-    """Whether a dynamic expression contains a string literal with a doctest prompt."""
-    return not isinstance(node, ast.Constant) and ">>>" in ast.dump(node)
+def _doctest_uses(value: str) -> int:
+    """Signals in a string's doctest examples, scanned as code as the ``.txt`` path does."""
+    try:
+        examples = doctest.DocTestParser().get_examples(value)
+        source = "".join(example.source for example in examples).encode("utf-8", "replace")
+        return 1 if scan_sys_path_blob(source) is not False else _chdir_uses(source)
+    except (ValueError, RecursionError, MemoryError):
+        return 1
 
 
-def _dynamic_doc_assignment(node: ast.AST) -> bool:
-    """Whether an assignment constructs ``__doc__`` rather than using a string literal."""
-    if isinstance(node, ast.Assign):
-        targets = node.targets
-        value = node.value
-    elif isinstance(node, ast.AnnAssign):
-        targets = [node.target]
-        value = node.value
-    else:
+def _doc_store(node: ast.AST) -> bool:
+    """Whether a statement stores a computed ``__doc__`` or ``__test__`` (augmented: always)."""
+    if isinstance(node, ast.AugAssign):
+        return _doc_target(node.target)
+    if not isinstance(node, (ast.Assign, ast.AnnAssign)) or node.value is None:
         return False
-    return (
-        value is not None
-        and any(isinstance(target, ast.Name) and target.id == "__doc__" for target in targets)
-        and not (isinstance(value, ast.Constant) and isinstance(value.value, str))
-    )
+    targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+    items = node.value.values if isinstance(node.value, ast.Dict) else [node.value]
+    literal = all(isinstance(item, ast.Constant) and isinstance(item.value, str) for item in items)
+    return any(_doc_target(target) for target in targets) and not literal
+
+
+def _doc_target(target: ast.expr) -> bool:
+    """Whether a store target is, or is keyed or indexed by, ``__doc__``/``__test__``."""
+    if isinstance(target, ast.Subscript):
+        if isinstance(target.slice, ast.Constant) and target.slice.value in _DOC_NAMES:
+            return True
+        return _doc_target(target.value)
+    if isinstance(target, ast.Name):
+        return target.id in _DOC_NAMES
+    return isinstance(target, ast.Attribute) and target.attr in _DOC_NAMES
 
 
 def _word_count(text: str) -> int:
