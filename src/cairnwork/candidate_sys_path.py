@@ -183,8 +183,9 @@ def refuse_new_sys_path_mutation(
             repo, candidate, own_paths, text_doctests
         )
         for path in changed:
-            scan_path = path.endswith(".py") or path in text_doctests
-            signal = scan_path and _blob_signal(repo, base, candidate, path, changed, shadowed)
+            signal = _path_signal(
+                repo, base, candidate, path, changed, shadowed, text_doctests.get(path)
+            )
             if signal:  # a base signal is no exemption: it may be a comment next to a redirect
                 if signal == _MACHINERY:  # an in-process swap needs no file (#303 SWAP, finders)
                     raise CandidateRejected(
@@ -234,22 +235,44 @@ def _same_name_modules(paths: Iterable[str]) -> frozenset[str]:
 
 
 def _rebound_elsewhere(
-    repo: Path, commit: str, paths: list[str], text_doctests: frozenset[str] = frozenset()
+    repo: Path, commit: str, paths: list[str], text_doctests: dict[str, str] | None = None
 ) -> frozenset[str]:
     """Safe-attribute modules any changed Python file may rewrite through a handle. A file that
     cannot be read or parsed here is not trusted: every safe module counts as rewritten."""
+    doctests = text_doctests or {}
     found: frozenset[str] = frozenset()
     for path in paths:
-        if not path.endswith(".py") and path not in text_doctests:
+        if not path.endswith(".py") and path not in doctests:
             continue
         try:
             raw = read_git_bytes(repo, "cat-file", "blob", f"{commit}:{path}")
-            if path in text_doctests:
-                raw = doctest_source(raw)
-            found |= rebound_safe_modules(ast.parse(raw))
+            views = [raw] if path.endswith(".py") else []
+            if path in doctests:
+                views.append(doctest_source(raw, doctests[path]))
+            for view in views:
+                found |= rebound_safe_modules(ast.parse(view))
         except (GitCommandError, ValueError, SyntaxError, RecursionError, MemoryError):
             return frozenset(SAFE_ATTRS)
     return found
+
+
+def _path_signal(
+    repo: Path,
+    base: str,
+    candidate: str,
+    path: str,
+    changed: dict[str, str],
+    shadowed: frozenset[str],
+    encoding: str | None,
+) -> str:
+    """Scan a changed file as Python (a .py file) and as the text doctest pytest may collect it as
+    (``encoding`` is its doctest encoding). The first signal found decides."""
+    signal = ""
+    if path.endswith(".py"):
+        signal = _blob_signal(repo, base, candidate, path, changed, shadowed)
+    if encoding is not None and not signal:
+        signal = _blob_signal(repo, base, candidate, path, changed, shadowed, encoding)
+    return signal
 
 
 def _blob_signal(
@@ -259,13 +282,14 @@ def _blob_signal(
     path: str,
     changed: dict[str, str],
     shadowed: frozenset[str] = frozenset(),
+    encoding: str | None = None,
 ) -> str:
     """Read and scan one committed blob: "" (none), _REDIRECT (a path or program launch, which
     needs a shadow file) or _MACHINERY (an added or removed statement reaches machinery).
     Unreadable or unparseable candidate source fails closed."""
     data = read_git_bytes(repo, "cat-file", "blob", f"{commit}:{path}")
-    if path.casefold().endswith(".txt"):
-        data = doctest_source(data)
+    if encoding is not None:
+        data = doctest_source(data, encoding)
         if not data:
             return ""
     signal = scan_sys_path_blob(data)
@@ -273,6 +297,8 @@ def _blob_signal(
         raise ValueError(f"{commit}:{path} could not be parsed or decoded")
     added = changed[path] == "ADD"
     old = None if added else read_git_bytes(repo, "cat-file", "blob", f"{base}:{path}")
+    if old is not None and encoding is not None:
+        old = doctest_source(old, encoding)
     try:
         alias = alias_machinery_changed(old, data)
     except ValueError:

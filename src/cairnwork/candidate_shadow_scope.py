@@ -84,16 +84,22 @@ def inherited_signals_only(
         text_doctests = collected_text_paths(repo, candidate, list(changed))
         for path, kind in changed.items():
             low = _name_key(path)
-            if not low.endswith(".py") and path not in text_doctests:
+            encoding = text_doctests.get(path)
+            if not low.endswith(".py") and encoding is None:
                 return False
             if kind not in {"ADD", "MODIFY", "DELETE"}:
                 return False
             new = b"" if kind == "DELETE" else _blob(repo, candidate, path)
             old = None if kind == "ADD" else _blob(repo, base_commit, path)
-            if path in text_doctests:
-                new = doctest_source(new)
-                old = doctest_source(old) if old is not None else None
-            if machinery_changed(old, new, _WORDS, _WORDS, frozenset()):
+            views = [(old, new)] if low.endswith(".py") else []
+            if encoding is not None:
+                views.append(
+                    (
+                        None if old is None else doctest_source(old, encoding),
+                        doctest_source(new, encoding),
+                    )
+                )
+            if any(machinery_changed(o, n, _WORDS, _WORDS, frozenset()) for o, n in views):
                 return False
     except (GitCommandError, OSError, ValueError, UnicodeError):
         return False
@@ -172,7 +178,9 @@ def _nested_pytest_reads_root_config(repo: Path, candidate: str, entries: list) 
             (path.endswith(".py") and has_nested_pytest(_blob(repo, candidate, path)))
             or (
                 path in text_doctests
-                and has_nested_pytest(doctest_source(_blob(repo, candidate, path)))
+                and has_nested_pytest(
+                    doctest_source(_blob(repo, candidate, path), text_doctests[path])
+                )
             )
             for path in paths
         )

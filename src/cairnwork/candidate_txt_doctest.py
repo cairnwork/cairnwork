@@ -1,76 +1,143 @@
-"""Select and extract collected text doctest source for candidate scanning (#2032)."""
+"""Select and extract collected text doctest source for candidate scanning (#2032, #2047)."""
 
 from __future__ import annotations
 
+import doctest
 import fnmatch
-import re
+import shlex
 from pathlib import Path
+from typing import Any
 
 from cairnwork.git_read_cap import read_git_bytes
 from cairnwork.gitcmd import GitCommandError
 from cairnwork.pytest_config_files import _CANDIDATES, PytestConfigError, _section
 
 _DEFAULT_GLOB = "test*.txt"
-_PROMPT = re.compile(r"^[ \t]*(?:>>>|\.\.\.)(?: ?)(.*)$")
-_ALWAYS_FOUND = {"pytest.ini", ".pytest.ini", "pytest.toml", ".pytest.toml"}
+_DEFAULT_ENCODING = "utf-8-sig"
+_FAIL_CLOSED_GLOB = "*"
+_CONFIG_NAMES = frozenset(name for name, _, _ in _CANDIDATES)
+_CONFTEST_MARKS = (b"doctest", b"collect_file", b"pytest_configure")
+_SYMLINK_MODE = "120000"
 
 
-def collected_text_paths(repo: Path, commit: str, paths: list[str]) -> frozenset[str]:
-    """Return changed .txt paths pytest may collect as doctests using candidate config."""
-    globs = {_DEFAULT_GLOB}
-    tree = (
-        read_git_bytes(repo, "ls-tree", "-r", "--name-only", commit)
-        .decode("utf-8", "surrogateescape")
-        .splitlines()
-    )
-    for path, section, form in _CANDIDATES:
-        if path not in tree:
+def collected_text_paths(repo: Path, commit: str, paths: list[str]) -> dict[str, str]:
+    """Map each changed non-.py path that pytest may collect as a doctest to its doctest encoding.
+
+    The collection surface is every pytest config and conftest in the commit, not only the root,
+    because a nested config is read for the files under it. A config or conftest that cannot be
+    read, or that touches doctest in a form not parsed here, collects every changed non-.py file.
+    A symlink that may be collected is refused: its blob holds only a target name."""
+    modes = _tree_modes(repo, commit)
+    try:
+        globs, encoding = _config_surface(repo, commit, modes)
+    except (GitCommandError, OSError, UnicodeError, ValueError, PytestConfigError):
+        globs, encoding = {_FAIL_CLOSED_GLOB}, _DEFAULT_ENCODING
+    collected: dict[str, str] = {}
+    for path in paths:
+        if path.endswith(".py") or not _collected(path, globs):
             continue
-        try:
-            raw = read_git_bytes(repo, "cat-file", "blob", f"{commit}:{path}")
-            text = raw.decode("utf-8")
-            table = _section(text, section, form, path)
-            if table is None and path not in _ALWAYS_FOUND:
-                continue
-            table = table or {}
-            value = table.get("doctest_glob")
-            if value:
-                globs.update(value if isinstance(value, list) else str(value).split())
-            addopts = str(table.get("addopts", ""))
-            globs.update(_addopt_globs(addopts))
-            break
-        except (GitCommandError, OSError, UnicodeError, ValueError, PytestConfigError):
-            # A broken config cannot reliably establish the collection surface.
-            return frozenset(p for p in paths if p.casefold().endswith(".txt"))
-    return frozenset(
-        path
-        for path in paths
-        if path.casefold().endswith(".txt")
-        and any(fnmatch.fnmatchcase(path.rsplit("/", 1)[-1], pattern) for pattern in globs)
-    )
+        if modes.get(path) == _SYMLINK_MODE:
+            raise ValueError(f"{commit}:{path} is a symlink that pytest may collect as a doctest")
+        collected[path] = encoding
+    return collected
 
 
-def _addopt_globs(addopts: str) -> set[str]:
+def _tree_modes(repo: Path, commit: str) -> dict[str, str]:
+    out = read_git_bytes(repo, "ls-tree", "-r", "-z", commit).decode("utf-8", "surrogateescape")
+    modes: dict[str, str] = {}
+    for entry in out.split("\0"):
+        meta, sep, path = entry.partition("\t")
+        if sep:
+            modes[path] = meta.split()[0]
+    return modes
+
+
+def _config_surface(repo: Path, commit: str, modes: dict[str, str]) -> tuple[set[str], str]:
+    """Return every doctest_glob pattern and the one doctest_encoding of the commit's configs."""
+    globs = {_DEFAULT_GLOB}
+    encodings: set[str] = set()
+    for path, mode in modes.items():
+        name = path.rsplit("/", 1)[-1]
+        if name in _CONFIG_NAMES:
+            if mode == _SYMLINK_MODE:
+                raise ValueError(f"{path} is a symlinked pytest config")
+            text = read_git_bytes(repo, "cat-file", "blob", f"{commit}:{path}").decode("utf-8")
+            for config_name, section, form in _CANDIDATES:
+                if config_name == name:
+                    table = _section(text, section, form, path)
+                    if table is not None:
+                        _add_table(table, path.rpartition("/")[0], globs, encodings)
+        elif name == "conftest.py" and mode != _SYMLINK_MODE:
+            data = read_git_bytes(repo, "cat-file", "blob", f"{commit}:{path}").lower()
+            if any(mark in data for mark in _CONFTEST_MARKS):
+                globs.add(_FAIL_CLOSED_GLOB)
+    if len(encodings) > 1:
+        raise ValueError("pytest configs name different doctest_encoding values")
+    return globs, (encodings.pop() if encodings else _DEFAULT_ENCODING)
+
+
+def _add_table(
+    table: dict[str, Any], config_dir: str, globs: set[str], encodings: set[str]
+) -> None:
+    """Add one config's patterns; a nested config's pattern also matches under its directory."""
+    patterns = set(_words(table, "doctest_glob")) | _addopt_globs(_words(table, "addopts"))
+    for pattern in patterns:
+        globs.add(pattern)
+        if config_dir:
+            globs.add(f"{config_dir}/{pattern}")
+    if table.get("doctest_encoding") is not None:
+        value = table["doctest_encoding"]
+        if not isinstance(value, str):
+            raise ValueError("doctest_encoding is not a string")
+        encodings.add(value.strip())
+
+
+def _words(table: dict[str, Any], key: str) -> list[str]:
+    """pytest's args for one key, in order: a string is shlex-split, a TOML list is taken item by
+    item (and each item is split too, so no reading is missed)."""
+    value = table.get(key)
+    if value is None:
+        return []
+    if isinstance(value, list):
+        if not all(isinstance(item, str) for item in value):
+            raise ValueError(f"{key} has a non-string item")
+        return list(value) + [word for item in value for word in shlex.split(item)]
+    if not isinstance(value, str):
+        raise ValueError(f"{key} is not a string or list")
+    return shlex.split(value)
+
+
+def _addopt_globs(words: list[str]) -> set[str]:
     values: set[str] = set()
-    words = addopts.split()
-    index = 0
-    while index < len(words):
-        word = words[index]
+    for index, word in enumerate(words):
         if word.startswith("--doctest-glob="):
             values.add(word.split("=", 1)[1])
         elif word == "--doctest-glob" and index + 1 < len(words):
-            index += 1
-            values.add(words[index])
-        index += 1
+            values.add(words[index + 1])
+        elif (
+            "doctest" in word
+            and word != "--doctest-modules"
+            and not word.startswith("--doctest-glob")
+        ):
+            values.add(_FAIL_CLOSED_GLOB)  # a doctest option this reader does not parse
     return values
 
 
-def doctest_source(raw: bytes) -> bytes:
-    """Extract Python prompt bodies; return empty for no prompts and fail closed on bad syntax."""
-    text = raw.decode("utf-8")
-    lines = []
-    for line in text.splitlines():
-        match = _PROMPT.match(line)
-        if match:
-            lines.append(match.group(1))
-    return ("\n".join(lines) + "\n").encode() if lines else b""
+def _collected(path: str, globs: set[str]) -> bool:
+    base = path.rsplit("/", 1)[-1]
+    if fnmatch.fnmatchcase(base, _DEFAULT_GLOB):
+        return True
+    return any(fnmatch.fnmatchcase(path, glob) or fnmatch.fnmatchcase(base, glob) for glob in globs)
+
+
+def doctest_source(raw: bytes, encoding: str = _DEFAULT_ENCODING) -> bytes:
+    """Source of the examples doctest itself runs. The text is read as pytest reads it (universal
+    newlines), and examples come from the stdlib parser, so \\x0c, \\x85 and similar characters
+    never split a line. Malformed examples raise ValueError (fail closed)."""
+    try:
+        text = raw.decode(encoding)
+    except LookupError as exc:
+        raise ValueError(f"unknown doctest encoding {encoding!r}") from exc
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    examples = doctest.DocTestParser().get_examples(text)
+    return "".join(example.source for example in examples).encode("utf-8")
