@@ -110,11 +110,7 @@ LOCK = '[[package]]\nname = "product"\n[[package]]\nname = "other-thing"\n'
 INCLUDED = {
     "r-next-to-it": {"requirements-dev.txt": "-r ci/base.txt\n", "ci/base.txt": "zz-mod\n"},
     "r-relative-up": {"requirements/dev.txt": "--requirement=../ci/b.txt\n", "ci/b.txt": "zz-mod"},
-    "nested-cycle": {
-        "requirements.txt": "-ra.txt",
-        "a.txt": "-r b.txt",
-        "b.txt": "zz-mod\n-r a.txt",
-    },
+    "nested-cycle": {"requirements.txt": "-ra.txt", "a.txt": "-rb.txt", "b.txt": "zz-mod\n-ra.txt"},
     "c-pins-only": {"requirements.txt": "zz-mod\n-c pins.txt\n", "pins.txt": "other-pin==1\n"},
 }
 
@@ -160,6 +156,8 @@ BAD |= {
     "factor-outside-tox": {"requirements.txt": "py311: zz-mod\n"},
     "setup-py-in-def": {"setup.py": "def unused():\n    setup(install_requires=['fake-dep'])\n"},
 }
+BAD |= {"ini": {"tox.ini": "[tox]\nenvlist = {a,b}\n"}, "toml": {"tox.toml": "env_list = 1"}}
+BAD |= {"tool": {"pyproject.toml": "[tool.tox]\nenv_list = 1"}, "cfg": {"setup.cfg": "[tox:tox]\n"}}
 
 
 @pytest.mark.parametrize("files", list(BAD.values()), ids=list(BAD))
@@ -181,7 +179,6 @@ def test_a_commit_or_blob_git_cannot_read_is_open_never_raised(tmp_path):
 
 def test_AC5_the_gate_host_installed_packages_do_not_change_the_result(tmp_path, monkeypatch):
     repo, commit = _commit(tmp_path, {"pyproject.toml": '[project]\ndependencies = ["a"]\n'})
-
     monkeypatch.setattr(metadata, "distributions", lambda: [][0])  # raises IndexError
     first = provided_names(repo, commit)
     fake = type("D", (), {"metadata": {"Name": "product"}, "requires": None})
