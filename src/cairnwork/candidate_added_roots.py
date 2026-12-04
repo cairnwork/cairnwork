@@ -262,6 +262,8 @@ def _command(acc: _Acc, argv: list[str]) -> None:
             return
         if _HIDDEN.search(word):
             acc.widen(f"a pytest command inside {word!r} cannot be read")
+    if any(w.startswith("@") for w in argv):
+        acc.widen("a tox command takes an argument file for a program that cannot be read")
 
 
 def _opts(acc: _Acc, here: str, items: Iterable[str]) -> None:
