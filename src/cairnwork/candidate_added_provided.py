@@ -6,15 +6,24 @@ from __future__ import annotations
 import ast
 import configparser
 import json
+import posixpath
 import re
 import tomllib
 from dataclasses import dataclass
+from types import MappingProxyType
 
 from cairnwork.git_read_cap import read_git_bytes
 
-RENAMES = {"yaml": "pyyaml", "pil": "pillow", "sklearn": "scikit-learn", "attr": "attrs"}
-RENAMES |= {"bs4": "beautifulsoup4", "jwt": "pyjwt"}
+RENAMES = MappingProxyType({"yaml": "pyyaml", "pil": "pillow", "sklearn": "scikit-learn"})
+RENAMES = MappingProxyType({**RENAMES, "attr": "attrs", "bs4": "beautifulsoup4", "jwt": "pyjwt"})
 _REQ = re.compile(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
+_INCLUDE = re.compile(r"\s*(-r|--requirement|-c|--constraint)[=\s]*(\S*)")
+_UNRESOLVED = re.compile(r"://|[${]")
+_FACTOR = re.compile(r"^\s*[\w.!,-]+:\s+(?=\S)")  # tox ``py311: name``
+# What a malformed file raises; the result is open instead (callers catch only git errors and
+# ValueError). configparser.Error is not a ValueError; deep nesting raises RecursionError.
+_UNREADABLE = (ValueError, TypeError, AttributeError, KeyError, SyntaxError, RecursionError)
+_UNREADABLE += (MemoryError, configparser.Error)
 
 
 @dataclass(frozen=True)
@@ -25,36 +34,69 @@ class Provided:
 
 def provided_names(repo, commit: str) -> Provided:
     """Declared requirements as import names (PEP 503, ``-`` and ``_`` alike), minus the
-    project's own name; a dependency file that cannot be parsed makes the result ``open``."""
-    deps, own, is_open = set[str](), set[str](), False
-    for path, oid in _files(repo, commit).items():
-        leaf = path.rsplit("/", 1)[-1]
-        requirements = leaf.startswith("requirements") or "requirements/" in path
-        reader = _READERS.get(leaf) or (_requirements if requirements else None)
-        if reader is not None and (leaf.endswith(".txt") or not requirements):
-            try:
-                reader(_text(repo, oid), deps, own)
-            except (ValueError, TypeError, AttributeError, KeyError, SyntaxError):
-                is_open = True  # configparser and tomllib errors are ValueError subclasses
-    dists = {_norm(d) for d in deps if d} - {_norm(o) for o in own if isinstance(o, str)}
+    project's own name. A dependency file that is a symlink or cannot be decoded or parsed, a
+    value of an unexpected shape, a requirement line with no name, an include that does not
+    resolve inside the tree, or dynamic dependencies make the result ``open``."""
+    files, links = _files(repo, commit)
+    read = _Read(repo, files)
+    for path in sorted(files.keys() | links):
+        if (reader := _reader(path)) is not None and path in links:
+            read.open = True  # the target is not read here
+        elif reader is not None:
+            read.file(reader, path)
+    own = {_norm(o) for o in read.own if isinstance(o, str)}
+    dists = {_norm(d) for d in read.deps} - own
     declared = {d.replace("-", "_") for d in dists}
-    return Provided(frozenset(declared | {n for n, d in RENAMES.items() if d in dists}), is_open)
+    return Provided(frozenset(declared | {n for n, d in RENAMES.items() if d in dists}), read.open)
 
 
-def _files(repo, commit: str) -> dict[str, str]:
-    """Regular files only: a link or a submodule entry has no source to read here."""
-    found = {}
+def _reader(path: str):
+    """By name, ignoring case: macOS opens ``PYPROJECT.TOML`` as ``pyproject.toml``."""
+    folded = path.casefold()
+    leaf = folded.rsplit("/", 1)[-1]
+    requirements = leaf.startswith("requirements") or "requirements/" in folded
+    return _READERS.get(leaf) or (_requirements if requirements and leaf.endswith(".txt") else None)
+
+
+class _Read:
+    """One commit's dependency files; each ``-r`` include inside the tree is read once."""
+
+    def __init__(self, repo, files: dict[str, str]) -> None:
+        self.repo, self.files, self.seen = repo, files, set[str]()
+        self.deps, self.own, self.open = set[str](), set[object](), False
+
+    def file(self, reader, path: str) -> None:
+        try:  # strict UTF-8 (a UTF-8 byte order mark is dropped, as pip does)
+            raw = read_git_bytes(self.repo, "cat-file", "blob", self.files[path])
+            reader(self, raw.decode("utf-8-sig"), posixpath.dirname(path))
+        except _UNREADABLE:
+            self.open = True
+
+    def include(self, flag: str, ref: str, here: str) -> None:
+        """A URL, a variable, or a path outside the tree is open. A ``-c`` constraints file
+        installs nothing, so a resolved one adds no names."""
+        ref = ref.replace("{toxinidir}/", "")
+        path = posixpath.normpath(posixpath.join(here, ref))
+        if not ref or _UNRESOLVED.search(ref) or path not in self.files:
+            self.open = True
+        elif flag in {"-r", "--requirement"} and path not in self.seen:
+            self.seen.add(path)
+            self.file(_requirements, path)
+
+
+def _files(repo, commit: str) -> tuple[dict[str, str], set[str]]:
+    """Regular files (any mode bits) and symbolic links; a submodule has no source here."""
+    found, links = {}, set[str]()
     for item in read_git_bytes(repo, "ls-tree", "-r", "-z", commit).split(b"\0"):
         if item:
-            header, path = item.split(b"\t", 1)
+            header, raw = item.split(b"\t", 1)
             mode, _, oid = header.decode("ascii").split(" ")
+            path = raw.decode("utf-8", "surrogateescape")
             if mode in {"100644", "100755"}:
-                found[path.decode("utf-8", "surrogateescape")] = oid
-    return found
-
-
-def _text(repo, oid: str) -> str:
-    return read_git_bytes(repo, "cat-file", "blob", oid).decode("utf-8", "replace")
+                found[path] = oid
+            elif mode == "120000":
+                links.add(path)
+    return found, links
 
 
 def _norm(name: str) -> str:
@@ -62,71 +104,97 @@ def _norm(name: str) -> str:
 
 
 def _req(spec: object) -> str:
-    match = _REQ.match(spec) if isinstance(spec, str) else None
-    return match.group(1) if match else ""
+    if isinstance(spec, str) and (match := _REQ.match(spec)):
+        return match.group(1)
+    raise ValueError(f"no requirement name in {spec!r:.80}")
 
 
-def _requirements(text: str, deps: set[str], own: set[str]) -> None:
-    deps.update(_req(x) for x in text.splitlines() if not x.lstrip().startswith(("-", "#", "{")))
+def _as(value, kind):
+    """A string where a list belongs would otherwise read as one name per character."""
+    if isinstance(value, kind):
+        return value
+    raise TypeError(f"{kind} expected, not {type(value).__name__}")
 
 
-def _pyproject(text: str, deps: set[str], own: set[str]) -> None:
+def _requirements(read: _Read, text: str, here: str) -> None:
+    """pip lines; options and local paths (``-e .``, ``.[test]``) name nothing. A line with no
+    name (``{[base]deps}``, ``${PKG}``) raises, so the file is open."""
+    for line in text.splitlines():
+        line = _FACTOR.sub("", line, count=1)
+        if include := _INCLUDE.match(line):
+            read.include(include[1], include[2], here)
+        elif line.strip() and not line.lstrip().startswith(("-", "#", ".")):
+            read.deps.add(_req(line))
+
+
+def _pyproject(read: _Read, text: str, here: str) -> None:
     doc = tomllib.loads(text)
     project, poetry = doc.get("project", {}), doc.get("tool", {}).get("poetry", {})
-    own.update((project.get("name", ""), poetry.get("name", "")))
+    read.own.update((project.get("name", ""), poetry.get("name", "")))
+    if {"dependencies", "optional-dependencies"} & set(_as(project.get("dynamic", []), list)):
+        read.open = True  # the build backend computes them at install time
     lists = [project.get("dependencies", []), *project.get("optional-dependencies", {}).values()]
-    deps.update(_req(spec) for specs in lists for spec in specs)
-    deps.update(_req(s) for specs in doc.get("dependency-groups", {}).values() for s in specs)
+    lists += doc.get("dependency-groups", {}).values()
+    for spec in (s for specs in lists for s in _as(specs, list)):
+        if not (isinstance(spec, dict) and set(spec) == {"include-group"}):  # PEP 735
+            read.deps.add(_req(spec))
     tables = [poetry.get("dependencies", {}), poetry.get("dev-dependencies", {})]
     tables += [group.get("dependencies", {}) for group in poetry.get("group", {}).values()]
-    deps.update(name for table in tables for name in table if name.casefold() != "python")
-    _tox(doc.get("tool", {}).get("tox", {}), deps, own)
+    names = (name for table in tables for name in _as(table, dict))
+    read.deps.update(name for name in names if name.casefold() != "python")
+    _tox(read, doc.get("tool", {}).get("tox", {}), here)
 
 
-def _tox(tox: dict, deps: set[str], own: set[str]) -> None:
+def _tox(read: _Read, tox: dict, here: str) -> None:
     """tox.toml or ``[tool.tox]``: native ``deps`` lists, or a ``legacy_tox_ini`` string."""
-    if isinstance(tox.get("legacy_tox_ini"), str):
-        _ini(tox["legacy_tox_ini"], deps, own)
+    if "legacy_tox_ini" in tox:
+        _ini(read, tox["legacy_tox_ini"], here)
     envs = [tox.get("env_run_base", {}), *tox.get("env", {}).values()]
-    _requirements("\n".join(spec for env in envs for spec in env.get("deps", [])), deps, own)
+    specs = [spec for env in envs for spec in _as(env.get("deps", []), list)]
+    _requirements(read, "\n".join(specs), here)
 
 
-def _ini(text: str, deps: set[str], own: set[str]) -> None:
+def _ini(read: _Read, text: str, here: str) -> None:
     """setup.cfg ``install_requires`` / ``extras_require`` and tox.ini ``deps``."""
     parser = configparser.RawConfigParser(strict=False, interpolation=None)
     parser.read_string(text)
-    own.add(parser.get("metadata", "name", fallback=""))
+    read.own.add(parser.get("metadata", "name", fallback=""))
     values = [parser.get("options", "install_requires", fallback="")]
     if parser.has_section("options.extras_require"):
         values += [value for _, value in parser.items("options.extras_require")]
+    if any(value.lstrip().startswith(("file:", "attr:")) for value in values):
+        read.open = True  # setuptools reads these at build time
     values += [parser.get(s, "deps", fallback="") for s in parser.sections() if "testenv" in s]
-    _requirements("\n".join(values), deps, own)
+    _requirements(read, "\n".join(values), here)
 
 
-def _setup_py(text: str, deps: set[str], own: set[str]) -> None:
-    """Literal requirement keywords only; ``literal_eval`` raises ValueError on a computed one."""
+def _setup_py(read: _Read, text: str, here: str) -> None:
+    """Literal list keywords only: a computed one (``literal_eval`` raises), a string, or a
+    ``**mapping`` argument that may carry any of them is open."""
     for node in ast.walk(ast.parse(text)):
         for kw in node.keywords if isinstance(node, ast.Call) else ():
-            if kw.arg == "name" and isinstance(kw.value, ast.Constant):
-                own.add(kw.value.value)
+            if kw.arg is None:
+                raise ValueError("setup keywords from **mapping")
+            if (
+                kw.arg == "name"
+                and isinstance(kw.value, ast.Constant)
+                and isinstance(kw.value.value, str)
+            ):
+                read.own.add(kw.value.value)
             elif kw.arg in {"install_requires", "extras_require", "tests_require"}:
                 value = ast.literal_eval(kw.value)
                 lists = value.values() if isinstance(value, dict) else [value]
-                deps.update(_req(spec) for specs in lists for spec in specs)
+                read.deps.update(_req(spec) for specs in lists for spec in _as(specs, list | tuple))
 
 
-def _locks(text: str, deps: set[str], own: set[str]) -> None:
+def _locks(read: _Read, text: str, here: str) -> None:
     """Pipfile tables, uv.lock / poetry.lock packages and Pipfile.lock sections."""
     doc = json.loads(text) if text.lstrip().startswith("{") else tomllib.loads(text)
-    deps.update(_req(package["name"]) for package in doc.get("package", []))
+    read.deps.update(_req(package["name"]) for package in _as(doc.get("package", []), list))
     tables = ("packages", "dev-packages", "default", "develop")
-    deps.update(name for key in tables for name in doc.get(key, {}))
-
-
-def _tox_toml(text: str, deps: set[str], own: set[str]) -> None:
-    _tox(tomllib.loads(text), deps, own)
+    read.deps.update(name for key in tables for name in _as(doc.get(key, {}), dict))
 
 
 _READERS = {"pyproject.toml": _pyproject, "setup.cfg": _ini, "tox.ini": _ini, "setup.py": _setup_py}
-_READERS |= {"tox.toml": _tox_toml}
-_READERS |= dict.fromkeys(("Pipfile", "Pipfile.lock", "uv.lock", "poetry.lock"), _locks)
+_READERS |= {"tox.toml": lambda read, text, here: _tox(read, tomllib.loads(text), here)}
+_READERS |= dict.fromkeys(("pipfile", "pipfile.lock", "uv.lock", "poetry.lock"), _locks)
