@@ -17,7 +17,9 @@ false refusals:
 a new or changed call to same-file code reaching import machinery; an added module some file
 imports, or a changed one sharing a module name, next to a redirect; an added or changed
 write or path edit paired with an existing opposite signal in one file, and a changed statement
-that uses a sys alias on the import tables. Any ``.write()``/``.writelines()`` call counts as a
+that uses a sys alias on the import tables. A chdir whose target is a name
+(``monkeypatch.chdir(tmp_path)``) next to a shadowable changed file is refused too, since the
+target cannot be evaluated here. Any ``.write()``/``.writelines()`` call counts as a
 file write, so an in-memory ``io.StringIO().write()`` next to a path edit is refused too: a
 receiver-trust exemption was tried on #1176 and could be bypassed by rebinding io (#1178).
 Two broad rules are intentional (#1189). Any ``.write()``/``.writelines()`` call counts as a
@@ -40,6 +42,7 @@ from __future__ import annotations
 import ast
 import re
 import subprocess
+import unicodedata
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -70,6 +73,7 @@ _REDIRECT, _MACHINERY, _RUNTIME = "redirect", "machinery", "runtime-shadow"
 # os.chdir, os.fchdir, contextlib.chdir, monkeypatch.chdir, ``from os import chdir``. Like any
 # redirect it is refused only when a changed file can shadow an imported module.
 _CHDIR_WORD = b"chdir"
+# NFKC folds identifiers, so fullwidth or math-letter spellings are the same call (#2053).
 # Fail closed: a signalling file counts as a pure redirect only if no new or changed statement
 # names one of these (unparsed source, so string-built machinery names still fall here).
 # Same-file calls are followed only into import machinery, not dynamic access (#1111 review).
@@ -279,6 +283,12 @@ def _path_signal(
     return signal
 
 
+def _has_chdir(data: bytes) -> bool:
+    """True when the source names chdir, also after NFKC folding of its identifiers."""
+    folded = unicodedata.normalize("NFKC", data.decode("utf-8", "replace"))
+    return _CHDIR_WORD in data or _CHDIR_WORD in folded.encode()
+
+
 def _blob_signal(
     repo: Path,
     base: str,
@@ -311,7 +321,7 @@ def _blob_signal(
         raise
     if alias:
         return _MACHINERY
-    if not signal and _CHDIR_WORD in data:
+    if not signal and _has_chdir(data):
         signal = True
     if not signal:  # a frozen file stays frozen even when the candidate text loses its signal
         return _RUNTIME if frozen_search_path_change(old, data) else ""

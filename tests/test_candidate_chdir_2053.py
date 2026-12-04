@@ -27,7 +27,11 @@ def _run(repo, files, shadow=True):
 
 BLOCK = [
     pytest.param(
-        {"tests/test_c.py": "import os\n\ndef test_x():\n    os.chdir('shadow')\n    import calc\n"},
+        {
+            "tests/test_c.py": (
+                "import os\n\ndef test_x():\n    os.chdir('shadow')\n    import calc\n"
+            ),
+        },
         id="py-os-chdir-relative",
     ),
     pytest.param(
@@ -35,7 +39,15 @@ BLOCK = [
         id="py-from-os-chdir",
     ),
     pytest.param(
-        {"tests/test_c.py": "import contextlib\n\ndef test_x():\n    with contextlib.chdir('shadow'):\n        pass\n"},
+        {
+            "tests/test_c.py": (
+                "import contextlib\n"
+                "\n"
+                "def test_x():\n"
+                "    with contextlib.chdir('shadow'):\n"
+                "        pass\n"
+            ),
+        },
         id="py-contextlib-chdir",
     ),
     pytest.param(
@@ -45,6 +57,66 @@ BLOCK = [
     pytest.param(
         {"tests/test_chdir.txt": ">>> import os\n>>> os.chdir('shadow')\n"},
         id="txt-doctest-chdir",
+    ),
+]
+
+# Python folds identifiers with NFKC (``os.ｃhdir is os.chdir``), so fullwidth or math-letter
+# spellings are the same call and must be refused as well (#2053 follow-up).
+BLOCK += [
+    pytest.param(
+        {
+            "tests/test_c.py": (
+                "import os\n\ndef test_x():\n    os.\uff43hdir('shadow')\n    import calc\n"
+            ),
+        },
+        id="py-fullwidth-os-chdir",
+    ),
+    pytest.param(
+        {
+            "tests/test_c.py": (
+                "from os import \uff43hdir\n\ndef test_x():\n    \uff43hdir('shadow')\n"
+            ),
+        },
+        id="py-fullwidth-from-os-import",
+    ),
+    pytest.param(
+        {"tests/test_c.py": "def test_x(monkeypatch):\n    monkeypatch.\uff43hdir('shadow')\n"},
+        id="py-fullwidth-monkeypatch",
+    ),
+    pytest.param(
+        {"tests/test_c.py": "import os\n\ndef test_x():\n    os.c\U0001d421dir('shadow')\n"},
+        id="py-math-bold-h-os-chdir",
+    ),
+    pytest.param(
+        {"tests/test_chdir.txt": ">>> import os\n>>> os.\uff43hdir('shadow')\n"},
+        id="txt-doctest-fullwidth",
+    ),
+    pytest.param(
+        {"conftest.py": "import os\n\nos.\uff43hdir('shadow')\n"},
+        id="conftest-fullwidth",
+    ),
+    pytest.param(
+        {"tests/helpers.py": "import os\n\ndef go():\n    os.\uff43hdir('shadow')\n"},
+        id="helper-module-fullwidth",
+    ),
+]
+
+# Accepted false refusals (#2053 follow-up): a changed file that can shadow an import and a
+# chdir whose target is a name (here tmp_path) stays refused. The gate cannot evaluate the
+# target, and ``os.chdir(name)`` with ``name == "deep"`` is the same shape, so these are not
+# passed. Pinned so a later loosening is a visible test change.
+REFUSED_BY_DESIGN = [
+    pytest.param(
+        {"test_c.py": "def test_x(monkeypatch, tmp_path):\n    monkeypatch.chdir(tmp_path)\n"},
+        id="monkeypatch-chdir-tmp-path-root-test",
+    ),
+    pytest.param(
+        {
+            "tests/test_c.py": (
+                "def test_x(monkeypatch, tmp_path):\n    monkeypatch.chdir(tmp_path)\n"
+            ),
+        },
+        id="monkeypatch-chdir-tmp-path-tests-dir",
     ),
 ]
 
@@ -73,6 +145,12 @@ def test_chdir_with_shadow_is_refused(repo, files):
 @pytest.mark.parametrize("files", PASS)
 def test_chdir_without_shadow_passes(repo, files):
     _run(repo, files, shadow=False)
+
+
+@pytest.mark.parametrize("files", REFUSED_BY_DESIGN)
+def test_chdir_to_name_with_shadow_stays_refused(repo, files):
+    with pytest.raises(CandidateRejected):
+        _run(repo, files)
 
 
 def test_chdir_with_shadow_but_no_chdir_signal_passes(repo):
