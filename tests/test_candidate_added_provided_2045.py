@@ -56,6 +56,11 @@ DECLARED = {
     "requirements": {"requirements-dev.txt": REQ, "base.txt": "# nothing else\n"},
     "setup-cfg": {"setup.cfg": "[options]\ninstall_requires =\n    zz-mod\n"},
     "setup-cfg-extras": {"setup.cfg": "[options.extras_require]\nx =\n    zz-mod\n"},
+    "setup-py": {"setup.py": "import s\ns.setup(name=N, url=r(), tests_require=['zz-mod'])"},
+    "pipfile": {"Pipfile": '[dev-packages]\nzz-mod = "*"\n'},
+    "uv-lock": {"uv.lock": '[[package]]\nname = "zz-mod"\nversion = "1"\n'},
+    "pipfile-lock": {"Pipfile.lock": '{"default": {"zz-mod": {}}, "develop": {}}'},
+    "pipfile-lock-develop": {"Pipfile.lock": '{"default": {}, "develop": {"zz-mod": {}}}'},
     "requirements-dir": {"requirements/prod.txt": "zz-mod\n"},
     "exec-bit": {"requirements.txt": ("exec", "zz-mod\n")},
     "case-requirements": {"Requirements.txt": "zz-mod\n"},
@@ -74,8 +79,11 @@ def test_every_structured_dependency_file_declares_its_names(tmp_path, files):
     assert got.declared == {"zz_mod"} and not got.open
 
 
+S = "from setuptools import setup\nsetup("
 CFG = "[metadata]\nname = zz-mod\n[options]\ninstall_requires =\n zz-mod\n b\n"
 EXACT = {
+    "setup-py-empty": ({"setup.py": S + ")\n"}, set()),
+    "setup-py-own": ({"setup.py": S + "name='zz-mod', install_requires=['zz-mod','b'])"}, {"b"}),
     "setup-cfg-own-name": ({"setup.cfg": CFG}, {"b"}),
     "empty-requirements": ({"requirements.txt": ""}, set()),
     "pyproject-name-only": ({"pyproject.toml": '[project]\nname = "p"\n'}, set()),
@@ -83,6 +91,8 @@ EXACT = {
     "dotted-case": ({"requirements.txt": "Pytest.Cov>=1\n"}, {"pytest_cov"}),
     "poetry-python": ({"pyproject.toml": '[tool.poetry.dependencies]\npython="3"\nb="*"'}, {"b"}),
     "not-a-requirements-file": ({"requirements-notes.md": "zz-mod\n"}, set()),
+    "main-guard": ({"setup.py": "if __name__ == '__main__':\n setup(tests_require=['b'])"}, {"b"}),
+    "setup-py-assigned": ({"setup.py": "d = setup(install_requires=['b'])\n"}, {"b"}),
     "c-names-not-added": ({R: "-c pins.txt\nother\n", "pins.txt": "zz-mod==1\n"}, {"other"}),
     "only-first-r": ({R: "-r a.txt -r b.txt\n", "a.txt": "", "b.txt": "zz-mod\n"}, set()),
 }
@@ -124,8 +134,9 @@ def test_a_requirements_include_inside_the_tree_is_followed(tmp_path, files):
 
 
 DEEP = "[" * 100000 + "]" * 100000
-BAD = {"bad-toml": {"pyproject.toml": "[project\n"}}
-BAD |= {n: {n: ""} for n in ("setup.py", "Pipfile", "Pipfile.lock", "uv.lock", "poetry.lock")}
+BAD = {"bad-toml": {"pyproject.toml": "[project\n"}, "bad-json": {"Pipfile.lock": "{"}}
+BAD["setup-py-not-literal"] = {"setup.py": "import s\ns.setup(install_requires=read())\n"}
+BAD["setup-py-double-star"] = {"setup.py": 'setup(**{"install_requires": get_deps()})\n'}
 BAD |= {
     "r-missing": {"requirements.txt": "zz-mod\n-r base.txt\n"},
     "r-url": {"requirements.txt": "-r https://example.com/r.txt\n"},
@@ -135,13 +146,21 @@ BAD |= {
     "utf16-bom": {"requirements.txt": b"\xff\xfe" + "zz-mod==1\n".encode("utf-16-le")},
     "symlink-requirements": {"requirements.txt": ("link", "real.txt"), "real.txt": "zz-mod\n"},
     "symlink-pyproject": {"pyproject.toml": ("link", "real.toml"), "real.toml": PD},
+    "setup-py-string": {"setup.py": S + "install_requires='zz-mod')\n"},
+    "setup-py-extras-string": {"setup.py": S + "extras_require={'x': 'zz-mod'})\n"},
+    "setup-py-kwargs": {"setup.py": "k = {'install_requires': ['zz-mod']}\n" + S + "**k)\n"},
+    "setup-py-star-literal": {"setup.py": S + "**{'install_requires': ['zz-mod']})\n"},
     "requirement-variable": {"requirements.txt": "${PKG}\n"},
     "dynamic-dependencies": {"pyproject.toml": PD + 'dynamic = ["dependencies"]\n'},
     "setup-cfg-file": {"setup.cfg": "[options]\ninstall_requires = file: r.in\n", "r.in": "zz-mod"},
     "cfg-no-section": {"setup.cfg": "foo = bar\n"},  # configparser.Error
     "cfg-utf16": {"setup.cfg": "[options]\ninstall_requires=zz-mod\n".encode("utf-16")},
     "deep-toml": {"pyproject.toml": "x=" + DEEP},  # RecursionError
+    "deep-json": {"Pipfile.lock": '{"default":' + DEEP + "}"},
+    "lock-list-shape": {"Pipfile.lock": '{"default":[1]}'},  # TypeError
+    "lock-no-name": {"uv.lock": '[[package]]\nversion = "1"\n'},  # KeyError
     "project-not-table": {"pyproject.toml": "project = 1\n"},  # AttributeError
+    "setup-py-syntax": {"setup.py": "setup(\n"},  # SyntaxError
     "editable-subdir": {"requirements.txt": "-e ./v/pkg\n", "v/pkg/pyproject.toml": PD},
     "local-path": {"requirements.txt": "./v/pkg\n"},
     "vcs-url": {"requirements.txt": "git+https://example.com/o/r\n"},
@@ -151,9 +170,11 @@ BAD |= {
     "archive-path": {R: "./vendor/zz_mod-1.0.tar.gz\n", "vendor/zz_mod-1.0.tar.gz": "x"},
     "dynamic-optional": {"pyproject.toml": PD + 'dynamic = ["optional-dependencies"]\n'},
     "65-includes": {R: "-r 0.txt\n", "0.txt": "-r 1.txt\n", **CHAIN},
+    "setup-py-in-def": {"setup.py": "def unused():\n    setup(install_requires=['fake-dep'])\n"},
 }
 BAD |= {"ini": {"tox.ini": "[tox]\nenvlist = {a,b}\n"}, "toml": {"tox.toml": "env_list = 1"}}
-BAD |= {"tool": {"pyproject.toml": "[tool.tox]\nenv_list = 1"}, "cfg": {"setup.cfg": "[tox:tox]\n"}}
+BAD |= {"tool": {"pyproject.toml": "[tool.tox]\nenv_list = 1"}}
+BAD |= {"cfg": {"setup.cfg": "[tox:tox]\nenvlist = {a,b}\n"}}
 PIP = "https://x/zz_mod-1.0-py3-none-any.whl|git+https://x/y.git#egg=zz_mod"
 PIP += "|-e git+https://x/y.git#egg=zz_mod|--editable=git+https://x/y.git#egg=zz_mod"
 PIP += "|file:///x/zz_mod-1.0-py3-none-any.whl|zz_mod-1.0-py3-none-any.whl|--pre --x"
@@ -163,6 +184,7 @@ WHL, TGZ, PKG = "zz_mod-1.0-py3-none-any.whl", "zz_mod-1.0.tar.gz", '[project]\n
 PATHS = f"vend@1/pkg|vend@1/|vend@1/pkg[x]|my vend/pkg|my\tvend/pkg|{WHL}[x]|{TGZ}[x]"
 V = {f"{d}/pkg/pyproject.toml": PKG for d in ("vend@1", "my vend", "my\tvend")} | {WHL: "", TGZ: ""}
 BAD |= {line: {R: line + "\n", **V} for line in PATHS.split("|")} | {"bare": {R: f"{WHL}[x]\n"}}
+BAD |= {"setup-py-str-no-hyphen": {"setup.py": S + "install_requires='zzmod')\n"}}
 
 
 @pytest.mark.parametrize("files", list(BAD.values()), ids=list(BAD))
