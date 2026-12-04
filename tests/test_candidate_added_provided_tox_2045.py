@@ -61,6 +61,7 @@ def test_a_tox_file_this_step_cannot_read_is_open(tmp_path, files):
 
 BAD |= {"tox-vcs-deps": {"tox.ini": "[testenv]\ndeps =\n    git+https://x/y.git#egg=zz_mod\n"}}
 GATE = {"tox.ini": TOX + "[testenv]\ndeps = b\n[testenv:lint]\ndeps = c\n"}
+GATE |= {"pyproject.toml": '[project]\nname = "x"\n'}  # no [tool.tox]: not a tox file
 
 
 @pytest.mark.parametrize("envs", [("lint",), ("py311,lint",), ("py311", "ALL"), None])
@@ -75,6 +76,7 @@ def test_environments_the_gate_runs_inside_the_list_are_read(tmp_path, envs):
     assert got == Provided(frozenset({"b"}), False)
 
 
-def test_unknown_environments_without_a_tox_file_change_nothing(tmp_path):
-    got = provided_names(*_commit(tmp_path, {"requirements.txt": "b\n"}), tox_envs=None)
+def test_unknown_environments_without_a_tox_config_change_nothing(tmp_path):
+    files = {"requirements.txt": "b\n", "pyproject.toml": GATE["pyproject.toml"]}
+    got = provided_names(*_commit(tmp_path, files), tox_envs=None)
     assert got == Provided(frozenset({"b"}), False)
