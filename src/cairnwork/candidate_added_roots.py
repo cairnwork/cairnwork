@@ -69,6 +69,9 @@ class _Acc:
         if (root := _inside(path)) is not None:
             self.lanes[lane].append(root)
 
+    def env(self, key: str, value: str) -> None:
+        _env(self, key, value)
+
     def text(self, path: str) -> str:
         return read_git_bytes(self.repo, "cat-file", "blob", f"{self.commit}:{path}").decode()
 
