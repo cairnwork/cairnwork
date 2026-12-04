@@ -75,8 +75,6 @@ _REDIRECT, _MACHINERY, _RUNTIME = "redirect", "machinery", "runtime-shadow"
 # os.chdir, os.fchdir, contextlib.chdir, monkeypatch.chdir, ``from os import chdir``. Like any
 # redirect it is refused only when a changed file can shadow an imported module.
 _CHDIR_WORDS = ("chdir", "as_cwd")
-_STRING_PREFIX = re.compile(r"[A-Za-z]*")
-# NFKC folds identifiers, so fullwidth or math-letter spellings are the same call (#2053).
 # Fail closed: a signalling file counts as a pure redirect only if no new or changed statement
 # names one of these (unparsed source, so string-built machinery names still fall here).
 # Same-file calls are followed only into import machinery, not dynamic access (#1111 review).
@@ -287,52 +285,66 @@ def _path_signal(
 
 
 def _chdir_uses(data: bytes) -> int:
-    """Count code names that spell a working-directory change (chdir, as_cwd) after NFKC folding.
-    Comments and plain strings do not count, except a string holding a doctest (``>>>``): its
-    words count whole, as the byte search did. f-string expressions count (on Python 3.11
-    tokenize returns an f-string as one STRING token, so its expressions are parsed here).
-    Source that does not tokenize falls back to counting the words in the whole text (fail
-    closed). No path is exempt: a tmp_path chdir counts like any other (#2053 r6)."""
+    """Count code names and doctest strings that can change the working directory.
+
+    AST constants contain evaluated string values, including escapes and implicit
+    concatenation. Dynamic docstrings and expressions containing a doctest prompt are
+    conservatively treated as signals. No path is exempt (#2053 r6)."""
     text = data.decode("utf-8", "replace")
     try:
-        tokens = list(tokenize.generate_tokens(io.StringIO(text).readline))
-    except (tokenize.TokenError, SyntaxError, IndentationError):
-        return _word_count(text)
+        _ = list(tokenize.generate_tokens(io.StringIO(text).readline))
+        tree = ast.parse(text)
+    except (tokenize.TokenError, SyntaxError, ValueError, RecursionError, MemoryError):
+        return 1  # an unscannable source is a signal, even when it has no chdir spelling
     total = 0
-    for tok in tokens:
-        if tok.type == tokenize.NAME:
-            total += _word_count(tok.string)
-        elif tok.type == tokenize.STRING and _is_fstring(tok.string):
-            total += sum(_word_count(name) for name in _fstring_names(tok.string))
-        elif tok.type == tokenize.STRING and ">>>" in tok.string:
-            total += _word_count(tok.string)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name):
+            total += _word_count(node.id)
+        elif isinstance(node, ast.Attribute):
+            total += _word_count(node.attr)
+        elif isinstance(node, ast.alias):
+            total += _word_count(node.name)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes)):
+            value = (
+                node.value.decode("utf-8", "replace")
+                if isinstance(node.value, bytes)
+                else node.value
+            )
+            if ">>>" in value:
+                total += _word_count(value)
+        elif isinstance(node, ast.expr) and _expression_has_doctest(node):
+            return total or 1
+        if _dynamic_doc_assignment(node):
+            return total or 1
     return total
 
 
+def _expression_has_doctest(node: ast.expr) -> bool:
+    """Whether a dynamic expression contains a string literal with a doctest prompt."""
+    return not isinstance(node, ast.Constant) and ">>>" in ast.dump(node)
+
+
+def _dynamic_doc_assignment(node: ast.AST) -> bool:
+    """Whether an assignment constructs ``__doc__`` rather than using a string literal."""
+    if isinstance(node, ast.Assign):
+        targets = node.targets
+        value = node.value
+    elif isinstance(node, ast.AnnAssign):
+        targets = [node.target]
+        value = node.value
+    else:
+        return False
+    return (
+        value is not None
+        and any(isinstance(target, ast.Name) and target.id == "__doc__" for target in targets)
+        and not (isinstance(value, ast.Constant) and isinstance(value.value, str))
+    )
+
+
 def _word_count(text: str) -> int:
+    # NFKC folds fullwidth and math-letter identifiers to their Python spelling (#2053).
     folded = unicodedata.normalize("NFKC", text)
     return sum(folded.count(word) for word in _CHDIR_WORDS)
-
-
-def _is_fstring(literal: str) -> bool:
-    match = _STRING_PREFIX.match(literal)
-    return match is not None and "f" in match.group().lower()
-
-
-def _fstring_names(literal: str) -> list[str]:
-    """Identifiers used inside an f-string's expressions (literal text is not code). An
-    f-string that cannot be parsed is returned whole, so its words still count."""
-    try:
-        tree = ast.parse(literal, mode="eval")
-    except (SyntaxError, ValueError, MemoryError, RecursionError):
-        return [literal]
-    names: list[str] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Name):
-            names.append(node.id)
-        elif isinstance(node, ast.Attribute):
-            names.append(node.attr)
-    return names
 
 
 def _blob_signal(

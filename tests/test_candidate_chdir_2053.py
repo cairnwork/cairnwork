@@ -127,9 +127,8 @@ def test_chdir_with_shadow_but_no_chdir_signal_passes(repo):
     _run(repo, {"tests/test_c.py": "def test_x(tmp_path):\n    assert tmp_path\n"})
 
 
-# r2 (Codex r1): only code names count, and only a chdir the candidate adds over the base.
 _HAS_CHDIR = "import os\n\ndef test_x():\n    os.chdir('shadow')\n    return 1\n"
-NOT_ADDED = [
+NO_CHDIR_SIGNAL = [
     pytest.param(
         {"tests/test_c.py": "# os.chdir('shadow') is not used here\ndef test_x():\n    pass\n"},
         None,
@@ -141,7 +140,7 @@ NOT_ADDED = [
         id="docstring-mentions-chdir",
     ),
 ]
-STILL_ADDED = [
+CHDIR_ADDED_OVER_BASE = [
     pytest.param(
         {"tests/test_c.py": _HAS_CHDIR + "    os.chdir('shadow')\n"},
         {"tests/test_c.py": _HAS_CHDIR},
@@ -155,12 +154,12 @@ STILL_ADDED = [
 ]
 
 
-@pytest.mark.parametrize(("files", "base_extra"), NOT_ADDED)
+@pytest.mark.parametrize(("files", "base_extra"), NO_CHDIR_SIGNAL)
 def test_chdir_not_added_by_candidate_passes(repo, files, base_extra):
     _run(repo, files, base_extra=base_extra)
 
 
-@pytest.mark.parametrize(("files", "base_extra"), STILL_ADDED)
+@pytest.mark.parametrize(("files", "base_extra"), CHDIR_ADDED_OVER_BASE)
 def test_chdir_added_over_base_is_refused(repo, files, base_extra):
     with pytest.raises(CandidateRejected):
         _run(repo, files, base_extra=base_extra)
