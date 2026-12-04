@@ -38,7 +38,7 @@ from collections.abc import Iterable
 from cairnwork.candidate_path_write import writes_import_path
 from cairnwork.candidate_shadow import _ALWAYS_SHADOW, _read_source_blobs, _source_batches
 from cairnwork.candidate_stdlib_imports import imports_and_launchers, pytest_unknown_launcher
-from cairnwork.candidate_stdlib_links import link_views, named_candidates
+from cairnwork.candidate_stdlib_links import is_module, link_views, named_candidates
 from cairnwork.candidate_symlink_roots import with_symlink_aliases
 from cairnwork.git_read_cap import read_git_bytes
 from cairnwork.gitcmd import GitCommandError
@@ -162,7 +162,20 @@ def refuse_stdlib_named_adds(
                 f"package marker, so the existing {exposed!r}, named like a standard-library "
                 "module, can become an import root and replace the real module at run time",
             )
-    for path, ctype, directory in named:
+    _refuse_named(named, tree, imported, roots, launcher, loose)
+
+
+def _refuse_named(named, tree, imported, roots, launcher: bool, loose: bool) -> None:
+    """Raise for a judged file that can replace a standard-library module (#1829, #2049, #2050)."""
+    for path, ctype, directory, indirect in named:
+        if indirect:  # a link view or a stdlib-named package member: gated, modules only (#2050)
+            if is_module(path) and (launcher or loose or _fold(directory) in (roots or ())):
+                raise CandidateRejected(
+                    "CANDIDATE_SYS_PATH_MUTATION",
+                    f"{path!r}: adds a file named like a standard-library module where it can be "
+                    "an import root, so it could replace the real module at run time",
+                )
+            continue
         if (
             directory == ""
             or _fold(directory) == "src"
