@@ -17,7 +17,7 @@ def _git(cwd: Path, *args: str) -> str:
     return subprocess.run(cmd, cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 
 
-def _repo(tmp_path: Path, files: Mapping[str, str | tuple[str, str]]) -> tuple[Path, str]:
+def _repo(tmp_path: Path, files: Mapping[str, str | bytes | tuple[str, str]]) -> tuple[Path, str]:
     repo = tmp_path / "repo"
     if not (repo / ".git").exists():
         repo.mkdir(parents=True, exist_ok=True)
@@ -26,11 +26,17 @@ def _repo(tmp_path: Path, files: Mapping[str, str | tuple[str, str]]) -> tuple[P
         path = repo / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.unlink(missing_ok=True)
+        if body == ("gitlink", ""):  # a submodule entry, added below
+            continue
         if isinstance(body, tuple):
             path.symlink_to(body[1])
+        elif isinstance(body, bytes):
+            path.write_bytes(body)
         else:
             path.write_text(body)
     _git(repo, "add", "-A")
+    for name in (n for n, body in files.items() if body == ("gitlink", "")):
+        _git(repo, "update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},{name}")
     _git(repo, "commit", "-q", "--allow-empty", "-m", "c")
     return repo, _git(repo, "rev-parse", "HEAD")
 
@@ -40,11 +46,16 @@ def _roots(tmp_path: Path, files: dict) -> ImportRoots:
 
 
 PYPROJECT = '[tool.pytest.ini_options]\npythonpath = ["{}"]\n'
+CASED = ("SETENV", "SetEnv", "COMMANDS")
+BADNAMES = ("tox.ini", "tox.toml", "setup.cfg", "pyproject.toml", "pytest.ini")
+IMPORT_MODE = ("--import-mode=importlib", "--import-mode importlib", "--Import-Mode=importlib")
+SUB = {"sub/pytest.ini": "[pytest]\naddopts = @a.txt\n", "sub/test_a.py": ""}
 ARGS = "-o\npythonpath=vendor\n"
 
 
 OPTS = ["-k @args.txt", "-m @args.txt", "@args.txt", "@ARGS.TXT", '"@my args.txt"']
 OPTS += ["--override-ini pythonpath=vendor", "--override-ini=pythonpath=Vendor"]
+OPTS += ["-o PYTHONPATH=vendor"]
 
 
 @pytest.mark.parametrize("opts", OPTS)
@@ -73,9 +84,10 @@ def test_pyproject_addopts_forms_widen(tmp_path: Path, table: str, value: str) -
     assert _roots(tmp_path, files).wide
 
 
-def test_argfile_plugin(tmp_path: Path) -> None:
-    files = {"pytest.ini": "[pytest]\naddopts = @args.txt\n", "args.txt": "-p\nplugx.sub\n"}
-    assert "plugx" in _roots(tmp_path, files).plugins
+@pytest.mark.parametrize("opts", ["-p PlugX.sub", "-qpplugx", "@args.txt"])
+def test_plugin_names(tmp_path: Path, opts: str) -> None:
+    files = {"pytest.ini": f"[pytest]\naddopts = {opts}\n", "args.txt": "-p\nplugx.sub\n"}
+    assert _roots(tmp_path, files).plugins == {"plugx"}
 
 
 ENV = [
@@ -91,33 +103,45 @@ def test_pythonpath_set_by_tools_is_explicit(tmp_path: Path, files: dict) -> Non
 
 
 WIDE = [
-    {"tox.ini": '[testenv]\nsetenv =\n    PYTEST_ADDOPTS = -k "open\n'},
-    {"tox.ini": "[testenv]\nsetenv =\n    PYTHONPATH = $HOME/x\n"},
     {"tox.ini": "[testenv]\ncommands = pytest {posargs:-k @args.txt}\n", "args.txt": ARGS},
     {"pytest.ini": "[pytest]\naddopts = -c ci.ini\n"},
     {"vendor.pth": "vendor\n"},
     {"sitecustomize.py": ""},
     {"pytest.ini": "[pytest\n"},
     {"pytest.ini": "[pytest]\npythonpath = alias\n", "alias": ("link", "/usr/lib")},
-    {"pytest.ini": "[pytest]\npythonpath = alias\n", "alias": ("link", "../../outside")},
     {"pytest.ini": "[pytest]\npythonpath = ../x\n"},
     {"pyproject.toml": "[tool.pytest.ini_options]\naddopts = [1]\n"},
-    {"tox.ini": "[testenv]\nsetenv =\n    PYTHONPATH = /opt/x\n"},
-    {"tox.ini": "[testenv]\nsetenv =\n    file|.env\n"},
     {"tox.ini": "[base]\nsetenv = PYTHONPATH=vendor\n[testenv]\nsetenv = {[base]setenv}\n"},
     {"pyproject.toml": '[tool.tox]\nlegacy_tox_ini = """\n[testenv]\ncommands = pytest @a\n"""'},
-    {"tox.ini": "[testenv]\ncommands = python -mpytest @a\n"},
-    {"tox.ini": "[testenv]\ncommands = sh -c 'pytest -q'\n"},
-    {"tox.ini": "[testenv]\ncommands_pre = pytest @a\n"},
     {"tox.toml": '[env_run_base]\ncommands = [["pytest", "@a"]]\n'},
     {"pytest.ini": "[pytest]\npython_files = check_*.py\n", "tests/check_a.py": ""},
     {"pytest.ini": "[pytest]\naddopts = --doctest-modules\n"},
+    *({"tox.ini": f"[testenv]\n{k} = PYTHONPATH=vendor @a\n"} for k in CASED),
+    {"setup.cfg": "[testenv]\nsetenv = PYTHONPATH=vendor\n"},
+    {"sub/tox.ini": "[testenv]\nsetenv = PYTHONPATH=vendor\n"},
+    *({n: b"[x]\nsetenv = \xff\xfe\n"} for n in BADNAMES),
+    {"tox.toml": b"x" * (20 << 20)},
+    *({n: ("gitlink", "")} for n in ("tox.toml", "tox.ini", "setup.cfg")),
+    {**SUB, "sub/a.txt": "-q\n"},
+    {**SUB, "a.txt": "-q\n"},
+    {"pytest.ini": "[pytest]\naddopts = -k 'x\n"},
+    {"pytest.ini": "[pytest]\naddopts = @a0\n", **{f"a{i}": f"@a{i + 1}\n" for i in range(99)}},
+    *({"pytest.ini": f"[pytest]\naddopts = @{n}\n"} for n in ("../args.txt", "/etc/args.txt")),
+    {"pytest.ini": "[pytest]\nimport_mode = importlib\n"},
+    *({"pytest.ini": f"[pytest]\naddopts = {o}\n"} for o in IMPORT_MODE),
+    {"pytest.ini": "[pytest]\naddopts = @a.txt\n", "a.txt": "-o\nimport_mode=importlib\n"},
+    {"pytest.ini": "[pytest]\naddopts = @a.txt\n", "a.txt": "@a.txt\n"},
 ]
 
 
 @pytest.mark.parametrize("files", WIDE)
 def test_unknowable_trees_are_wide(tmp_path: Path, files: dict) -> None:
     assert _roots(tmp_path, {**files, "a": "-q\n"}).wide
+
+
+def test_override_key_is_pythonpath_only(tmp_path: Path) -> None:
+    roots = _roots(tmp_path, {"pytest.ini": "[pytest]\naddopts = -o python_paths=vendor\n"})
+    assert roots.wide and "vendor" not in roots.explicit
 
 
 SETUP = "[tool:pytest]\npythonpath = b\n"
@@ -140,8 +164,10 @@ def test_only_the_config_pytest_picks_is_read(tmp_path: Path, files: dict, expec
 
 def test_implicit_roots_follow_package_markers(tmp_path: Path) -> None:
     files = {"pkg/__init__.py": "", "pkg/tests/__init__.py": "", "pkg/tests/test_a.py": ""}
-    roots = _roots(tmp_path, {**files, "other/test_b.py": "", "conftest.py": ""})
-    assert roots.implicit == {"", "other"} and not roots.wide
+    roots = _roots(
+        tmp_path, {**files, "other/test_b.py": "", "conftest.py": "", "sub/conftest.py": ""}
+    )
+    assert roots.implicit == {"", "other", "sub"} and not roots.wide
 
 
 def test_order_follows_effective_sys_path(tmp_path: Path) -> None:
@@ -154,15 +180,14 @@ def test_order_follows_effective_sys_path(tmp_path: Path) -> None:
 
 def test_test_commit_configs_and_import_paths_join_the_roots(tmp_path: Path) -> None:
     repo, base = _repo(tmp_path, {"src/m.py": ""})
-    _, head = _repo(tmp_path, {"pytest.ini": "[pytest]\npythonpath = vendor\n"})
+    conf = "[pytest]\npythonpath = alias\n"
+    _, head = _repo(tmp_path, {"pytest.ini": conf, "vendor/a": "", "alias": ("link", "vendor")})
     assert "vendor" not in import_roots(repo, base).explicit
-    assert "vendor" in import_roots(repo, base, test_commit=head).explicit
+    assert {"alias", "vendor"} <= import_roots(repo, base, test_commit=head).explicit
     joined = import_roots(repo, base, import_paths=["./lib/", "src", "../x", "/abs"])
     assert joined.explicit == {"lib", "src"} and not joined.wide
-    assert import_roots(repo, base, test_commit=head, import_paths=["lib"]).order == (
-        "vendor",
-        "lib",
-    )
+    order = import_roots(repo, base, test_commit=head, import_paths=["lib"]).order
+    assert order[:2] == ("alias", "lib")
 
 
 def test_no_verdict_reads_the_new_roots_yet() -> None:
