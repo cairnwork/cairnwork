@@ -72,11 +72,6 @@ PLUG |= {
     "cmdline-main": {B: f"import pytest\npytest.cmdline.main([{P}])\n"},
     "config-main": {B: f"import _pytest.config\n_pytest.config.main([{P}])\n"},
 }
-OPEN = {
-    "pytest-main-variable": {B: f"import pytest\nargs = [{P}]\npytest.main(args)\n"},
-    "pytest-main-concat": {B: f"import pytest, sys\npytest.main([{P}] + sys.argv[1:])\n"},
-    "M09-addopts-run-time": {B: f"{OS}os.environ['PYTEST_ADDOPTS'] = os.getenv('X')\n"},
-}
 B6S = {"join": "'.'.join(['zzmod', 'f'])", "replace": "'aa'.replace('aa', 'zzmod')"}
 PASS = {
     "requests-patch": "import requests\nrequests.patch(url)\n",
@@ -153,7 +148,10 @@ def test_AC5_the_gate_host_installed_packages_do_not_change_the_result(tmp_path,
 
 
 # rebound name, taken entry point, sh/python -c, ** or handed environ: unseen; python_paths: wide
-OPEN |= {
+OPEN = {
+    "pytest-main-variable": {B: f"import pytest\nargs = [{P}]\npytest.main(args)\n"},
+    "pytest-main-concat": {B: f"import pytest, sys\npytest.main([{P}] + sys.argv[1:])\n"},
+    "M09-addopts-run-time": {B: f"{OS}os.environ['PYTEST_ADDOPTS'] = os.getenv('X')\n"},
     "rebound-pytest": {B: f"import pytest\npytest = __import__('x')\npytest.main([{P}])\n"},
     "taken-main": {B: f"import pytest\nm = pytest.main\nm([{P}])\n"},
     "sh-c": {B: f"{RUN}['sh', '-c', 'pytest -p plugx'])\n"},

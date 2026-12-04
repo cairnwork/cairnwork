@@ -14,6 +14,7 @@ from dataclasses import dataclass
 
 from cairnwork import candidate_call_shapes as calls
 from cairnwork import candidate_pytest_shapes as shapes
+from cairnwork import candidate_run_shapes as runs
 from cairnwork.git_read_cap import read_git_bytes
 
 _CONFIG = {"pytest.ini", ".pytest.ini", "tox.ini", "setup.cfg", "setup.py"}
@@ -78,8 +79,7 @@ class _Scan:
             for part in value.split(",") if isinstance(value, str) else [value]:
                 self.take(part, self.strict)
         elif name == "PYTEST_ADDOPTS":  # options built at run time may carry any -p
-            self.strict_open |= not isinstance(value, str)
-            self.pytest(_split(value) if isinstance(value, str) else [])
+            self.pytest(_split(value) if isinstance(value, str) else [None])
 
     def python(self, raw: bytes, doctest: bool = False) -> None:
         try:
@@ -108,7 +108,7 @@ class _Scan:
             ):
                 for item in getattr(node.value, "elts", [node.value]):
                     self.take(item, self.plugins)
-        for args in calls.module_pytest_runs(tree, aliases):  # [None]: a run that cannot be seen
+        for args in runs.module_pytest_runs(tree, aliases):  # [None]: a run that cannot be seen
             self.pytest(args)
         for key, value in calls.module_env_writes(tree, aliases):  # (None, None): unseen
             self.env(key, value)
@@ -122,7 +122,7 @@ class _Scan:
     def _call(self, node: ast.Call, aliases: dict[str, str]) -> None:
         func = calls.qualname(node.func, aliases) or ""
         name = func.rsplit(".", 1)[-1]  # import renames undone: ``patch as p`` is ``patch``
-        if calls.command_argv(node, aliases) is not None:  # its words are read by step 2b
+        if runs.command_argv(node, aliases) is not None:  # its words are read by step 2b
             return self.pytest([None]) or self.take(None, self.named)
         count, keys = _MODULE_ARGS.get(name, (0, set()))
         # requests / client .patch(url) and setattr(obj, ...) name no module; a mock patch or a
@@ -173,11 +173,8 @@ def reached_names(repo, commit: str) -> ReachedNames:
     scan = _Scan(bool(reasons))
     for config in configs:  # a list ``addopts`` is one argument string per item
         scan.pytest([word for option in config.addopts for word in _split(option)])
-    for path in files:  # tox, setup and pytest config sections: read by the stacked config PR
-        if posixpath.basename(path) in _CONFIG:
-            scan.strict_open = True
-            scan.dynamic.add("")
-    if links:  # a symlink's source is not in this tree: step 2b narrows this to what pytest reads
+    # config sections and symlinks (source outside this tree) are wide here; step 2b reads them
+    if links or any(posixpath.basename(path) in _CONFIG for path in files):
         scan.strict_open = True
         scan.dynamic.add("")
     index: dict[str, set[str]] = {}
@@ -186,7 +183,7 @@ def reached_names(repo, commit: str) -> ReachedNames:
             for part in path[:-3].split("/"):
                 index.setdefault(part.casefold(), set()).add(path)
         elif any(fnmatch.fnmatch(posixpath.basename(path), glob) for glob in scan.globs):
-            scan.doctests(_text(repo, oid))
+            scan.doctests(read_git_bytes(repo, "cat-file", "blob", oid).decode("utf-8", "replace"))
     queue = [p for p in files if any(fnmatch.fnmatch(posixpath.basename(p), t) for t in _TESTS)]
     done: set[str] = set()
     while queue:
@@ -210,7 +207,3 @@ def _files(repo, commit: str) -> tuple[dict[str, str], list[str]]:
         elif mode == "120000":
             links.append(name)
     return found, links
-
-
-def _text(repo, oid: str) -> str:
-    return read_git_bytes(repo, "cat-file", "blob", oid).decode("utf-8", "replace")
