@@ -6,7 +6,12 @@ import ast
 
 import pytest
 
-from cairnwork.candidate_call_shapes import env_writes, import_aliases, module_env_writes
+from cairnwork.candidate_call_shapes import (
+    env_writes,
+    environ_escapes,
+    import_aliases,
+    module_env_writes,
+)
 
 
 def _calls(source: str) -> tuple[list[ast.AST], dict[str, str]]:
@@ -37,6 +42,21 @@ ENV = [
     ("import os\nos.environ.update(**extra)", [(None, "extra")]),
     ("import subprocess as s\ns.run(['x'], env={**base, 'A': 'b'})", [(None, None), ("A", "'b'")]),
 ]
+EXACT = [  # one row per shape a mutant could drop; exact pairs, no looser match
+    ("subprocess.check_output(['x'], env={'PYTHONPATH': 'v'})", PP),
+    ("os.posix_spawn('/bin/x', ['x'], {'PYTHONPATH': 'v'})", PP),
+    ("os.environb[b'PYTHONPATH'] = b'v'", [("PYTHONPATH", "b'v'")]),
+    ("mock.patch.dict(os.environ, {'PYTHONPATH': 'v'}, clear=True)", PP),
+    ("f(os)", [(None, None)]),
+    ("f(os.putenv)", [(None, None)]),
+    ("map(os.putenv, ['PYTHONPATH'], ['v'])", [(None, None)]),
+    ("def s(nx):\n    nx.env.update(PYTHONPATH='v')", PP),
+    ("def s(sess):\n    sess.run('x', env={'PYTHONPATH': 'v'})", PP),
+    ("def s(nox_session):\n    nox_session.env['PYTHONPATH'] = 'v'", PP),
+    ("import posixpath\nposixpath.os.environ['PYTHONPATH'] = 'v'", PP),
+    ("import shutil\nshutil.os.environ.update(PYTHONPATH='v')", PP),
+    ("c = copy.copy({'PYTHONPATH': 'v'})", []),
+]
 QUIET = [
     "OPTIONS = {'PYTHONPATH': 'vendor'}",
     "'''Set PYTHONPATH=vendor and run pytest -p plugx.'''",
@@ -44,10 +64,15 @@ QUIET = [
     "import subprocess\nsubprocess.run(['y'], env=None)",
     "import os\nenv = {**os.environ, 'PYTHONPATH': 'vendor'}\nprint(os.environ['PYTHONPATH'])",
     "import os\nos.environ.get('PYTHONPATH')\nconfig.update({'PYTHONPATH': 'v'})",
+    "import subprocess\nsubprocess.run(['x'], cwd='a', timeout=3)",
+    "import mock, sys\nmock.patch.dict(sys.modules, {'PYTHONPATH': 'v'})",
+    "d = {}\nd.setdefault('PYTHONPATH', 'v')",
+    "import config\nconfig.environ['PYTHONPATH'] = 'v'",
+    "import os\nos.environ.pop('PYTHONPATH', None)\ndel os.environ['PYTHONPATH']",
 ]
 
 
-@pytest.mark.parametrize(("source", "expected"), [*ENV, *((q, []) for q in QUIET)])
+@pytest.mark.parametrize(("source", "expected"), [*ENV, *EXACT, *((q, []) for q in QUIET)])
 def test_only_real_environment_writes_count(source: str, expected: list) -> None:
     assert _env(source) == expected
 
@@ -58,38 +83,33 @@ def test_aliases_undo_import_renames() -> None:
     assert aliases == {"il": "importlib", "p": "unittest.mock.patch", "os": "os"}
 
 
-def _keys(source: str) -> set:
+def _pairs(source: str) -> list[tuple[str | None, ast.expr | None]]:
     tree = ast.parse("import os\n" + source)
-    return {key for key, _ in module_env_writes(tree, import_aliases(tree))}
+    return module_env_writes(tree, import_aliases(tree))
+
+
+def _keys(source: str) -> set:
+    return {key for key, _ in _pairs(source)}
+
+
+def _escapes(source: str) -> int:
+    tree = ast.parse("import os\n" + source)
+    return len(environ_escapes(tree, import_aliases(tree)))
 
 
 D = "{'PYTHONPATH': 'v'}"
 E = "e['PYTHONPATH'] = 'v'"
 POPEN = f"subprocess.Popen(['x'], -1, None, None, None, None, None, True, False, None, {D})"
-BLOCK = [
+NAMED = [  # a named PYTHONPATH write; nothing it writes is unseen
     f"mock.patch.dict(os.environ, values={D}).start()",
     f"mock.patch.dict(in_dict='os.environ', values={D}).start()",
     f"os.environ.__ior__({D})",
     "os.environb[b'PYTHONPATH'] = b'v'",
     "monkeypatch.setitem(os.environ, 'PYTHONPATH', 'v')",
-    f"for e in (os.environ,):\n    {E}",
-    f"def g(e=os.environ):\n    {E}",
-    f"e = os.environ if c else {{}}\n{E}",
-    f"e = x or os.environ\n{E}",
-    f"a, b = os.environ, 1\na{E[1:]}",
-    f"envs = [os.environ]\nenvs[0]{E[1:]}",
-    f"f = lambda: os.environ\nf(){E[1:]}",
     f"dict.__ior__(os.environ, {D})",
     f"dict.update(os.environ, {D})",
     f"os.environ |= {D}",
     "os.environ['PYTHONPATH']: str = 'v'",
-    "os.environ['PYTHONPATH'], x = 'v', 1",
-    "for os.environ['PYTHONPATH'] in ['v']:\n    pass",
-    "with open('f') as os.environ['PYTHONPATH']:\n    pass",
-    f"e = os.environ\n{E}",
-    "from os import *\nenviron['PYTHONPATH'] = 'v'",
-    "subprocess.run(['x'], **opts)",
-    "asyncio.create_subprocess_exec('x', *args)",
     POPEN,
     f"session.run_always('x', env={D})",
     f"asyncio.create_subprocess_exec('x', env={D})",
@@ -97,10 +117,62 @@ BLOCK = [
     f"os.execle('/bin/x', 'x', {D})",
     f"os.spawnve(0, '/bin/x', ['x'], {D})",
     f"os.posix_spawn('/bin/x', ['x'], {D})",
+    "from os import *\nenviron['PYTHONPATH'] = 'v'",
+    f"subprocess.check_output(['x'], env={D})",
+    f"subprocess.run(['x'], env={D})",
+    f"os.environ.update({D})",
+]
+UNSEEN = [  # a write the reader cannot follow: a (None, None) pair
+    f"for e in (os.environ,):\n    {E}",
+    f"def g(e=os.environ):\n    {E}",
+    f"e = os.environ if c else {{}}\n{E}",
+    f"e = x or os.environ\n{E}",
+    f"a, b = os.environ, 1\na{E[1:]}",
+    f"envs = [os.environ]\nenvs[0]{E[1:]}",
+    f"f = lambda: os.environ\nf(){E[1:]}",
+    f"e = os.environ\n{E}",
+    "os.environ['PYTHONPATH'], x = 'v', 1",
+    "for os.environ['PYTHONPATH'] in ['v']:\n    pass",
+    "with open('f') as os.environ['PYTHONPATH']:\n    pass",
+    "subprocess.run(['x'], **opts)",
+    "asyncio.create_subprocess_exec('x', *args)",
     "os = None\nos.environ['PYTHONPATH'] = 'v'",
     "def f(os):\n    os.environ['PYTHONPATH'] = 'v'",
+    "def os():\n    pass\nos.environ['PYTHONPATH'] = 'v'",
+    "try:\n    pass\nexcept Exception as os:\n    os.environ['PYTHONPATH'] = 'v'",
     "from . import os\nos.environ['PYTHONPATH'] = 'v'",
     f"import subprocess as r\nimport json as r\nr.run(['x'], env={D})",
+    "from os import *\nfrom subprocess import *\nenviron['PYTHONPATH'] = 'v'",
+    "from subprocess import *\nfrom os import *\nenviron['PYTHONPATH'] = 'v'",
+    "c = copy.copy(os.environ)\nc['PYTHONPATH'] = 'v'",
+    f"functools.partial(subprocess.run, env={D})",
+    f"threading.Thread(target=subprocess.run, kwargs={{'args': ['x'], 'env': {D}}})",
+    f"concurrent.futures.ThreadPoolExecutor().submit(subprocess.run, ['x'], env={D})",
+    f"asyncio.to_thread(subprocess.run, ['x'], env={D})",
+    f"[subprocess.run][0](['x'], env={D})",
+    f"{{'r': subprocess.run}}['r'](['x'], env={D})",
+    f"functools.partial(os.execve, '/bin/x', ['x'], {D})",
+    f"class P(subprocess.Popen):\n    pass\nP(['x'], env={D})",
+    "a, b = os, 1\na.environ['PYTHONPATH'] = 'v'",
+    "m = [os]\nm[0].environ['PYTHONPATH'] = 'v'",
+]
+ESCAPE = [  # taken in a way that is neither a known read nor a known write
+    "g = os.environ.fromkeys",
+    "os.environ()",
+    "f(opt=os.environ)",
+    "e = os.environ",
+    "d = {'a': os.environ}",
+    "x = y[os.environ]",
+    "for os.environ in x:\n    pass",
+    "x += os.environ",
+    "f(os.environ)",
+]
+QUIET_ESCAPE = [
+    "x = [*os.environ]",
+    "x = os.environ | {}",
+    "os.environ",
+    "print(f'{os.environ}')",
+    "os.environ.pop('PYTHONPATH', None)\ndel os.environ['PYTHONPATH']",
 ]
 QUIET_ENV = [
     "os.environ.get('PYTHONPATH', os.getcwd())",
@@ -113,12 +185,33 @@ QUIET_ENV = [
     "print(sys.path)\nfor k in os.environ:\n    print(k)",
     "if 'A' in os.environ and len(os.environ) and dict(os.environ):\n    print(os.environ['A'])",
     "subprocess.run(['x'], env=os.environ)\nenv = dict(os.environ.items())",
+    "c = copy.copy({'PYTHONPATH': 'v'})\nx = 'PYTHONPATH'",
+    "obj.update({'PYTHONPATH': 'v'})\ncfg.env['PYTHONPATH'] = 'v'",
+    "while os.environ:\n    break",
+    "d = {k: v for k, v in os.environ.items()}",
+    "e = os.environ.copy()\nprint(e)",
+    "for k, v in os.environ.items():\n    print(k)",
 ]
 
 
-@pytest.mark.parametrize("source", BLOCK)
-def test_an_environment_write_is_named_or_unseen(source: str) -> None:
-    assert {"PYTHONPATH", None} & _keys(source)
+@pytest.mark.parametrize("source", NAMED)
+def test_a_named_environment_write_names_its_key(source: str) -> None:
+    assert _keys(source) == {"PYTHONPATH"}
+
+
+@pytest.mark.parametrize("source", UNSEEN)
+def test_an_environment_write_it_cannot_follow_is_unseen(source: str) -> None:
+    assert (None, None) in _pairs(source)
+
+
+@pytest.mark.parametrize("source", ESCAPE)
+def test_taking_the_environment_is_an_escape(source: str) -> None:
+    assert _escapes(source) >= 1
+
+
+@pytest.mark.parametrize("source", [*QUIET_ESCAPE, *QUIET_ENV])
+def test_known_environment_reads_are_not_escapes(source: str) -> None:
+    assert _escapes(source) == 0
 
 
 @pytest.mark.parametrize("source", QUIET_ENV)
