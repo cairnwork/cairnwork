@@ -38,6 +38,8 @@ def _write(repo: Path, files: dict) -> None:
     for name, content in files.items():
         target = repo / name
         target.parent.mkdir(parents=True, exist_ok=True)
+        if target.is_dir() and not target.is_symlink() and not any(target.iterdir()):
+            target.rmdir()  # a directory emptied by a delete in this change, now replaced
         if target.is_symlink() or target.exists():
             target.unlink()
         if content is None:
