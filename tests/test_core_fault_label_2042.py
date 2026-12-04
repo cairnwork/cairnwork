@@ -1,5 +1,6 @@
 """Issue #2042: a Core fault carries the CORE_FAULT label; verdicts and output unchanged."""
 
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -8,6 +9,7 @@ from conftest import commit_change, git
 from cairnwork import deferred_collected, p2p
 from cairnwork.core_request import AcceptanceSpec, VerifierObservation
 from cairnwork.notary import CORE_ERROR, Notary
+from cairnwork.notary_verify import _safe_type, fault_type
 from cairnwork.reasons import verdict_reason
 
 PASS = (VerifierObservation("pytest", "artifact-1", "sha256:" + "e" * 64, True),)
@@ -181,3 +183,37 @@ def test_long_or_illegal_fault_type_is_not_rendered(repo, tmp_path):
         assert name not in reason and "A" * 65 not in reason and "::error::" not in reason
         assert len(reason) < 200, reason
         assert reason.startswith("CORE_FAULT: unknown (service fault"), reason
+
+
+def _notary_fault_row(error_type="RuntimeError", code=CORE_ERROR):
+    return {"error": {"code": code, "class": "CORE_FAULT", "type": error_type}}
+
+
+def test_missing_http_status_attribute_is_not_labelled_and_does_not_raise():
+    # r3: a stand-in without http_status must read the plain status, never CORE_FAULT, and not raise
+    shown = SimpleNamespace(status="VERIFIED", reason="", response=_notary_fault_row())
+    verdict = SimpleNamespace(status="VERIFIED", reason="")
+    assert verdict_reason(False, verdict, shown) == "CORE_NOT_VERIFIED"
+    shown_failed = SimpleNamespace(
+        status="FAILED_VERIFICATION", reason="", response=_notary_fault_row()
+    )
+    verdict_failed = SimpleNamespace(status="FAILED_VERIFICATION", reason="")
+    assert verdict_reason(False, verdict_failed, shown_failed) == "CORE_FAILED_VERIFICATION"
+
+
+def test_fault_type_needs_code_core_error_as_well_as_class_and_status_zero():
+    assert fault_type(_notary_fault_row(), 0) == "RuntimeError"
+    assert fault_type(_notary_fault_row(code="INTERNAL"), 0) is None
+    assert fault_type(_notary_fault_row(code="X"), 0) is None
+    assert fault_type(_notary_fault_row(), 500) is None
+    assert fault_type(_notary_fault_row(), None) is None
+
+
+def test_safe_type_keeps_a_64_character_token_and_rejects_65():
+    assert _safe_type("A" * 64) == "A" * 64
+    assert _safe_type("A" * 65) == "unknown"
+
+
+def test_safe_type_turns_a_trailing_newline_into_unknown():
+    assert _safe_type("RuntimeError\n") == "unknown"
+    assert _safe_type("RuntimeError") == "RuntimeError"
