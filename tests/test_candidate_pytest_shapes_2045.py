@@ -140,8 +140,6 @@ def test_only_the_new_readers_import_the_helper() -> None:
         "candidate_run_shapes",
         "candidate_added_roots",
         "candidate_added_writers",
-        "candidate_added_names",
-        "candidate_added_provided",
     )
     py = Path(cairnwork.__file__).parent.rglob("*.py")
     names = ("candidate_pytest_shapes", "candidate_call_shapes", "candidate_run_shapes")
