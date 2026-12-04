@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import codecs
 import configparser
 import fnmatch
 import re
@@ -74,6 +75,7 @@ def _doctest_enabled(repo, commit: str, tree: dict[str, str]) -> bool:
     links = _symlinks(repo, commit)  # the gate reads link text, not the target: fail closed
     if any(_is_pytest_input(path) for path in links):
         return True
+    odd_encoding = False
     for path in sorted(tree):
         leaf = path.rsplit("/", 1)[-1].casefold()
         if leaf == "entry_points.txt" and b"pytest11" in _blob(repo, commit, path).lower():
@@ -82,8 +84,13 @@ def _doctest_enabled(repo, commit: str, tree: dict[str, str]) -> bool:
             return True
         if leaf in _ENTRY_POINT_FILES and b"pytest11" in _blob(repo, commit, path).lower():
             return True
-        if leaf in _CONFIGS and _config_launches(_blob(repo, commit, path).decode("utf-8"), leaf):
-            return True
+        if leaf in _CONFIGS:
+            text = _blob(repo, commit, path).decode("utf-8")
+            if _config_launches(text, leaf):
+                return True
+            odd_encoding = odd_encoding or _odd_encoding(text, leaf)
+    if odd_encoding and any(_is_text_doctest_name(p) for p in tree):
+        return True  # utf-7, unicode_escape ... turn plain ASCII into prompts
     pending = [p for p in sorted(tree) if p.rsplit("/", 1)[-1].casefold() == "conftest.py"]
     seen: set[str] = set()
     while pending:
@@ -107,6 +114,26 @@ def _config_launches(text: str, leaf: str) -> bool:
     for table in parse(text):
         addopts = table.get("addopts", "")
         if _has_doctest_addopts(addopts) or table.get("doctest_glob") or _addopts_plugins(addopts):
+            return True
+    return False
+
+
+def _is_text_doctest_name(path: str) -> bool:
+    return fnmatch.fnmatchcase(path.rsplit("/", 1)[-1].casefold(), _TEXT_GLOB)
+
+
+def _odd_encoding(text: str, leaf: str) -> bool:
+    """A doctest_encoding that is not utf-8 or ascii (an unknown codec counts as odd)."""
+    parse = _toml_pytest_options if leaf.endswith(".toml") else _ini_pytest_options
+    for table in parse(text):
+        value = table.get("doctest_encoding")
+        if value is None:
+            continue
+        try:
+            name = codecs.lookup(str(value).strip()).name
+        except LookupError:
+            return True
+        if name not in ("utf-8", "ascii"):
             return True
     return False
 
@@ -189,9 +216,13 @@ def _unsafe_shape(tree: ast.Module) -> bool:
         elif isinstance(node, ast.Attribute) and node.attr in ("option", "__dict__"):
             if node.attr != "option" or not _plain_option_read(node, parents):
                 return True
-        elif _binds_hook_name(node):
+        elif _binds_hook_name(node) or _registers_plugin(node):
             return True
-        elif isinstance(node, ast.Constant) and node.value in ("option", "pytest_plugins"):
+        elif isinstance(node, ast.Constant) and node.value in (
+            "option",
+            "pytest_plugins",
+            "register",
+        ):
             if not isinstance(parents.get(id(node)), (ast.Expr, ast.Attribute)):
                 return True  # getattr(config, "option"), globals()["pytest_plugins"], ...
     return False
@@ -210,6 +241,23 @@ def _plain_option_read(node: ast.Attribute, parents: dict) -> bool:
     return not isinstance(
         outer, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.NamedExpr, ast.Attribute, ast.Starred)
     )
+
+
+def _registers_plugin(node: ast.AST) -> bool:
+    """``.register(...)`` on anything, or ``import_plugin`` that is not one string literal."""
+    if not isinstance(node, ast.Call):
+        return False
+    if isinstance(node.func, ast.Attribute) and node.func.attr == "register":
+        return True
+    if _call_name(node) == "import_plugin":
+        arg = node.args[0] if node.args else None
+        return not (
+            len(node.args) == 1
+            and not node.keywords
+            and isinstance(arg, ast.Constant)
+            and isinstance(arg.value, str)
+        )
+    return False
 
 
 def _binds_hook_name(node: ast.AST) -> bool:
