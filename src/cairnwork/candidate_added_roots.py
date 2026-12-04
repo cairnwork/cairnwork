@@ -4,14 +4,17 @@ A reader only. ``wide`` is set by any path write the reader cannot follow."""
 
 from __future__ import annotations
 
+import configparser
 import posixpath
 import re
 import shlex
+import tomllib
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from cairnwork.candidate_pytest_shapes import selected_pytest_configs
+from cairnwork.candidate_run_shapes import argv_pytest_args
 from cairnwork.candidate_stdlib_root import _STARTUP, _fold, _tree_paths
 from cairnwork.candidate_symlink_roots import with_symlink_aliases
 from cairnwork.git_read_cap import read_git_bytes
@@ -25,7 +28,13 @@ _WIDE_OPTS = ("--config-file", "--rootdir", "--override-ini", "--doctest-modules
 _TOX_FILES = ("tox.ini", "setup.cfg", "tox.toml", "pyproject.toml")
 _TOX_KEYS = re.compile(r"set_?env|commands|legacy_tox_ini", re.I)
 _OWN_RULES = re.compile(r"python_files|import[-_]mode", re.I)
+_WIDE_ENV = frozenset({"PYTEST_PLUGINS", "PYTHONHOME", "PYTHONUSERBASE", "PYTHONSTARTUP"})
+_CD_KEYS = ("changedir", "change_dir")
+_PYTEST = re.compile(r"pytest|py\.test")
+_TOX_DIR = re.compile(r"\{(?:toxinidir|tox_root)\}/?")
+_POSARGS = re.compile(r"\{posargs:([^{}]*)\}")
 _ERRORS = (GitCommandError, UnicodeError, ValueError, TypeError, AttributeError, KeyError)
+_PARSE = (configparser.Error, tomllib.TOMLDecodeError, MemoryError, RecursionError)
 
 
 @dataclass(frozen=True)
@@ -47,6 +56,7 @@ class _Acc:
     plugins: set[str] = field(default_factory=set)
     reasons: list[str] = field(default_factory=list)
     seen: set[str] = field(default_factory=set)
+    cwds: set[str] = field(default_factory=set)  # tox changedir values, relative to the root
 
     def widen(self, why: str) -> None:
         self.reasons.append(why)
@@ -96,7 +106,7 @@ def _inside(path: str) -> str | None:
 
 
 def _collect(repo: Path, commit: str) -> _Acc:
-    """Reads the pytest configs pytest really picks (shared helper); a root tox config widens."""
+    """Reads the pytest configs pytest really picks (shared helper) and the root tox config."""
     acc = _Acc(repo, _tree_paths(repo, commit), commit)
     for path in acc.tree:
         if path.endswith(".pth") or path.rpartition("/")[2] in _STARTUP:
@@ -109,15 +119,118 @@ def _collect(repo: Path, commit: str) -> _Acc:
                 acc.widen(f"config {cfg.path} picks test files or import mode by its own rule")
             _paths(acc, cfg.here, cfg.pythonpath)
             _opts(acc, cfg.here, cfg.addopts)
-        except _ERRORS:
+        except (*_ERRORS, *_PARSE):
             acc.widen(f"config {cfg.path} cannot be read")
-    try:  # read by the stacked tox step; until then any env or command widens
-        for path in acc.tree:
-            if _fold(path.rpartition("/")[2]) in _TOX_FILES and _TOX_KEYS.search(acc.text(path)):
-                acc.widen(f"tox config {path} is not read yet")
-    except _ERRORS:
-        acc.widen("a tox config cannot be read")
+    for path in acc.tree:
+        leaf = _fold(path.rpartition("/")[2])
+        if leaf not in _TOX_FILES:
+            continue
+        try:
+            text = acc.text(path)
+            if (
+                path != leaf or leaf == "setup.cfg"
+            ):  # a tox file below the root is not read: any env or command widens
+                if _TOX_KEYS.search(text):
+                    acc.widen(f"tox config {path} is not read")
+            else:
+                _tox(acc, leaf, text)
+        except (*_ERRORS, *_PARSE):
+            acc.widen(f"config {path} cannot be read")
     return acc
+
+
+def _tox(acc: _Acc, leaf: str, text: str) -> None:
+    if not leaf.endswith(".toml"):
+        return _tox_ini(acc, text)
+    doc = tomllib.loads(text)
+    tox = doc.get("tool", {}).get("tox", {}) if leaf == "pyproject.toml" else doc
+    _cwds(acc, tox)  # before the ini and the tables: a command runs in its changedir
+    if "legacy_tox_ini" in tox:
+        _tox_ini(acc, tox["legacy_tox_ini"])
+    _tox_table(acc, tox)
+
+
+def _cwd(acc: _Acc, value) -> None:
+    text = _TOX_DIR.sub("", value).strip() if isinstance(value, str) else "{"
+    # a factor line (``py311: sub``) or a second line is not one directory: it widens
+    root = None if any(c in text for c in "{}$%:\n") else _inside(text or ".")
+    if root is None:
+        acc.widen(f"tox changedir {value!r} is built at run time or leaves the repository")
+    else:
+        acc.cwds.add(root)
+
+
+def _cwds(acc: _Acc, table: dict) -> None:
+    for key, value in table.items():
+        if key in _CD_KEYS:
+            _cwd(acc, value)
+        elif isinstance(value, dict):
+            _cwds(acc, value)
+
+
+def _tox_table(acc: _Acc, table: dict) -> None:
+    """Every ``set_env`` / ``commands*`` key at any depth (``env_run_base``, ``env_base``, ...)."""
+    for key, value in table.items():
+        if key in ("set_env", "setenv"):
+            if isinstance(value, dict) and "file" in value:
+                acc.widen("tox set_env reads an environment file")
+            items = value.items() if isinstance(value, dict) else (s.split("=", 1) for s in value)
+            for name, val in items:
+                _env(acc, name.strip(), val)
+        elif key.startswith("commands"):
+            if not isinstance(value, list) or not all(isinstance(argv, list) for argv in value):
+                acc.widen(f"tox {key} is not a list of argv lists (a ref or a table)")
+            else:
+                for argv in value:
+                    _command(acc, [w for word in argv for w in _word(acc, word)])
+        elif isinstance(value, dict):
+            _tox_table(acc, value)
+
+
+def _word(acc: _Acc, word) -> list[str]:
+    if isinstance(word, dict) and word.get("replace") == "posargs" and "default" in word:
+        default = word["default"]
+        return [_subst(acc, w) for w in default] if isinstance(default, list) else _bad(acc)
+    return [_subst(acc, word)] if isinstance(word, str) else _bad(acc)
+
+
+def _bad(acc: _Acc) -> list[str]:
+    acc.widen("a tox command word cannot be read")
+    return []
+
+
+def _subst(acc: _Acc, text: str) -> str:
+    """Expands what tox expands exactly (the root, a ``posargs`` default); any other ``{...}``,
+    ``[]`` or ``$`` is built at run time, so it widens."""
+    text = _POSARGS.sub(lambda m: m[1], _TOX_DIR.sub("", text))
+    if any(c in text for c in "{}$") or text == "[]":
+        acc.widen(f"tox text {text!r} is built at run time")
+    return text
+
+
+def _tox_ini(acc: _Acc, text: str) -> None:
+    """Every section, since ``{[name]key}`` may pull any of them in; a factor prefix is dropped."""
+    doc = configparser.RawConfigParser()
+    doc.read_string(text)
+    for section in doc.sections():
+        for key in _CD_KEYS:
+            if doc.has_option(section, key):
+                _cwd(acc, doc.get(section, key))
+    for section in doc.sections():
+        for key, value in doc.items(section):
+            if key in ("setenv", "set_env") or key.startswith("commands"):
+                if "{[" in value:
+                    acc.widen(f"tox {section}.{key} refers to another section")
+                for line in value.splitlines():
+                    name, eq, val = line.partition("=")
+                    if key.startswith("commands"):
+                        _command(
+                            acc, [_subst(acc, w) for w in shlex.split(_POSARGS.sub(r"\1", line))]
+                        )
+                    elif line.strip().startswith("file|"):
+                        acc.widen(f"tox {section} reads an environment file")
+                    elif eq:
+                        _env(acc, name.rpartition(":")[2].strip(), val.strip())
 
 
 def _paths(acc: _Acc, here: str, parts: Iterable[str]) -> None:
@@ -127,6 +240,40 @@ def _paths(acc: _Acc, here: str, parts: Iterable[str]) -> None:
             acc.widen(f"pythonpath {part!r} leaves the repository")
         else:
             acc.roots.append(root)
+
+
+def _env(acc: _Acc, key: str, value) -> None:
+    value = _TOX_DIR.sub("", value) if isinstance(value, str) else "{"
+    if key == "PYTHONPATH":
+        value = value.replace("{:}", ":")
+    if any(c in value for c in "{}") or key in _WIDE_ENV:
+        acc.widen(f"tox env {key} is built at run time or changes imports")
+    elif key == "PYTEST_ADDOPTS":
+        _opts(acc, "", [value])
+    elif key == "PYTHONPATH":
+        for part in value.split(":") if value else []:  # an empty PYTHONPATH adds nothing
+            if any(c in part for c in "$%; \t") or part.startswith("/"):
+                acc.widen(f"PYTHONPATH part {part!r} is built at run time or absolute")
+            else:
+                for here in {"", *acc.cwds}:  # an empty part is the working directory
+                    _paths(acc, here, [part.strip() or "."])
+
+
+def _command(acc: _Acc, argv: list[str]) -> None:
+    if acc.cwds and _PYTEST.search(" ".join(argv)) and not _plain(argv):
+        acc.roots.extend(sorted(acc.cwds))  # ``python -m pytest`` puts the working directory first
+    args = argv_pytest_args(list(argv))  # the shared judgment of what a command runs
+    if args is None:
+        if any(w.startswith("@") for w in argv):
+            acc.widen("a tox command takes an argument file for a program that cannot be read")
+    elif None in args:
+        acc.widen("a pytest command cannot be read")
+    else:
+        _opts(acc, "", [shlex.join(a for a in args if a is not None)])
+
+
+def _plain(argv: list[str]) -> bool:
+    return bool(argv) and posixpath.basename(argv[0]) in ("pytest", "py.test")
 
 
 def _opts(acc: _Acc, here: str, items: Iterable[str]) -> None:
