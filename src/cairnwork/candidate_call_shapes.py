@@ -14,16 +14,30 @@ import ast
 import builtins
 import re
 
-_ENVIRON = frozenset({"os.environ", "os.environb", "session.env"})  # session: nox's argument
+_ENVIRON = frozenset(
+    {"os.environ", "os.environb", "session.env", "session.virtualenv.env"}  # session: nox's
+)
 _RUNNERS = {f"subprocess.{f}" for f in ("run", "Popen", "call", "check_call", "check_output")}
 _RUNNERS |= {"session.run", "session.run_install", "session.install", "session.run_always"}
+_RUNNERS |= {"session.conda_install"}
 _RUNNERS |= {f"asyncio.create_subprocess_{f}" for f in ("exec", "shell")}
+_LOOP_LAUNCH = frozenset({"subprocess_exec", "subprocess_shell"})  # loop.subprocess_*, any owner
 _EXECS = re.compile(r"os\.(exec|spawn|posix_spawn)(\w*)")
-_GUARDED = frozenset({"os", "sys", "site", "subprocess", "pytest", "_pytest", "runpy", "asyncio"})
-_READERS = {"dict", "len", "list", "sorted", "set", "tuple", "print", "repr", "str", "copy.copy"}
+_GUARDED = frozenset(
+    {"os", "sys", "site", "subprocess", "pytest", "_pytest", "runpy", "asyncio", "posix", "nt"}
+    | {"ctypes", "cffi"}
+)
+_OS_NAMES = frozenset({"os", "_os", "posix", "nt"})  # modules that hold the same environ
+_NATIVE = frozenset({"ctypes", "cffi"})  # native code can setenv without a Python name
+_DYNAMIC = frozenset(  # code and module lookups the reader cannot follow
+    {"vars", "globals", "exec", "eval", "compile"}
+    | {f"builtins.{f}" for f in ("vars", "globals", "exec", "eval", "compile")}
+)
+_READERS = {"dict", "len", "list", "sorted", "set", "tuple", "print", "repr", "str"}
 _METHODS = {"get", "copy", "items", "keys", "values", "update", "setdefault", "pop", "clear"}
 _METHODS |= {"__getitem__", "__setitem__", "__delitem__", "__contains__", "__ior__", "popitem"}
-_HANDED = _ENVIRON | {"os", "os.putenv"}  # handed to an unknown call, they may be written
+_HANDED = _ENVIRON | {"os", "os.putenv", "posix", "posix.putenv"}  # handed to an unknown call
+_SESSIONS = "#session"  # alias key: the first parameter names of the module's functions
 Pair = tuple[str | None, ast.expr | None]
 UNSEEN: Pair = (None, None)
 
@@ -61,9 +75,16 @@ def import_aliases(module: ast.AST) -> dict[str, str]:
             if dotted is None or names.setdefault(local, dotted) != dotted:
                 bound.add(local)
     loaded = {n.id for n in ast.walk(module) if isinstance(n, ast.Name)} - set(names)
-    for star in stars:
-        for name in loaded - set(dir(builtins)):
-            names[name] = f"?{star}.{name}" if len(stars) > 1 else f"{star}.{name}"
+    for name in loaded - set(dir(builtins)) if stars else ():
+        hits = [f"{star}.{name}" for star in stars]
+        # several stars: the name may be any of them, so the environment one, marked
+        names[name] = (
+            "?" + next((h for h in hits if h in _ENVIRON), hits[-1]) if len(hits) > 1 else hits[0]
+        )
+    funcs = [f for f in ast.walk(module) if isinstance(f, ast.FunctionDef | ast.AsyncFunctionDef)]
+    sessions = {f.args.args[0].arg for f in funcs if f.args.args}
+    if sessions:
+        names[_SESSIONS] = " ".join(sorted(sessions))
     for node in ast.walk(module):
         if isinstance(node, ast.Assign | ast.AnnAssign | ast.NamedExpr) and node.value is not None:
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
@@ -102,7 +123,24 @@ def qualname(node: ast.AST | None, aliases: dict[str, str]) -> str | None:
             break
     if not isinstance(node, ast.Name):
         return None
-    return ".".join([aliases.get(node.id, node.id), *reversed(parts)])
+    # a function's first parameter is the nox session (any name): ``nx.env``, ``sess.run``
+    sessions = aliases.get(_SESSIONS, "").split()
+    head = (
+        "session"
+        if node.id in sessions and node.id not in aliases
+        else aliases.get(node.id, node.id)
+    )
+    return _collapse(".".join([head, *reversed(parts)]))
+
+
+def _collapse(dotted: str) -> str:
+    """``posixpath.os.environ``, ``posix.environ``, ``tempfile._os.environ`` are ``os.environ``:
+    any module that holds the same environment, reached by its own name."""
+    segs = dotted.split(".")
+    for i in range(len(segs) - 1):
+        if segs[i] in _OS_NAMES and segs[i + 1] in ("environ", "environb", "putenv"):
+            return ".".join(["os", *segs[i + 1 :]])
+    return dotted
 
 
 def _getattr(node: ast.AST) -> bool:
@@ -142,6 +180,8 @@ def _env_writes(node: ast.AST, aliases: dict[str, str]) -> list[Pair]:
                 pairs.append((_text(t.slice), node.value))
             elif _environ(t, aliases):
                 pairs += _mapping(node.value, aliases)
+            elif isinstance(t, ast.Subscript) and _tox_store(t.value):
+                pairs.append(UNSEEN)
             elif _reaches(t, aliases):
                 pairs.append(UNSEEN)
         return pairs
@@ -150,6 +190,9 @@ def _env_writes(node: ast.AST, aliases: dict[str, str]) -> list[Pair]:
         return [UNSEEN] if target is not None and _reaches(target, aliases) else []
     if not isinstance(node, ast.Call):
         return []
+    if isinstance(node.func, ast.Attribute) and node.func.attr == "setenv":
+        if not isinstance(node.func.value, ast.Name):  # a fixture result, a context chain: unseen
+            return [UNSEEN]
     name = qualname(node.func, aliases) or ""
     owner, _, verb = name.rpartition(".")
     args = node.args
@@ -172,7 +215,8 @@ def _env_writes(node: ast.AST, aliases: dict[str, str]) -> list[Pair]:
         given += [k.value for k in node.keywords if patch and k.arg == "values"]
         keywords = [(k.arg, k.value) for k in node.keywords if k.arg not in skip]
         return [pair for arg in given for pair in _mapping(arg, aliases)] + keywords
-    if name in _RUNNERS or _EXECS.fullmatch(name):
+    loop = isinstance(node.func, ast.Attribute) and node.func.attr in _LOOP_LAUNCH
+    if name in _RUNNERS or _EXECS.fullmatch(name) or loop:
         return _launch_env(node, name, aliases)
     if name in _READERS or _getattr(node):
         return []
@@ -188,8 +232,62 @@ def environ_escapes(module: ast.AST, aliases: dict[str, str]) -> list[ast.AST]:
     parents = {c: p for p in ast.walk(module) for c in ast.iter_child_nodes(p)}
     plain_aliases = plain(aliases)
     found = (n for n in ast.walk(module) if isinstance(n, ast.Name | ast.Attribute | ast.Call))
-    found = (n for n in found if qualname(n, plain_aliases) in _ENVIRON)
-    return [n for n in found if not _known_use(n, parents, plain_aliases)]
+    return [n for n in found if _escape(n, parents, plain_aliases)]
+
+
+def _escape(n: ast.AST, parents: dict, aliases: dict[str, str]) -> bool:
+    if qualname(n, aliases) in _ENVIRON:
+        return not _known_use(n, parents, aliases)
+    return _dynamic(n, parents, aliases) or _by_value(n, parents, aliases)
+
+
+def _dynamic(n: ast.AST, parents: dict, aliases: dict[str, str]) -> bool:
+    """A route to a guarded module, a launcher or native code the reader does not follow:
+    ``__dict__``, ``vars`` / ``globals`` / ``exec`` / ``eval`` / ``compile``,
+    ``sys.modules[...]`` or ``sys.modules.x``, ``__import__`` / ``import_module`` of a computed
+    or guarded name, ``getattr`` with a computed name on a guarded object, and ``ctypes`` names."""
+    if isinstance(n, ast.Attribute) and n.attr == "__dict__":
+        return True
+    if isinstance(n, ast.Name) and (qualname(n, aliases) or "").split(".")[0] in _NATIVE:
+        return True
+    if isinstance(n, ast.Attribute) and qualname(n, aliases) == "sys.modules":
+        p = parents.get(n)
+        if isinstance(p, ast.Attribute):
+            return True
+        return isinstance(p, ast.Subscript) and p.value is n and _computed_or_guarded(p.slice)
+    if not isinstance(n, ast.Call):
+        return False
+    name = qualname(n.func, aliases) or ""
+    first = n.args[0] if n.args else None
+    if name in _DYNAMIC:
+        return True
+    if name.rsplit(".", 1)[-1] in ("__import__", "import_module"):
+        return first is None or _computed_or_guarded(first)
+    if name == "getattr" and len(n.args) >= 2 and _text(n.args[1]) is None:
+        return (qualname(first, aliases) or "").split(".")[0] in _GUARDED
+    return False
+
+
+def _computed_or_guarded(node: ast.AST) -> bool:
+    text = _text(node)
+    return text is None or text.split(".")[0] in _GUARDED
+
+
+def _tox_store(node: ast.AST) -> bool:
+    """tox / nox configuration stores: ``x.setenv[...]`` and ``conf['set_env'][...]``."""
+    if isinstance(node, ast.Attribute):
+        return node.attr == "setenv"
+    return isinstance(node, ast.Subscript) and _text(node.slice) in ("set_env", "setenv")
+
+
+def _by_value(n: ast.AST, parents: dict, aliases: dict[str, str]) -> bool:
+    """A runner, an exec or a bare guarded ``os`` taken as a value (a partial, a thread target, a
+    list item, a base class, a call argument): it may be called later, so it is unseen."""
+    p = parents.get(n)
+    if (isinstance(p, ast.Call) and p.func is n) or (isinstance(p, ast.Attribute) and p.value is n):
+        return False
+    name = qualname(n, aliases) or ""
+    return name in _RUNNERS or bool(_EXECS.fullmatch(name)) or name in _OS_NAMES
 
 
 def _known_use(n: ast.AST, parents: dict, aliases: dict[str, str]) -> bool:
