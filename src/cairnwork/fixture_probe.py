@@ -25,6 +25,7 @@ from pathlib import Path
 
 from cairnwork.collected_names import CollectedRecord, collected_record
 from cairnwork.runtime_reach import resolve_record
+from cairnwork.runtime_source import attach_imports
 
 PREFIX = "_cairnwork_fixture_record_"
 RECORDER = Path(__file__).with_name("fixture_record.py")
@@ -138,7 +139,8 @@ def finish_record(
     record = probe.read_record(run.returncode, run.timed_out)
     if record is None or checkout is None:
         return record
-    return resolve_record(record, checkout)
+    record = resolve_record(record, checkout)
+    return record if spec.collect_only else attach_imports(record, checkout)
 
 
 def _nonce_pipe(nonce: str) -> int:
