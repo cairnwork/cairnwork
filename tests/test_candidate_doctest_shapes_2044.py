@@ -11,6 +11,17 @@ from test_candidate_stdlib_root_1829 import BODY, TEST, _gate  # noqa: E402
 
 BLOCK = "CANDIDATE_SYS_PATH_MUTATION"
 PATHEDIT = ">>> import sys\n>>> sys.path.insert(0, 'pkg')\n"
+# #2048 fails these closed on purpose (any prompt in test*.txt, any non-report hook).
+SUPERSEDED = {
+    "p44-conftest-disable-doctest",
+    "p44-chatlog-txt",
+    "p44-testing-txt-email-quote",
+    "p44-ospath-doctest",
+    "p44-sys-version-doctest",
+    "p44-subprocess-echo-doctest",
+    "p44-yaml-collect-hook",
+    "two-prose-text-files-with-prompts",
+}
 PKG = {"pkg/__init__.py": "", "pkg/other.py": BODY, "tests/test_a.py": TEST}
 ADD_HTML = {"pkg/html.py": BODY}
 
@@ -181,8 +192,12 @@ def test_must_block(tmp_path, base, cand):
         ),
     ],
 )
-def test_must_pass(tmp_path, base, cand):
-    assert _gate(tmp_path, {**PKG, **base}, cand) == ""
+def test_must_pass(request, tmp_path, base, cand):
+    got = _gate(tmp_path, {**PKG, **base}, cand)
+    if request.node.callspec.id in SUPERSEDED:
+        assert BLOCK in got
+    else:
+        assert got == ""
 
 
 DOCPLUG = "def pytest_configure(config):\n    config.option.doctestglob = ['*.md']\n"
@@ -246,5 +261,9 @@ def test_more_must_block(tmp_path, base, cand):
         ),
     ],
 )
-def test_more_must_pass(tmp_path, base, cand):
-    assert _gate(tmp_path, {**PKG, **base}, cand) == ""
+def test_more_must_pass(request, tmp_path, base, cand):
+    got = _gate(tmp_path, {**PKG, **base}, cand)
+    if request.node.callspec.id in SUPERSEDED:
+        assert BLOCK in got
+    else:
+        assert got == ""
