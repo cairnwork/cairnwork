@@ -173,3 +173,48 @@ def test_the_refusal_text_is_the_same_as_before(tmp_path, monkeypatch):
         "usable record (collect-timeout: timeout, crash, output over the cap or no report), so "
         "Cairnwork cannot tell which tests it adds; rerunning will not change this result"
     )
+
+
+MARK = "HIDDENMARK_7f3a"
+
+
+def _marked(change):
+    """A fake run whose every candidate-controlled field carries the hidden test's marker."""
+    hidden = f"tests/test_{MARK}.py::test_{MARK}"
+    fields = {
+        "forged": (hidden,), "mutated": (f"tests/test_{MARK}.py",), "collected": (hidden,),
+        "collect_errors": (hidden,), "outcomes": {hidden: "passed"}, "collect_skipped": (hidden,),
+        "survivors": Survivors(1, (f"sleep {MARK}", MARK), (MARK,)),
+    }  # fmt: skip
+    keep = {k: v for k, v in fields.items() if k in change}
+    return keep | change
+
+
+@pytest.mark.parametrize(("word", "change"), READER)
+def test_the_hidden_tests_marker_reaches_no_verifier_output(
+    tmp_path, monkeypatch, caplog, word, change
+):
+    log = tmp_path / "bad" / "log"
+    log.parent.mkdir()
+    log.write_text(f"FAILED tests/test_{MARK}.py::test_{MARK} {MARK}\n")
+    bad = fake(log_path=log, **_marked(change))
+    bad.stdout = MARK
+    with caplog.at_level(logging.DEBUG, logger=deferred_collected.LOG.name):
+        err, _ = _run(tmp_path, monkeypatch, bad)
+    seen = [
+        (tmp_path / "collect-reasons.jsonl").read_text(),
+        author_reason(err, True),
+        *(r.getMessage() + repr(r.__dict__.get("reason_word")) for r in caplog.records),
+    ]
+    assert all(MARK not in text for text in seen)
+    assert [r["word"] for r in _lines(tmp_path)] == [word]
+    assert set(_lines(tmp_path)[0]) == {"word", "files"}
+
+
+@pytest.mark.parametrize("bad", [RuntimeError(f"boom {MARK}"), None])
+def test_the_hidden_tests_marker_is_not_in_a_fault_record(tmp_path, monkeypatch, caplog, bad):
+    with caplog.at_level(logging.DEBUG, logger=deferred_collected.LOG.name):
+        err, _ = _run(tmp_path, monkeypatch, bad)
+    assert MARK not in (tmp_path / "collect-reasons.jsonl").read_text()
+    assert MARK not in author_reason(err, True)
+    assert all(MARK not in r.getMessage() for r in caplog.records)
