@@ -235,8 +235,8 @@ REFS = [
     'extra = [["pytest","-p","plugx"]]\n',
     '[env.x]\ncommands = [{replace="ref", of=["env","y","cmds"], extend=true}]\n'
     '[env.y]\ncmds = [["pytest","-p","plugx"]]\n',
-    '[env_run_base]\ncommands = {a = 1}\n',
-    '[env_run_base]\ncommands = 3\n',
+    "[env_run_base]\ncommands = {a = 1}\n",
+    "[env_run_base]\ncommands = 3\n",
     '[env_run_base]\ncommands = [[{replace="ref", of=["extra"]}]]\nextra = ["pytest"]\n',
 ]
 
@@ -247,10 +247,18 @@ def test_tox_toml_refs_and_tables_in_commands_widen(tmp_path: Path, text: str) -
 
 
 CWD_ROOTS = [
-    ("[testenv]\nchangedir =\n    py311: sub\nsetenv = PYTHONPATH=vendor\n", "tox.ini", "sub/vendor"),
+    (
+        "[testenv]\nchangedir =\n    py311: sub\nsetenv = PYTHONPATH=vendor\n",
+        "tox.ini",
+        "sub/vendor",
+    ),
     ("[testenv]\nchangedir = sub\ncommands = python -m pytest\n", "tox.ini", "sub"),
     ("[testenv]\nchangedir = sub\ncommands = coverage run -m pytest\n", "tox.ini", "sub"),
-    ('[env_run_base]\nchange_dir = "sub"\ncommands = [["python","-m","pytest"]]\n', "tox.toml", "sub"),
+    (
+        '[env_run_base]\nchange_dir = "sub"\ncommands = [["python","-m","pytest"]]\n',
+        "tox.toml",
+        "sub",
+    ),
     ("[testenv]\nchangedir = sub\nsetenv = PYTHONPATH=:vendor\n", "tox.ini", "sub"),
     ("[testenv]\nchangedir = sub\nsetenv = PYTHONPATH=vendor:\n", "tox.ini", "sub"),
     ("[testenv]\nchangedir = sub\nsetenv = PYTHONPATH=a::b\n", "tox.ini", "sub"),
@@ -291,7 +299,9 @@ def test_ini_commands_pre_is_read(tmp_path: Path) -> None:
 
 
 def test_ini_commands_post_is_read(tmp_path: Path) -> None:
-    roots = _roots(tmp_path, {"tox.ini": "[testenv]\ncommands_post = pytest -o pythonpath=vendor\n"})
+    roots = _roots(
+        tmp_path, {"tox.ini": "[testenv]\ncommands_post = pytest -o pythonpath=vendor\n"}
+    )
     assert roots.wide or "vendor" in roots.explicit
 
 
