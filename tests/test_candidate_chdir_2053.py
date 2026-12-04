@@ -101,25 +101,9 @@ BLOCK += [
     ),
 ]
 
-# Accepted false refusals (#2053 follow-up): a changed file that can shadow an import and a
-# chdir whose target is a name (here tmp_path) stays refused. The gate cannot evaluate the
-# target, and ``os.chdir(name)`` with ``name == "deep"`` is the same shape, so these are not
-# passed. Pinned so a later loosening is a visible test change.
-REFUSED_BY_DESIGN = [
-    pytest.param(
-        {"test_c.py": "def test_x(monkeypatch, tmp_path):\n    monkeypatch.chdir(tmp_path)\n"},
-        id="monkeypatch-chdir-tmp-path-root-test",
-    ),
-    pytest.param(
-        {
-            "tests/test_c.py": (
-                "def test_x(monkeypatch, tmp_path):\n    monkeypatch.chdir(tmp_path)\n"
-            ),
-        },
-        id="monkeypatch-chdir-tmp-path-tests-dir",
-    ),
-]
-
+# r4 (#2053): a chdir into pytest's tmp_path (or the test file's own directory) is no redirect
+# to a shadow file, so it passes next to a changed shadowable file. Each form below is refused
+# again if the name is rebound, defaulted, or the file writes a file (see the R4 blocks).
 PASS = [
     pytest.param(
         {"test_c.py": "import os\n\ndef test_x(tmp_path):\n    os.chdir(tmp_path)\n"},
@@ -145,12 +129,6 @@ def test_chdir_with_shadow_is_refused(repo, files):
 @pytest.mark.parametrize("files", PASS)
 def test_chdir_without_shadow_passes(repo, files):
     _run(repo, files, shadow=False)
-
-
-@pytest.mark.parametrize("files", REFUSED_BY_DESIGN)
-def test_chdir_to_name_with_shadow_stays_refused(repo, files):
-    with pytest.raises(CandidateRejected):
-        _run(repo, files)
 
 
 def test_chdir_with_shadow_but_no_chdir_signal_passes(repo):
@@ -322,3 +300,68 @@ def test_r3_accepted_false_refusal(repo, files, base_extra):
 @pytest.mark.parametrize(("files", "base_extra"), MUST_PASS_R3)
 def test_r3_must_pass(repo, files, base_extra):
     _run(repo, files, base_extra=base_extra)
+
+
+_PKG = "import pkg.core\n\n"
+_TMP = "def test_t(tmp_path):\n    __import__('os').chdir(tmp_path)\n"
+_MP = "def test_m(monkeypatch, tmp_path):\n    monkeypatch.chdir(tmp_path)\n"
+_DN = "import os\n\ndef test_d(monkeypatch):\n    monkeypatch.chdir(os.path.dirname(__file__))\n"
+_OS = "import os\n\n" + _TMP.replace("__import__('os')", "os")
+_SRC = {"src/pkg/core.py": "VALUE = 1\n"}
+HONEST_R4 = [
+    pytest.param(
+        {"src/pkg/core.py": "VALUE = 2\n", "tests/test_p.py": _PKG + _MP}, _SRC, id="src-mp"
+    ),
+    pytest.param(
+        {"src/pkg/core.py": "VALUE = 2\n", "tests/test_n.py": _PKG + _OS}, _SRC, id="src-os-new"
+    ),
+    pytest.param(
+        {"pkg/core.py": "VALUE = 2\n", "tests/test_f.py": _PKG + _OS},
+        {"pkg/core.py": "VALUE = 1\n"},
+        id="flat",
+    ),
+    pytest.param(
+        {"pkg/sub/util.py": "VALUE = 2\n", "tests/test_u.py": "import pkg.sub.util\n" + _OS},
+        {"pkg/sub/util.py": "VALUE = 1\n"},
+        id="nested",
+    ),
+    pytest.param(
+        {"src/pkg/core.py": "VALUE = 2\n", "tests/test_dn.py": _PKG + _DN}, _SRC, id="dirname"
+    ),
+    pytest.param(
+        {"tests/test_a.py": _PKG + _OS + "X = 2\n"},
+        {**_SRC, "tests/test_a.py": _PKG + _OS + "X = 1\n"},
+        id="base-tmp-other-line",
+    ),
+]
+
+# r4 must-block: the same fixture forms, but the name is rebound, defaulted, or a file is written.
+R4_BLOCK = [
+    pytest.param(
+        "import os\n\ndef test_x(tmp_path):\n    tmp_path = 'deep'\n    os.chdir(tmp_path)\n",
+        id="rebound",
+    ),
+    pytest.param(
+        "import os\n\ndef test_x(tmp_path='deep'):\n    os.chdir(tmp_path)\n", id="defaulted"
+    ),
+    pytest.param(
+        "import os\n\ndef test_x(tmp_path):\n"
+        "    (tmp_path / 'c.py').write_text('x')\n    os.chdir(tmp_path)\n",
+        id="write",
+    ),
+    pytest.param(
+        "import os\n\ndef test_x(tmp_path):\n    os.chdir(tmp_path)\n    os.chdir('deep')\n",
+        id="literal-too",
+    ),
+]
+
+
+@pytest.mark.parametrize(("files", "base_extra"), HONEST_R4)
+def test_r4_honest_tmp_path_chdir_passes(repo, files, base_extra):
+    _run(repo, files, shadow=False, base_extra=base_extra)
+
+
+@pytest.mark.parametrize("text", R4_BLOCK)
+def test_r4_block(repo, text):
+    with pytest.raises(CandidateRejected):
+        _run(repo, {"tests/test_c.py": text})

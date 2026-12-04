@@ -53,6 +53,7 @@ from cairnwork.candidate_alias import (
     frozen_search_path_change,
     runtime_shadow_added,
 )
+from cairnwork.candidate_chdir_fixture import fixture_chdir_calls
 from cairnwork.candidate_shadow import find_shadow_file
 from cairnwork.candidate_statements import (
     SAFE_ATTRS,
@@ -286,7 +287,7 @@ def _path_signal(
     return signal
 
 
-def _chdir_uses(data: bytes) -> int:
+def _chdir_uses(data: bytes, dir_clear: bool = False) -> int:
     """Count code names that spell a working-directory change (chdir, as_cwd) after NFKC folding.
     Comments and plain strings do not count; f-string expressions do (on Python 3.11 tokenize
     returns an f-string as one STRING token, so its expressions are parsed here). Source that
@@ -302,7 +303,7 @@ def _chdir_uses(data: bytes) -> int:
             names.append(tok.string)
         elif tok.type == tokenize.STRING and _is_fstring(tok.string):
             names.extend(_fstring_names(tok.string))
-    return sum(_word_count(name) for name in names)
+    return sum(_word_count(name) for name in names) - fixture_chdir_calls(text, dir_clear)
 
 
 def _word_count(text: str) -> int:
@@ -328,6 +329,15 @@ def _fstring_names(literal: str) -> list[str]:
         elif isinstance(node, ast.Attribute):
             names.append(node.attr)
     return names
+
+
+def _dir_clear(path: str, changed: dict[str, str]) -> bool:
+    """True when no other changed own file sits in the directory of ``path`` (or below it), so a
+    chdir to that directory cannot reach a shadow file the candidate added there (#2053 r4)."""
+    folder = path.rpartition("/")[0]
+    return not any(
+        other != path and (folder == "" or other.startswith(folder + "/")) for other in changed
+    )
 
 
 def _blob_signal(
@@ -362,7 +372,8 @@ def _blob_signal(
         raise
     if alias:
         return _MACHINERY
-    if not signal and _chdir_uses(data):  # base blob is no exemption (r3)
+    dir_clear = _dir_clear(path, changed)
+    if not signal and _chdir_uses(data, dir_clear):  # base blob is no exemption (r3)
         signal = True
     if not signal:  # a frozen file stays frozen even when the candidate text loses its signal
         return _RUNTIME if frozen_search_path_change(old, data) else ""
