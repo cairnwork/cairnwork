@@ -51,9 +51,33 @@ def doctest_enabled(repo, commit: str, tree: dict[str, str]) -> bool:
         return True
 
 
+def _symlinks(repo, commit: str) -> set[str]:
+    raw = read_git_bytes(repo, "ls-tree", "-r", "-z", commit)
+    links = set()
+    for item in raw.split(b"\0"):
+        if item.startswith(b"120000 "):
+            links.add(item.split(b"\t", 1)[1].decode("utf-8", "surrogateescape"))
+    return links
+
+
+def _is_pytest_input(path: str) -> bool:
+    leaf = path.rsplit("/", 1)[-1].casefold()
+    return (
+        leaf in _CONFIGS
+        or leaf in _ENTRY_POINT_FILES
+        or leaf in ("conftest.py", "entry_points.txt")
+        or fnmatch.fnmatchcase(leaf, _TEXT_GLOB)
+    )
+
+
 def _doctest_enabled(repo, commit: str, tree: dict[str, str]) -> bool:
+    links = _symlinks(repo, commit)  # the gate reads link text, not the target: fail closed
+    if any(_is_pytest_input(path) for path in links):
+        return True
     for path in sorted(tree):
         leaf = path.rsplit("/", 1)[-1].casefold()
+        if leaf == "entry_points.txt" and b"pytest11" in _blob(repo, commit, path).lower():
+            return True  # egg-info / dist-info metadata that python -m pytest loads
         if fnmatch.fnmatchcase(leaf, _TEXT_GLOB) and _text_may_run(_blob(repo, commit, path)):
             return True
         if leaf in _ENTRY_POINT_FILES and b"pytest11" in _blob(repo, commit, path).lower():
@@ -72,7 +96,7 @@ def _doctest_enabled(repo, commit: str, tree: dict[str, str]) -> bool:
             return True
         for name in found:
             files = _plugin_files(tree, name)
-            if not files:
+            if not files or links.intersection(files):
                 return True  # installed or computed plugin: its source cannot be inspected
             pending.extend(files)
     return False
@@ -163,19 +187,43 @@ def _unsafe_shape(tree: ast.Module) -> bool:
             if any(isinstance(n, ast.Name) and n.id == "pytest_plugins" for n in ast.walk(node)):
                 return True
         elif isinstance(node, ast.Attribute) and node.attr in ("option", "__dict__"):
-            parent = parents.get(id(node))
-            if not (
-                node.attr == "option"
-                and isinstance(parent, ast.Attribute)
-                and isinstance(parent.ctx, ast.Load)
-                and not isinstance(parents.get(id(parent)), ast.Call)
-                and parent.attr != "__dict__"
-            ):
+            if node.attr != "option" or not _plain_option_read(node, parents):
                 return True
+        elif _binds_hook_name(node):
+            return True
         elif isinstance(node, ast.Constant) and node.value in ("option", "pytest_plugins"):
             if not isinstance(parents.get(id(node)), (ast.Expr, ast.Attribute)):
                 return True  # getattr(config, "option"), globals()["pytest_plugins"], ...
     return False
+
+
+def _plain_option_read(node: ast.Attribute, parents: dict) -> bool:
+    """``config.option.name`` read as a value: no private name, no bound method, no alias."""
+    attr = parents.get(id(node))
+    if not (isinstance(attr, ast.Attribute) and isinstance(attr.ctx, ast.Load)):
+        return False
+    if attr.attr.startswith("_"):
+        return False
+    outer = parents.get(id(attr))
+    if isinstance(outer, ast.Call) and outer.func is attr:
+        return False
+    return not isinstance(
+        outer, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.NamedExpr, ast.Attribute, ast.Starred)
+    )
+
+
+def _binds_hook_name(node: ast.AST) -> bool:
+    """A pytest_* name that conftest gets from anywhere but its own ``def``: imports (named or
+    star), aliases, or assignments of a value another module defines."""
+    if isinstance(node, ast.ImportFrom):
+        return any(a.name == "*" or a.name.startswith("pytest_") for a in node.names) or any(
+            (a.asname or "").startswith("pytest_") for a in node.names
+        )
+    if isinstance(node, ast.Import):
+        return any((a.asname or "").startswith("pytest_") for a in node.names)
+    if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+        return node.id.startswith("pytest_") and node.id != "pytest_plugins"
+    return isinstance(node, ast.ClassDef) and node.name.startswith("pytest_")
 
 
 def _loaded_plugins(node: ast.AST) -> list[str] | None:
