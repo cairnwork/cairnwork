@@ -90,9 +90,16 @@ def test_plugin_names(tmp_path: Path, opts: str) -> None:
     assert _roots(tmp_path, files).plugins == {"plugx"}
 
 
+LEGACY = '[tool.tox]\nlegacy_tox_ini = """\n[testenv]\n{}\n"""\n'
 ENV = [
+    {"tox.toml": '[env_run_base]\nset_env = { PYTHONPATH = "vendor" }\n'},
+    {"tox.ini": "[testenv]\nsetenv =\n    PYTHONPATH = {toxinidir}/vendor\n"},
+    {"pyproject.toml": '[tool.tox.env_run_base]\nset_env = { PYTHONPATH = "vendor" }\n'},
     {"pytest.ini": "[pytest]\npythonpath = alias\n", "vendor/a": "", "alias": ("link", "vendor")},
     {"pytest.ini": "[pytest]\npythonpath = Vendor\n"},
+    {"tox.ini": "[testenv]\nsetenv =\n    py311: PYTHONPATH = vendor\n"},
+    {"pyproject.toml": LEGACY.format("setenv = PYTHONPATH=vendor")},
+    {"tox.toml": '[env_base.x]\nset_env = { PYTHONPATH = "vendor" }\n'},
 ]
 
 
@@ -144,6 +151,11 @@ def test_override_key_is_pythonpath_only(tmp_path: Path) -> None:
     assert roots.wide and "vendor" not in roots.explicit
 
 
+def test_python_m_pytest_plugin_is_read(tmp_path: Path) -> None:
+    roots = _roots(tmp_path, {"tox.ini": "[testenv]\ncommands = python -mpytest -p plugx\n"})
+    assert roots.plugins == {"plugx"}
+
+
 SETUP = "[tool:pytest]\npythonpath = b\n"
 PICK = [
     ({"vendor/pytest.ini": "[pytest]\npythonpath = .\naddopts = -c x\n"}, set()),
@@ -151,6 +163,7 @@ PICK = [
     ({"pyproject.toml": "", "tox.ini": "[tox]\n", "setup.cfg": SETUP}, {"b"}),
     ({"tests/pytest.ini": "[pytest]\npythonpath = lib\n", "tests/test_a.py": ""}, {"tests/lib"}),
     ({"pytest.ini": "[pytest]\naddopts = -k @smoke -ra -p no:cacheprovider\n"}, set()),
+    ({"tox.ini": "[testenv]\ncommands =\n    cp -pr data build\n    pytest -q -W error\n"}, set()),
     ({"pytest.ini": "[pytest]\ntestpaths = tests\nmarkers =\n    slow: slow tests\n"}, set()),
     ({"pyproject.toml": '[tool.pytest.ini_options]\naddopts = ["-x", "--tb=short"]\n'}, set()),
 ]
