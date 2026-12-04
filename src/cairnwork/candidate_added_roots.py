@@ -20,10 +20,11 @@ from cairnwork.gitcmd import GitCommandError
 _TEST_LEAF = re.compile(r"(test_.*|.*_test|conftest)\.py")
 _ARGFILE = re.compile(r"(?:^|[\s=:{'\"\[,])@([^\s'\"{}\],]+)")
 _NOARG = frozenset("qvsxlhV")
-_PATH_KEYS = frozenset({"pythonpath", "python_paths"})
-_WIDE_OPTS = ("--config-file", "--rootdir", "--override-ini", "--doctest-modules")
+_PATH_KEYS = frozenset({"pythonpath"})
+_WIDE_OPTS = ("--config-file", "--rootdir", "--override-ini", "--doctest-modules", "--import-mode")
 _TOX_FILES = ("tox.ini", "setup.cfg", "tox.toml", "pyproject.toml")
-_TOX_KEYS = re.compile(r"set_?env|commands|legacy_tox_ini")
+_TOX_KEYS = re.compile(r"set_?env|commands|legacy_tox_ini", re.I)
+_OWN_RULES = re.compile(r"python_files|import[-_]mode", re.I)
 _ERRORS = (GitCommandError, UnicodeError, ValueError, TypeError, AttributeError, KeyError)
 
 
@@ -61,17 +62,21 @@ def import_roots(
     test_commit: str | None = None,
     import_paths: Iterable[str] = (),
 ) -> ImportRoots:
-    """Import roots of ``commit``; with ``test_commit``, its configs and test / conftest sources
-    are read too and the results are joined. ``import_paths`` are the verifier's own roots, after
-    the config roots; one outside the repository holds no candidate file and is left out."""
+    """Import roots of ``commit`` (plus ``test_commit``'s configs and test / conftest sources).
+    A candidate-content read error widens; a bad commit or repo raises ``GitCommandError`` and
+    non-str ``import_paths`` ``TypeError``. ``import_paths`` are the verifier's own roots (outside
+    the repository: left out), placed after the config roots."""
     accs = [_collect(repo, c) for c in (commit, test_commit) if c is not None]
     given = [r for r in map(_inside, import_paths) if r is not None]
     ordered = list(dict.fromkeys([*(r for acc in accs for r in acc.roots), *given]))
     reasons = [why for acc in accs for why in acc.reasons]
     explicit = frozenset(ordered)
-    try:
-        explicit = with_symlink_aliases(repo, commit, explicit)
-    except (ValueError, GitCommandError):
+    try:  # each tree resolves its own roots; the verifier's roots are those of ``commit``
+        links = [(a.commit, a.roots) for a in accs] + [(commit, given)]
+        explicit = frozenset().union(
+            *(with_symlink_aliases(repo, c, frozenset(r)) for c, r in links)
+        )
+    except (UnicodeError, ValueError, GitCommandError):
         reasons.append("a symlink on a root cannot be resolved")
     return ImportRoots(
         explicit=explicit,
@@ -93,7 +98,6 @@ def _inside(path: str) -> str | None:
 def _collect(repo: Path, commit: str) -> _Acc:
     """Reads the pytest configs pytest really picks (shared helper); a root tox config widens."""
     acc = _Acc(repo, _tree_paths(repo, commit), commit)
-    names = {_fold(path): path for path in acc.tree}
     for path in acc.tree:
         if path.endswith(".pth") or path.rpartition("/")[2] in _STARTUP:
             acc.widen(f"startup file {path}")
@@ -101,15 +105,18 @@ def _collect(repo: Path, commit: str) -> _Acc:
     acc.reasons += reasons
     for cfg in configs:
         try:
-            if "python_files" in acc.text(cfg.path):
-                acc.widen(f"config {cfg.path} picks test files by its own pattern")
+            if _OWN_RULES.search(acc.text(cfg.path)):
+                acc.widen(f"config {cfg.path} picks test files or import mode by its own rule")
             _paths(acc, cfg.here, cfg.pythonpath)
             _opts(acc, cfg.here, cfg.addopts)
         except _ERRORS:
             acc.widen(f"config {cfg.path} cannot be read")
-    for leaf in _TOX_FILES:  # read by the stacked tox step; until then any env or command widens
-        if (path := names.get(leaf)) is not None and _TOX_KEYS.search(acc.text(path)):
-            acc.widen(f"tox config {path} is not read yet")
+    try:  # read by the stacked tox step; until then any env or command widens
+        for path in acc.tree:
+            if _fold(path.rpartition("/")[2]) in _TOX_FILES and _TOX_KEYS.search(acc.text(path)):
+                acc.widen(f"tox config {path} is not read yet")
+    except _ERRORS:
+        acc.widen("a tox config cannot be read")
     return acc
 
 
@@ -134,11 +141,15 @@ def _opts(acc: _Acc, here: str, items: Iterable[str]) -> None:
         _tokens(acc, here, tokens)
 
 
-def _argfile(acc: _Acc, here: str, name: str) -> None:
+def _argfile(acc: _Acc, here: str, name: str, depth: int = 0) -> None:
     """Any argument file in the tree widens (it is read on every run); its lines are followed, and
     the name is looked up without case, as macOS volumes do."""
+    if depth > 8:
+        return acc.widen("argument files nest too deep")
     names = {_fold(path): path for path in acc.tree}
     for cand in {posixpath.normpath(posixpath.join(here, name)), posixpath.normpath(name)}:
+        if _inside(cand) is None:
+            acc.widen(f"argument file {name!r} leaves the repository")
         path = names.get(_fold(cand))
         if path is not None and path not in acc.seen:
             acc.seen.add(path)
@@ -146,7 +157,7 @@ def _argfile(acc: _Acc, here: str, name: str) -> None:
             lines = [ln.strip() for ln in acc.text(path).splitlines() if ln.strip()]
             for line in lines:
                 if line.startswith("@"):
-                    _argfile(acc, here, line[1:])
+                    _argfile(acc, here, line[1:], depth + 1)
             _tokens(acc, here, lines)
 
 
