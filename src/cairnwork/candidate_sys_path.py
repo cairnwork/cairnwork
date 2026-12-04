@@ -40,8 +40,10 @@ Write-side residuals (#1178): subprocess/shell/archive writes, ``open`` reached 
 from __future__ import annotations
 
 import ast
+import io
 import re
 import subprocess
+import tokenize
 import unicodedata
 from collections.abc import Iterable
 from pathlib import Path
@@ -283,10 +285,24 @@ def _path_signal(
     return signal
 
 
-def _has_chdir(data: bytes) -> bool:
-    """True when the source names chdir, also after NFKC folding of its identifiers."""
-    folded = unicodedata.normalize("NFKC", data.decode("utf-8", "replace"))
-    return _CHDIR_WORD in data or _CHDIR_WORD in folded.encode()
+def _chdir_uses(data: bytes) -> int:
+    """Count code names that spell chdir after NFKC folding; comments and strings do not count.
+    Source that does not tokenize falls back to counting the raw word (fail closed)."""
+    text = data.decode("utf-8", "replace")
+    try:
+        names = [
+            t.string
+            for t in tokenize.generate_tokens(io.StringIO(text).readline)
+            if t.type == tokenize.NAME
+        ]
+    except (tokenize.TokenError, SyntaxError, IndentationError):
+        return text.count("chdir") + unicodedata.normalize("NFKC", text).count("chdir")
+    return sum(_CHDIR_WORD.decode() in unicodedata.normalize("NFKC", n) for n in names)
+
+
+def _chdir_added(old: bytes | None, data: bytes) -> bool:
+    """True when the candidate uses chdir more often than the base blob (a new file: any use)."""
+    return _chdir_uses(data) > (0 if old is None else _chdir_uses(old))
 
 
 def _blob_signal(
@@ -321,7 +337,7 @@ def _blob_signal(
         raise
     if alias:
         return _MACHINERY
-    if not signal and _has_chdir(data):
+    if not signal and _chdir_added(old, data):
         signal = True
     if not signal:  # a frozen file stays frozen even when the candidate text loses its signal
         return _RUNTIME if frozen_search_path_change(old, data) else ""

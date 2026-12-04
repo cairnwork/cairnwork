@@ -11,8 +11,8 @@ from cairnwork.workspace import CandidateRejected
 BASE = {"deep/calc.py": "VALUE = 1\n", "tests/test_calc.py": "import calc\n"}
 
 
-def _run(repo, files, shadow=True):
-    commit_change(repo, BASE)
+def _run(repo, files, shadow=True, base_extra=None):
+    commit_change(repo, {**BASE, **(base_extra or {})})
     base = git(repo, "rev-parse", "HEAD")
     changes = dict(files)
     if shadow:
@@ -155,3 +155,47 @@ def test_chdir_to_name_with_shadow_stays_refused(repo, files):
 
 def test_chdir_with_shadow_but_no_chdir_signal_passes(repo):
     _run(repo, {"tests/test_c.py": "def test_x(tmp_path):\n    assert tmp_path\n"})
+
+
+# r2 (Codex r1): only code names count, and only a chdir the candidate adds over the base.
+_HAS_CHDIR = "import os\n\ndef test_x():\n    os.chdir('shadow')\n    return 1\n"
+NOT_ADDED = [
+    pytest.param(
+        {"tests/test_c.py": "# os.chdir('shadow') is not used here\ndef test_x():\n    pass\n"},
+        None,
+        id="comment-mentions-chdir",
+    ),
+    pytest.param(
+        {"tests/test_c.py": 'def test_x():\n    """Never calls os.chdir."""\n'},
+        None,
+        id="docstring-mentions-chdir",
+    ),
+    pytest.param(
+        {"tests/test_c.py": _HAS_CHDIR.replace("return 1", "return 2")},
+        {"tests/test_c.py": _HAS_CHDIR},
+        id="base-already-chdir-other-line-edited",
+    ),
+]
+STILL_ADDED = [
+    pytest.param(
+        {"tests/test_c.py": _HAS_CHDIR + "    os.chdir('shadow')\n"},
+        {"tests/test_c.py": _HAS_CHDIR},
+        id="second-chdir-added-over-base",
+    ),
+    pytest.param(
+        {"tests/test_c.py": _HAS_CHDIR.replace("os.chdir", "os.\uff43hdir")},
+        {"tests/test_c.py": "import os\n\ndef test_x():\n    return 1\n"},
+        id="fullwidth-chdir-added-over-base",
+    ),
+]
+
+
+@pytest.mark.parametrize(("files", "base_extra"), NOT_ADDED)
+def test_chdir_not_added_by_candidate_passes(repo, files, base_extra):
+    _run(repo, files, base_extra=base_extra)
+
+
+@pytest.mark.parametrize(("files", "base_extra"), STILL_ADDED)
+def test_chdir_added_over_base_is_refused(repo, files, base_extra):
+    with pytest.raises(CandidateRejected):
+        _run(repo, files, base_extra=base_extra)
