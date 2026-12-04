@@ -8,6 +8,8 @@ second name the change set never lists: the candidate edits ``pkg/impl.py`` and 
     Resolve both trees the way the file system does and walk them together by visible name. A
     visible module name that is standard-library-named (or lies in a package so named) and passes
     through a symlink in either tree must reach the same blob in both, or the change is reported.
+    Code a name reached before and reaches no more (a deleted link, target or member) is a
+    difference too.
 
 "Before" is the candidate tree with the candidate's own entries put back, so only its own change
 can differ. The walk keeps one state per pair of real directories, so a link to a parent directory
@@ -21,15 +23,18 @@ a submodule is a directory whose content this tree does not hold.
 A link that cannot be followed is reported: always when its target is not text or names an entry
 that has a case twin (hosts disagree on which one it is), and for an absolute target or one that
 leaves the repository when its own name is standard-library-named or the candidate changed where
-it stops or the path still to go. The caller decides whether a report refuses. Not judged here:
-an unchanged link out of the repository that comes back in by naming the checkout directory, an
-edit that reaches a package member through no symlink, a submodule's content, a file the hidden
-tests add."""
+it stops or the path still to go. Each report carries ``where``: the real directory of the
+candidate tree the name is an import in, so the caller can judge it there as it judges a direct
+add; None when that is not known or the report is not about a module file or package marker. The
+caller decides whether a report refuses. Not judged here: an unchanged link out of the repository
+that comes back in by naming the checkout directory, an edit that reaches a package member through
+no symlink, a submodule's content, a file the hidden tests add."""
 
 from __future__ import annotations
 
 import unicodedata
 from collections.abc import Iterable
+from typing import Any
 
 from cairnwork.candidate_symlink_roots import _read_targets
 from cairnwork.git_read_cap import read_git_bytes
@@ -43,9 +48,20 @@ _MAX_STATES = 100_000  # pairs of real directories the walk may visit
 _NONE = ("none", "")
 _OUTSIDE = "outside the repository"
 UNREADABLE = "the candidate tree's symlinks cannot be read"
+_CHANGED = (
+    "{!r}: named like a standard-library module, and through a symlink it now loads a file the "
+    "candidate changed or chose"
+)
+_REMOVED = (
+    "{!r}: named like a standard-library module, and through a symlink it loaded code that the "
+    "candidate removed"
+)
 
-# before directory (None: absent), after directory, inside a stdlib-named package, through a link
-_State = tuple[str | None, str, bool, bool]
+_Hit = tuple[str, Any]  # "none" | "file" | "dir" | "bad", then the blob id, real path or why
+_Found = tuple[str, str, str | None]  # visible path, reason, where (real import directory)
+# before directory (None: absent), after directory, inside a stdlib-named package, through a link,
+# and the after directory the walk stepped from when the name it stepped by is stdlib-named
+_State = tuple[str | None, str, bool, bool, str | None]
 
 
 class _Unresolved(Exception):
@@ -79,14 +95,14 @@ class _Tree:
             for kid in sorted(kids):
                 self.folds.setdefault(directory, {}).setdefault(_fold(kid), []).append(kid)
 
-    def reach(self, start: str, name: str) -> tuple[tuple, bool]:
+    def reach(self, start: str, name: str) -> tuple[_Hit, bool]:
         """What ``start/name`` is after every link is followed, and whether one was."""
         try:
             return self._follow(start.split("/") if start else [], [name])
         except _Unresolved as exc:
             return ("bad", exc.args), True
 
-    def _follow(self, out: list[str], pending: list[str]) -> tuple[tuple, bool]:
+    def _follow(self, out: list[str], pending: list[str]) -> tuple[_Hit, bool]:
         hops = 0
         seen: set[tuple[str, tuple[str, ...]]] = set()
         while pending:
@@ -158,47 +174,71 @@ def _marked(tree: _Tree, directory: str | None) -> bool:
     return tree.marks[directory]
 
 
-def _walk(before: _Tree, after: _Tree, names: frozenset[str]) -> list[str]:
-    found: list[str] = []
-    start: _State = ("", "", False, False)
+def _visit(
+    before: _Tree, after: _Tree, names: frozenset[str], state: _State, name: str, visible: str
+) -> tuple[_Found | None, _State | None]:
+    """The report and the next directory state, if any, for one visible name of a state."""
+    b_dir, a_dir, member, linked, up = state
+    folded = _fold(name)
+    stem = folded.split(".")[0]
+    a_hit, a_link = after.reach(a_dir, name)
+    b_hit, b_link = before.reach(b_dir, name) if b_dir is not None else (_NONE, False)
+    via = linked or a_link or b_link
+    relevant = member or stem in names
+    loadable = folded.endswith(_SUFFIXES)
+    if a_hit[0] == "bad":
+        if relevant or b_hit != a_hit or a_hit[1][1] != _OUTSIDE:
+            why = f"{visible!r}: a symlink that cannot be resolved inside the tree"
+            return (visible, why, None), None
+    elif a_hit[0] == "file":
+        if via and relevant and loadable and b_hit != a_hit:
+            where = a_dir if stem in names else up if stem == "__init__" else None
+            return (visible, _CHANGED.format(visible), where), None
+    elif a_hit[0] == "dir":
+        b_next = b_hit[1] if b_hit[0] == "dir" else None
+        marked = _marked(after, a_hit[1]) or _marked(before, b_next)
+        named = folded in names
+        return None, (b_next, a_hit[1], member or (named and marked), via, a_dir if named else None)
+    elif b_hit[0] == "file":  # gone: a name that reached a file before reaches nothing now
+        if via and relevant and loadable:
+            return (visible, _REMOVED.format(visible), None), None
+    elif b_hit[0] == "dir":  # gone: a package, or a sub-package of one, reached through a link
+        if via and (member or (folded in names and _marked(before, b_hit[1]))):
+            return (visible, _REMOVED.format(visible), None), None
+    return None, None
+
+
+def _walk(before: _Tree, after: _Tree, names: frozenset[str]) -> list[_Found]:
+    found: list[_Found] = []
+    start: _State = ("", "", False, False, None)
     seen = {start}
     todo = [(start, "")]
     while todo:
-        (b_dir, a_dir, member, linked), shown = todo.pop()
-        for name in sorted(after.kids.get(a_dir, ())):
+        state, shown = todo.pop()
+        kids = set(after.kids.get(state[1], ()))
+        if state[0] is not None:  # a name only the before tree holds is a name that vanished
+            kids |= before.kids.get(state[0], set())
+        for name in sorted(kids):
             visible = f"{shown}/{name}" if shown else name
-            folded = _fold(name)
-            a_hit, a_link = after.reach(a_dir, name)
-            b_hit, b_link = before.reach(b_dir, name) if b_dir is not None else (_NONE, False)
-            via = linked or a_link or b_link
-            relevant = member or folded.split(".")[0] in names
-            if a_hit[0] == "bad":
-                if relevant or b_hit != a_hit or a_hit[1][1] != _OUTSIDE:
-                    found.append(f"{visible!r}: a symlink that cannot be resolved inside the tree")
-            elif a_hit[0] == "file":
-                if via and relevant and folded.endswith(_SUFFIXES) and b_hit != a_hit:
-                    found.append(
-                        f"{visible!r}: named like a standard-library module, and through a "
-                        "symlink it now loads a file the candidate changed or chose"
-                    )
-            elif a_hit[0] == "dir":
-                b_next = b_hit[1] if b_hit[0] == "dir" else None
-                marked = _marked(after, a_hit[1]) or _marked(before, b_next)
-                state: _State = (b_next, a_hit[1], member or (folded in names and marked), via)
-                if state not in seen:
-                    if len(seen) >= _MAX_STATES:
-                        raise ValueError("too many directories to walk")
-                    seen.add(state)
-                    todo.append((state, visible))
+            report, step = _visit(before, after, names, state, name, visible)
+            if report is not None:
+                found.append(report)
+            if step is not None and step not in seen:
+                if len(seen) >= _MAX_STATES:
+                    raise ValueError("too many directories to walk")
+                seen.add(step)
+                todo.append((step, visible))
     return found
 
 
 def stdlib_alias_changes(
     repo, candidate: str, entries: Iterable, own: set[str], names: frozenset[str]
-) -> list[str]:
-    """Reasons, one per visible standard-library-named module that a symlink makes the candidate's
-    own change reach; empty when there is none. An unreadable tree is one reason (``UNREADABLE``).
-    ``names`` are the case-folded module names to protect."""
+) -> list[_Found]:
+    """(visible path, reason, where): one per visible standard-library-named module that a symlink
+    makes the candidate's own change reach or remove; empty when there is none. ``where`` is the
+    real directory of the candidate tree the name is an import in, None when unknown or when the
+    report is not about a module file or package marker. An unreadable tree is one report
+    (``UNREADABLE``). ``names`` are the case-folded module names to protect."""
     try:
         after = _entries(repo, candidate)
         before = dict(after)
@@ -214,5 +254,13 @@ def stdlib_alias_changes(
             return []
         targets = _read_targets(repo, links)
         return _walk(_Tree(before, targets), _Tree(after, targets), names)
-    except (GitCommandError, OSError, ValueError, UnicodeError, MemoryError, RecursionError):
-        return [UNREADABLE]
+    except (
+        GitCommandError,
+        OSError,
+        ValueError,
+        UnicodeError,
+        MemoryError,
+        RecursionError,
+        LookupError,
+    ):
+        return [("", UNREADABLE, None)]

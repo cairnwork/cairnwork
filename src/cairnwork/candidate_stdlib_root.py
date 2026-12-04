@@ -1,31 +1,33 @@
 """Refuse new standard-library-named files where they can become top-level imports (#1829).
 
 The path gate (candidate_sys_path.py) looks for a shadow module only when a changed file carries a
-path or import-machinery signal. A candidate that adds a file named like a standard-library module
-(``json.py``, a ``json/__init__.py`` package, a compiled ``json.so``) in a directory the base
-already makes a search root has no such signal, yet at run time the added file wins over the real
-module. This check does not need a signal: it judges the added name and the directory alone.
+path or import-machinery signal. A file named like a standard-library module (``json.py``, a
+``json/__init__.py`` package, a compiled ``json.so``) added in a directory the base already makes a
+search root has no such signal, yet it wins over the real module. This check judges the added name
+and the directory alone.
 
 A newly added name (including a compiled ``__pycache__`` form) that equals a standard-library
 module or a pytest-family name is refused unless the directory is provably not a search root: it
-holds an ``__init__.py`` in the
-candidate tree, it is not named by a ``pythonpath`` setting, and no ``.pth`` / ``sitecustomize`` /
-``usercustomize`` file or Python source with a path signal exists in the tree (a word in a comment
-is no signal, #1948). An added package member is also refused when source that can resolve it as a
-top-level import imports its name bare, when pytest collection can execute unscanned source formats,
-or when a Python launch may put the member on the child's import path. A standard-library-named
-module the change reaches only through a symlink is judged the same way
-(candidate_stdlib_alias.py, #2049).
+holds an ``__init__.py`` in the candidate tree, it is not named by a ``pythonpath`` setting, and
+no ``.pth`` / ``sitecustomize`` / ``usercustomize`` file or Python source with a path signal exists
+in the tree (a word in a comment is no signal, #1948). An added package member is also refused when
+source that can resolve it as a top-level import imports its name bare, when pytest collection can
+execute unscanned source formats, or when a Python launch may put the member on the child's import
+path. A standard-library-named module the change reaches or removes only through a symlink
+(candidate_stdlib_alias.py, #2049): under a launcher or a loose tree any reported change refuses;
+with neither, a reported standard-library-named module file or package marker refuses when its real
+directory may be a root by the same test as a direct add (the root, ``src`` and ``pythonpath``
+tests also on the directory as the visible path spells it); other reports (a member of a
+standard-library-named package, a link that cannot be followed, removed code) need a launcher or
+a loose tree.
 The repository root (depth 0) and any directory without ``__init__.py`` always count as possible
-roots, because a test file, a ``conftest.py`` or ``python -m`` from it each make it one. A
-configuration file that cannot be read, is over the read cap, is not UTF-8 or does not parse counts
-as "may name any directory" (only more refusals).
-Residuals (#1829), left to a run-time module-origin check: a directory with ``__init__.py`` that
-the verifier command or the environment outside the repository (``PYTHONPATH``, ``--import-mode``)
-makes a root; names outside the fixed list below.
-Accepted false refusals: a bare directory that is never a root (documentation or example
-directories, a namespace-package layout) and a directory a ``.pth`` file adds after the standard
-library, which cannot shadow a standard-library name.
+roots (a test file, a ``conftest.py`` or ``python -m`` from it makes it one). A configuration file
+that cannot be read, is over the read cap, is not UTF-8 or does not parse counts as "may name any
+directory". Residuals (#1829), left to a run-time module-origin check: a directory with
+``__init__.py`` that the verifier command or the environment outside the repository
+(``PYTHONPATH``, ``--import-mode``) makes a root; names outside the fixed list below. Accepted
+false refusals: a bare directory that is never a root (documentation or example directories, a
+namespace-package layout) and a directory a ``.pth`` file adds after the standard library.
 """
 
 from __future__ import annotations
@@ -36,6 +38,7 @@ import re
 import tomllib
 import unicodedata
 from collections.abc import Iterable
+from typing import Any
 
 from cairnwork.candidate_path_write import writes_import_path
 from cairnwork.candidate_shadow import _ALWAYS_SHADOW, _read_source_blobs, _source_batches
@@ -99,6 +102,9 @@ _CONFIGS = frozenset({n for n, _, _ in _CANDIDATES})
 _OVERRIDE = re.compile(r"(^|\s)(-o|--override-ini)|pythonpath|python_paths", re.IGNORECASE)
 _PATH_KEYS = frozenset({"pythonpath", "python_paths"})
 _STARTUP = frozenset({"sitecustomize.py", "usercustomize.py"})
+# a config the gate cannot read may name any directory
+_CONFIG_ERRORS = (GitCommandError, UnicodeError, ValueError, configparser.Error)
+_CONFIG_ERRORS += (tomllib.TOMLDecodeError, TypeError, AttributeError)
 
 
 def refuse_stdlib_named_adds(
@@ -162,12 +168,7 @@ def refuse_stdlib_named_adds(
             )
     for path, directory in named:
         if (
-            directory == ""
-            or _fold(directory) == "src"
-            or loose
-            or _fold(directory) in (roots or ())
-            or "/__pycache__/" in f"/{path.casefold()}/"
-            or (posixpath.join(directory, "__init__.py") not in tree)
+            _may_be_root(path, directory, loose, roots, tree)
             or (
                 any(e.path == path and e.change_type == "ADD" for e in entries)
                 and (launcher or _name_is_imported(path, imported, tree))
@@ -179,8 +180,34 @@ def refuse_stdlib_named_adds(
                 f"{path!r}: adds a file named like a standard-library module where it can be an "
                 "import root, so it could replace the real module at run time",
             )
-    if moved and (loose or launcher):
-        raise CandidateRejected("CANDIDATE_SYS_PATH_MUTATION", moved[0])
+    _refuse_moved(moved, loose, launcher, roots, tree)
+
+
+def _refuse_moved(
+    moved: list, loose: bool, launcher: bool, roots: Any, tree: dict[str, str]
+) -> None:
+    """Judge ``stdlib_alias_changes`` (#2049): a launcher or a loose tree refuses each report."""
+    for visible, reason, where in moved:
+        shown = _import_dir(visible)
+        refused = loose or launcher
+        if not refused and shown is not None and where is not None:
+            refused = _may_be_root(visible, where, loose, roots, tree) or any(
+                _fold(shown) == r for r in ("", "src", *(roots or ()))
+            )
+        if refused:
+            raise CandidateRejected("CANDIDATE_SYS_PATH_MUTATION", reason)
+
+
+def _may_be_root(path: str, directory: str, loose: bool, roots: Any, tree: dict[str, str]) -> bool:
+    """Whether a standard-library-named ``path`` in ``directory`` may be in a search root."""
+    return (
+        directory == ""
+        or _fold(directory) == "src"
+        or loose
+        or _fold(directory) in (roots or ())
+        or "/__pycache__/" in f"/{path.casefold()}/"
+        or posixpath.join(directory, "__init__.py") not in tree
+    )
 
 
 def _name_is_imported(path: str, imported: dict[str, set[str]], tree: dict[str, str]) -> bool:
@@ -271,15 +298,7 @@ def _pythonpath_dirs(repo, commit: str, tree: dict[str, str]) -> frozenset[str] 
         try:
             text = read_git_bytes(repo, "cat-file", "blob", f"{commit}:{path}").decode("utf-8")
             values = _toml_values(text) if leaf.endswith(".toml") else _ini_values(text)
-        except (
-            GitCommandError,
-            UnicodeError,
-            ValueError,
-            configparser.Error,
-            tomllib.TOMLDecodeError,
-            TypeError,
-            AttributeError,
-        ):
+        except _CONFIG_ERRORS:
             return None
         base = path.rpartition("/")[0]
         found.update(posixpath.normpath(posixpath.join(base, v)) if v else base for v in values)
@@ -298,15 +317,7 @@ def _previous_pythonpath_dirs(repo, entries: Iterable) -> frozenset[str] | None:
         try:
             text = read_git_bytes(repo, "cat-file", "blob", entry.before_oid).decode("utf-8")
             values = _toml_values(text) if leaf.endswith(".toml") else _ini_values(text)
-        except (
-            GitCommandError,
-            UnicodeError,
-            ValueError,
-            configparser.Error,
-            tomllib.TOMLDecodeError,
-            TypeError,
-            AttributeError,
-        ):
+        except _CONFIG_ERRORS:
             return None
         base = entry.path.rpartition("/")[0]
         found.update(

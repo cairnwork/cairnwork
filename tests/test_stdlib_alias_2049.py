@@ -1,8 +1,9 @@
 """#2049: a stdlib-named module that a symlink makes the candidate's change reach.
 
 Must-block under a launcher (doctest, a subprocess with a variable command, or a loose tree);
-without a launcher the verdict equals main, which does not judge these shapes. The passing
-shapes are in test_stdlib_alias_2049_pass.py."""
+without a launcher the verdict equals main, except the ROOTED shapes, judged in their directory
+like a direct add (test_stdlib_alias_2049_root.py). The passing shapes are in
+test_stdlib_alias_2049_pass.py."""
 
 import os
 import subprocess
@@ -239,9 +240,12 @@ def test_symlink_reached_stdlib_name_is_refused_under_launcher(tmp_path, shape, 
 # a ``.py``-named link whose target text is not Python (``..``) makes main's own source scan fail
 # closed (it reads link blobs as source), so these two count as launched even with no launcher
 UNPARSED = {"dotdot-target", "X8-dotdot-after-a-link"}
+# a stdlib-named module file whose real directory may be a root refuses with no launcher, like a
+# direct add (no __init__.py there, or a __pycache__ form): see test_stdlib_alias_2049_root.py
+ROOTED = {"X1b-same-inside-pkg", "X2-add-dir-link", "pycache-behind-retargeted-link"}
 
 
-@pytest.mark.parametrize("shape", [s for s in SHAPES if s.id not in UNPARSED])
+@pytest.mark.parametrize("shape", [s for s in SHAPES if s.id not in UNPARSED | ROOTED])
 def test_symlink_reached_stdlib_name_without_launcher_equals_main(tmp_path, shape):
     base, change, allowed = shape
     assert _gate(tmp_path, base, change, allowed) == ""
