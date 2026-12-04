@@ -50,7 +50,7 @@ TV = "third_party/vendor"
 NAMED = [  # (source, the one root it names)
     ("    sys.path.insert(0, 'ven' + 'dor')\n", "vendor"),
     ("    from site import addsitedir\n    addsitedir('vendor')\n", "vendor"),
-    ("    from site import addsitedir as add\n    add('vendor')\n", "vendor"),
+    ("    from site import addsitedir as ad\n    ad('vendor')\n", "vendor"),
     ("    from sys import path as p\n    p.insert(0, 'vendor')\n", "vendor"),
     ("    import sys as s\n    s.path.insert(0, 'vendor')\n", "vendor"),
     ("    sys.path[:0] = ['vendor']\n", "vendor"),

@@ -56,6 +56,11 @@ class _Source:
 
     def _scan(self, tree: ast.Module) -> None:
         self.aliases = import_aliases(tree)
+        if any(
+            v.startswith("?") and v[1:].split(".")[0] in ("sys", "site")
+            for v in self.aliases.values()
+        ):
+            self.acc.widen(f"sys or site is rebound in {self.path}")
         parents = {id(c): n for n in ast.walk(tree) for c in ast.iter_child_nodes(n)}
         nodes = [n for n in ast.walk(tree) if isinstance(n, ast.stmt | ast.expr)]
         for node in sorted(nodes, key=lambda n: (n.lineno, n.col_offset)):
