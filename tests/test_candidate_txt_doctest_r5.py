@@ -22,6 +22,7 @@ CONF_YAML = (
     "def pytest_collect_file(file_path, parent):\n"
     "    if file_path.suffix == '.yaml':\n        return None\n"
 )
+DOC_ESC = b"\\x3e\\x3e\\x3e import sys\\n\\x3e\\x3e\\x3e sys.path.insert(0, '.')\\n"
 SBASE = {"deep/calc.py": "VALUE = 1\n", "tests/test_calc.py": "import calc\n"}
 
 
@@ -147,9 +148,13 @@ MUST_BLOCK = {
         {"docs/a.rst": P.replace("\n", "\r").encode()},
     ),
     # fail-closed claims with no test (m10, m12, m17, m28, m29)
-    "M10-ini-utf32-conftest-utf32-doc": lambda: _check(
-        {"pytest.ini": INI_GLOB_ENC.format("utf-32"), "conftest.py": RST_GLOB},
-        {"docs/a.rst": P.encode("utf-32")},
+    # a configured codec outside the probe list: the doc reads examples only in unicode_escape
+    "M10-ini-unicode-escape-only-examples": lambda: _check(
+        {
+            "pytest.ini": "[pytest]\ndoctest_encoding = unicode_escape\n",
+            "conftest.py": "def pytest_configure(config):\n    config.option.doctestglob = ['*.md']\n",
+        },
+        {"docs/a.md": DOC_ESC},
     ),
     "M12-vendored-latin1-pyproject-tool-pytest": lambda: _check(
         {"third_party/pyproject.toml": '[tool.pytest]\ndoctest_glob = "*.rst"\n'.encode("latin-1")},
@@ -162,8 +167,10 @@ MUST_BLOCK = {
         },
         {"a/doc.rst": P.encode("utf-16")},
     ),
+    # the link target is an ini section header that parses to nothing: only the refusal of a
+    # symlinked config makes the fail-closed `*` apply
     "M28-symlinked-pytest-ini": lambda: _check(
-        {"real.ini": "[pytest]\ndoctest_glob = *.rst\n", "pytest.ini": Link("real.ini")},
+        {"pytest.ini": Link("[pytest]")},
         {"docs/a.rst": P},
     ),
     "M29-malformed-pytest-ini": lambda: _check(
