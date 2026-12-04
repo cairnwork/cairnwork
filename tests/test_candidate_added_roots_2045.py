@@ -109,6 +109,59 @@ def test_pythonpath_set_by_tools_is_explicit(tmp_path: Path, files: dict) -> Non
     assert "vendor" in roots.explicit and not roots.wide
 
 
+POSARGS = ["-o pythonpath=vendor", "--override-ini=pythonpath=vendor", "-c x.ini", "--rootdir=x"]
+POSARGS_TOML = '[env_run_base]\ncommands = [["pytest", {replace="posargs", default=["-c", "x"]}]]'
+BADENV = [
+    "PYTEST_PLUGINS=plugx",
+    "PYTHONHOME=x",
+    "PYTHONUSERBASE=x",
+    "PYTHONSTARTUP=x",
+    "FOO={env:X:y}",
+    "PYTEST_ADDOPTS=-p {env:P:plugx}",
+    "PYTHONPATH=a;vendor",
+]
+BADCMD = ["pytest -p {env:P:plugx}", "pytest {posargs}", "pytest []", "{envpython} -m pytest"]
+BADCD = ["/abs", "../x", "{envtmpdir}"]
+TOX_PLUGS = [
+    "[testenv]\ncommands = pytest {posargs:-p plugx}\n",
+    "[testenv]\ncommands = py.test -p plugx\n",
+]
+TOX_TOML = [
+    'commands = [["pytest", {replace="posargs", default=["-p", "plugx"]}]]',
+    'commands_pre = [["pytest", "-p", "plugx"]]',
+    'commands_post = [["py.test", "-p", "plugx"]]',
+]
+
+
+@pytest.mark.parametrize(
+    "files",
+    [{"tox.ini": t} for t in TOX_PLUGS]
+    + [{"tox.toml": f"[env_run_base]\n{t}\n"} for t in TOX_TOML],
+)
+def test_tox_plugins_are_read_exactly(tmp_path: Path, files: dict) -> None:
+    roots = _roots(tmp_path, files)
+    assert roots.plugins == {"plugx"} and not roots.wide
+
+
+TOX_ROOTS = [
+    ('[env_run_base]\nsetenv = { PYTHONPATH = "vendor" }\n', "tox.toml", "vendor"),
+    ('[env_run_base]\nset_env = ["PYTHONPATH=vendor"]\n', "tox.toml", "vendor"),
+    ("[testenv]\nsetenv =\n    PYTHONPATH = {tox_root}/vendor\n", "tox.ini", "vendor"),
+    ("[testenv]\nchangedir = sub\nsetenv = PYTHONPATH=vendor\n", "tox.ini", "sub/vendor"),
+    (
+        '[env_run_base]\nchange_dir = "sub"\nset_env = { PYTHONPATH = "vendor" }\n',
+        "tox.toml",
+        "sub/vendor",
+    ),
+]
+
+
+@pytest.mark.parametrize(("text", "name", "root"), TOX_ROOTS)
+def test_tox_roots_follow_changedir(tmp_path: Path, text: str, name: str, root: str) -> None:
+    roots = _roots(tmp_path, {name: text})
+    assert root in roots.explicit and not roots.wide
+
+
 WIDE = [
     {"tox.ini": "[testenv]\ncommands = pytest {posargs:-k @args.txt}\n", "args.txt": ARGS},
     {"pytest.ini": "[pytest]\naddopts = -c ci.ini\n"},
@@ -122,6 +175,14 @@ WIDE = [
     {"pyproject.toml": '[tool.tox]\nlegacy_tox_ini = """\n[testenv]\ncommands = pytest @a\n"""'},
     {"tox.toml": '[env_run_base]\ncommands = [["pytest", "@a"]]\n'},
     {"pytest.ini": "[pytest]\npython_files = check_*.py\n", "tests/check_a.py": ""},
+    *({"tox.ini": f"[testenv]\ncommands = pytest {{posargs:{d}}}\n"} for d in POSARGS),
+    {"tox.toml": POSARGS_TOML},
+    {"tox.toml": '[env_run_base]\nset_env = { file = "e.env" }\n'},
+    {"tox.toml": '[env_run_base]\nset_env = { PYTHONPATH = "a;vendor" }\n'},
+    *({"tox.ini": f"[testenv]\nsetenv =\n    {s}\n"} for s in BADENV),
+    *({"tox.ini": f"[testenv]\ncommands = {c}\n"} for c in BADCMD),
+    *({"tox.ini": f"[testenv]\nchangedir = {d}\nsetenv = PYTHONPATH=vendor\n"} for d in BADCD),
+    {"tox.ini": "commands = pytest\n"},
     {"pytest.ini": "[pytest]\naddopts = --doctest-modules\n"},
     *({"tox.ini": f"[testenv]\n{k} = PYTHONPATH=vendor @a\n"} for k in CASED),
     {"setup.cfg": "[testenv]\nsetenv = PYTHONPATH=vendor\n"},
