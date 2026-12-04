@@ -41,7 +41,11 @@ def _configs(tmp_path: Path, files: dict) -> tuple[dict[str, tuple], tuple[str, 
 INI = "[pytest]\npythonpath = a b\naddopts = -p plugx\n"
 ROOT = {"pytest.ini": ("", ("a", "b"), ("-p plugx",))}
 PICK = [
-    ({"pytest.ini": INI, "vendor/pytest.ini": INI}, ROOT),
+    # a run naming vendor/ (no file in it) is pytest's own ini there: both are live
+    (
+        {"pytest.ini": INI, "vendor/pytest.ini": INI},
+        {**ROOT, "vendor/pytest.ini": ("vendor", ("a", "b"), ("-p plugx",))},
+    ),
     ({"vendor/pytest.ini": INI, "vendor/m.py": ""}, {"vendor/pytest.ini"}),  # a run can name m.py
     ({"sub/pytest.ini": INI, "sub/chk.py": ""}, {"sub/pytest.ini"}),
     ({"pytest.ini": "", "t/pytest.ini": INI, "t/test_a.py": ""}, {"pytest.ini", "t/pytest.ini"}),
@@ -146,3 +150,90 @@ def test_only_the_new_readers_import_the_helper() -> None:
     names = ("candidate_pytest_shapes", "candidate_call_shapes")
     users = [p.name for p in py if p.stem not in readers and any(n in p.read_text() for n in names)]
     assert users == []
+
+
+UPPER = [
+    (
+        {"Sub/pytest.ini": INI, "Sub/t.py": ""},
+        {"Sub/pytest.ini": ("Sub", ("a", "b"), ("-p plugx",))},
+    ),
+    (
+        {"Sub/pytest.ini": INI, "Sub/x/t.py": ""},
+        {"Sub/pytest.ini": ("Sub", ("a", "b"), ("-p plugx",))},
+    ),
+    (
+        {"pytest.ini": "[pytest]\n", "A/B/pytest.ini": INI, "A/B/t.py": ""},
+        {"pytest.ini": ("", (), ()), "A/B/pytest.ini": ("A/B", ("a", "b"), ("-p plugx",))},
+    ),
+]
+
+
+@pytest.mark.parametrize(("files", "expected"), UPPER)
+def test_a_config_in_a_folder_with_capitals_is_picked(
+    tmp_path: Path, files: dict, expected
+) -> None:
+    configs, reasons = _configs(tmp_path, files)
+    assert reasons == ()
+    assert configs == expected
+
+
+TWINS = [
+    {"Sub/pytest.ini": INI, "Sub/Pytest.ini": "[pytest]\n", "Sub/t.py": ""},
+    {"Sub/Pytest.ini": "[pytest]\n", "Sub/pytest.ini": INI, "Sub/t.py": ""},
+    {"Sub/pytest.ini": INI, "sub/pytest.ini": "[pytest]\n", "Sub/t.py": "", "sub/t.py": ""},
+]
+
+
+@pytest.mark.parametrize("files", TWINS)
+def test_case_twins_are_reported_and_the_exact_config_is_kept(tmp_path: Path, files: dict) -> None:
+    configs, reasons = _configs(tmp_path, files)
+    assert reasons
+    assert "Sub/pytest.ini" in configs
+
+
+TAB_DECOY = [
+    {"pytest.ini": Link("[pytest]"), "[pytest]": INI, "x\tpytest.ini": "d", "t.py": ""},
+    {
+        "pytest.toml": Link("a=1"),
+        "a=1": '[pytest]\npythonpath = ["pp_a"]\n',
+        "x\tpytest.toml": "d",
+        "t.py": "",
+    },
+    {"t/pytest.ini": Link("[pytest]"), "t/[pytest]": INI, "t/x\tpytest.ini": "d", "t/t.py": ""},
+]
+
+
+@pytest.mark.parametrize("files", TAB_DECOY)
+def test_a_symlink_config_is_not_read_as_regular_past_a_tab_named_decoy(
+    tmp_path: Path, files: dict
+) -> None:
+    configs, reasons = _configs(tmp_path, files)
+    assert reasons
+
+
+def test_a_folder_with_only_a_config_is_a_start(tmp_path: Path) -> None:
+    files = {
+        "a/pytest.ini": "[pytest]\npythonpath = ..\naddopts = -p evil\n",
+        "evil.py": "",
+        "t.py": "",
+    }
+    configs, reasons = _configs(tmp_path, files)
+    assert reasons == ()
+    assert configs == {"a/pytest.ini": ("a", ("..",), ("-p evil",))}
+
+
+def test_a_parent_folder_config_survives_a_deeper_start(tmp_path: Path) -> None:
+    files = {"a/pytest.ini": INI, "a/b/pytest.ini": "[pytest]\npythonpath = deep\n", "a/b/t.py": ""}
+    configs, reasons = _configs(tmp_path, files)
+    assert reasons == ()
+    assert configs == {
+        "a/pytest.ini": ("a", ("a", "b"), ("-p plugx",)),
+        "a/b/pytest.ini": ("a/b", ("deep",), ()),
+    }
+
+
+def test_a_quoted_toml_string_is_split_like_a_shell(tmp_path: Path) -> None:
+    files = {"pyproject.toml": "[tool.pytest.ini_options]\npythonpath = \"'a b' c\"\n", "t.py": ""}
+    configs, reasons = _configs(tmp_path, files)
+    assert reasons == ()
+    assert configs == {"pyproject.toml": ("", ("a b", "c"), ())}
