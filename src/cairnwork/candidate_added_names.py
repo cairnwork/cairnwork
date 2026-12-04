@@ -12,6 +12,7 @@ import re
 import shlex
 from dataclasses import dataclass
 
+from cairnwork import candidate_call_shapes as calls
 from cairnwork import candidate_pytest_shapes as shapes
 from cairnwork.git_read_cap import read_git_bytes
 
@@ -85,10 +86,10 @@ class _Scan:
             tree = ast.parse(raw)
         except (SyntaxError, ValueError, RecursionError):  # an unreadable file may name anything
             return self.dynamic.update([] if doctest else [""])
-        aliases = shapes.import_aliases(tree)
+        aliases = calls.import_aliases(tree)
         for node in ast.walk(tree):  # ``imp = importlib.import_module`` is an alias too
             if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
-                if (target := shapes.qualname(node.value, aliases)) is not None:
+                if (target := calls.qualname(node.value, aliases)) is not None:
                     aliases.setdefault(node.targets[0].id, target)
         for node in ast.walk(tree):
             if isinstance(node, ast.AnnAssign | ast.AugAssign) and node.value is not None:
@@ -107,7 +108,7 @@ class _Scan:
             ):
                 for item in getattr(node.value, "elts", [node.value]):
                     self.take(item, self.plugins)
-            for key, value in shapes.env_writes(node, aliases):
+            for key, value in calls.env_writes(node, aliases):
                 self.env(key, value)
         if not doctest:
             self.doctests(raw.decode("utf-8", "replace"))
@@ -117,11 +118,11 @@ class _Scan:
             self.python(re.sub(r"\n[ \t]*\.\.\. ?", "\n", source).encode(), doctest=True)
 
     def _call(self, node: ast.Call, aliases: dict[str, str]) -> None:
-        func = shapes.qualname(node.func, aliases) or ""
+        func = calls.qualname(node.func, aliases) or ""
         name = func.rsplit(".", 1)[-1]  # import renames undone: ``patch as p`` is ``patch``
         if func == "pytest.main":
-            return self.pytest(shapes.pytest_args(node, aliases) or [])
-        if shapes.command_argv(node, aliases) is not None:  # its words are read by step 2b
+            return self.pytest(calls.pytest_args(node, aliases) or [])
+        if calls.command_argv(node, aliases) is not None:  # its words are read by step 2b
             return self.pytest([None]) or self.take(None, self.named)
         count, keys = _MODULE_ARGS.get(name, (0, set()))
         # requests / client .patch(url) and setattr(obj, ...) name no module; a mock patch or a
