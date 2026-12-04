@@ -66,6 +66,10 @@ from cairnwork.workspace import CandidateRejected
 _OID = re.compile(r"^[0-9a-f]{40}$")
 _OWN_KINDS = frozenset({"ADD", "MODIFY"})
 _REDIRECT, _MACHINERY, _RUNTIME = "redirect", "machinery", "runtime-shadow"
+# A working-directory change moves the empty sys.path entry, so it is a path redirect (#2053):
+# os.chdir, os.fchdir, contextlib.chdir, monkeypatch.chdir, ``from os import chdir``. Like any
+# redirect it is refused only when a changed file can shadow an imported module.
+_CHDIR_WORD = b"chdir"
 # Fail closed: a signalling file counts as a pure redirect only if no new or changed statement
 # names one of these (unparsed source, so string-built machinery names still fall here).
 # Same-file calls are followed only into import machinery, not dynamic access (#1111 review).
@@ -307,6 +311,8 @@ def _blob_signal(
         raise
     if alias:
         return _MACHINERY
+    if not signal and _CHDIR_WORD in data:
+        signal = True
     if not signal:  # a frozen file stays frozen even when the candidate text loses its signal
         return _RUNTIME if frozen_search_path_change(old, data) else ""
     if machinery_changed(
