@@ -13,8 +13,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from cairnwork.candidate_call_shapes import argv_pytest_args
 from cairnwork.candidate_pytest_shapes import selected_pytest_configs
+from cairnwork.candidate_run_shapes import argv_pytest_args
 from cairnwork.candidate_stdlib_root import _STARTUP, _fold, _tree_paths
 from cairnwork.candidate_symlink_roots import with_symlink_aliases
 from cairnwork.git_read_cap import read_git_bytes
