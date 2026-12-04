@@ -68,7 +68,7 @@ _DUNDERS = frozenset({"__name__", "__file__", "__doc__", "__version__", "__init_
 _DESTS = frozenset(
     "overrideini plugins fileordir inifilename confcutdir importmode pythonfiles pythonclasses "
     "pythonfunctions testpaths norecursedirs addopts pythonpath usefixtures "
-    "collectimportedobjects consideronamespacepackages".split()
+    "collectimportedobjects considernamespacepackages".split()
 )
 _PATHS = frozenset({"rootpath", "rootdir", "inipath", "inifile"})
 _HASPLUGIN = frozenset({"hasplugin", "has_plugin"})

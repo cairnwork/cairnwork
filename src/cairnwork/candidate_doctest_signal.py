@@ -11,19 +11,24 @@ can be bound and was bypassed by the next form each round. The rules now do not 
    import in an example also refuses an added file of the same name.
 2. Config switches: an ``addopts`` word that holds ``doctest`` (``-p no:doctest`` aside), starts
    with ``@`` (an argument file), a ``-p`` plugin whose file is not in the tree or breaks the
-   closure rules, a ``pytest11`` entry point, a ``doctest_encoding`` that is not utf-8 or ascii, or
-   a symlinked pytest input.
+   closure rules, a ``pytest11`` entry point (raw text, and the decoded entry-point groups of
+   pyproject.toml), a ``doctest_encoding`` that is not utf-8 or ascii, a config line break other
+   than ``\\n`` (the two ini parsers may split it differently), a committed bytecode or extension
+   module (Python may run it instead of the source read here), or a symlinked pytest input.
 3. The closure is every ``conftest.py``, every literal ``pytest_plugins`` / ``import_plugin`` /
    ``-p`` plugin, every in-tree module they import (absolute names matched by path suffix, relative
    names resolved from the file, ``from a import b`` also as ``a.b``) and every ancestor
    ``__init__.py`` of those files, followed to a fixed point. Its files are judged by the identifier
-   rules K1 and K3 and the hook allowlist (candidate_doctest_names.py, candidate_doctest_hooks.py).
+   rules K1 and K3, the hook allowlist (candidate_doctest_names.py, candidate_doctest_hooks.py) and
+   the import-path scanner ``writes_import_path`` (subprocess, pickle, importlib and the like).
 4. Every Python file of the tree is judged by T1-T4 (same module): dunders, ``pytest_`` names
    outside the closure, ``doctest`` and ``_pytest`` / ``pluggy`` names.
 
 Fail closed: git, parse, decode, over-cap or any other error while deciding counts as enabled.
 Capability ceiling (see the other modules): library state changed by a plain method call, installed
-plugins, ``PYTEST_ADDOPTS``, code written to disk at run time, ``doctest_namespace`` objects; a
+plugins, ``PYTEST_ADDOPTS``, code written to disk at run time, ``doctest_namespace`` objects;
+entry points in setup.py / setup.cfg built at run time (they act only once the candidate is
+installed, and installing runs the candidate's build code, which no source rule can bound); a
 plugin file matched by path suffix may be a decoy (more refusals). The cost is a refusal of a
 stdlib-named add in a repository with such code.
 """
@@ -33,7 +38,9 @@ from __future__ import annotations
 import ast
 import codecs
 import configparser
+import importlib.machinery
 import posixpath
+import re
 import shlex
 import tomllib
 from collections.abc import Iterable, Mapping
@@ -46,6 +53,7 @@ from cairnwork.candidate_doctest_text import (
     text_doctests,
     tree_entries,
 )
+from cairnwork.candidate_path_write import writes_import_path
 from cairnwork.candidate_stdlib_imports import (
     _CONFIGS,
     _has_doctest_addopts,
@@ -71,6 +79,11 @@ _FAILURES = (
     tomllib.TOMLDecodeError,
 )
 _SCAN_FAIL: tuple[bool, dict[str, set[str]]] = (True, {})
+_PLAIN_HEADER = re.compile(r"\[[^\[\]#;]*\]")
+# Files Python can import or run in place of a ``.py`` source (bytecode, extension modules).
+_COMPILED = (".pyc", ".pyo", ".pyd", ".so", *importlib.machinery.EXTENSION_SUFFIXES)
+# Line breaks other than ``\n`` that ``str.splitlines`` honours and configparser does not.
+_OTHER_BREAKS = "".join(map(chr, (0x0D, 0x0B, 0x0C, 0x1C, 0x1D, 0x1E, 0x85, 0x2028, 0x2029)))
 
 
 def refuse_doctest_launched_members(repo, candidate: str, entries: Iterable, own: set[str]) -> None:
@@ -154,17 +167,26 @@ def _scan(repo, commit: str, tree: dict[str, str]) -> tuple[bool, dict[str, set[
 
 
 def _config_scan(files: Mapping[str, bytes]) -> tuple[bool, set[str]]:
-    """``(launched, plugins)`` from pytest config, entry-point and metadata files."""
+    """``(launched, plugins)`` from pytest config, entry-point and metadata files, and committed
+    bytecode or extension modules (Python may run them instead of the source this gate reads)."""
     plugins: set[str] = set()
     for path in sorted(files):
         leaf, raw = _leaf(path), files[path]
+        if leaf.endswith(_COMPILED):
+            return True, plugins  # e.g. an unchecked-hash __pycache__/conftest.*.pyc
         if (
             leaf == "entry_points.txt" or leaf in _ENTRY_POINT_FILES
         ) and b"pytest11" in raw.lower():
             return True, plugins  # egg-info / dist-info metadata that python -m pytest loads
+        if leaf == "pyproject.toml" and _toml_entry_points(raw):
+            return True, plugins
         if leaf not in _CONFIGS:
             continue
-        text = raw.decode("utf-8")
+        text = raw.decode("utf-8").replace("\r\n", "\n")
+        if any(char in text for char in _OTHER_BREAKS):
+            return True, plugins  # iniconfig and configparser may split these lines differently
+        if not leaf.endswith(".toml") and _odd_header(text):
+            return True, plugins
         parse = _toml_pytest_options if leaf.endswith(".toml") else _ini_pytest_options
         for table in parse(text):
             addopts = table.get("addopts", "")
@@ -175,6 +197,25 @@ def _config_scan(files: Mapping[str, bytes]) -> tuple[bool, set[str]]:
                 return True, plugins  # an argument file can hold any option
             plugins |= _addopts_plugins(words)
     return False, plugins
+
+
+def _odd_header(text: str) -> bool:
+    """An ini line that starts with ``[`` but is not one plain ``[name]``: pytest's iniconfig drops
+    an inline ``#`` / ``;`` comment from it while configparser keeps it in the section name, so the
+    two readers may see different sections (``[pytest] # see [1]``)."""
+    return any(
+        line.lstrip().startswith("[") and not _PLAIN_HEADER.fullmatch(line.strip())
+        for line in text.split("\n")
+    )
+
+
+def _toml_entry_points(raw: bytes) -> bool:
+    """A decoded entry-point group of pyproject.toml that names pytest (TOML escapes undone)."""
+    data = tomllib.loads(raw.decode("utf-8"))
+    project, tool = data.get("project", {}), data.get("tool", {})
+    groups = [project.get("entry-points", {})]
+    groups.append(tool.get("poetry", {}).get("plugins", {}) if isinstance(tool, dict) else {})
+    return any("pytest" in str(name).casefold() for group in groups for name in group)
 
 
 def _addopts_words(addopts: object) -> list[str]:
@@ -296,7 +337,7 @@ def _closure(
             return trees, None
         parsed = trees[path] = ast.parse(py[path], filename=path)
         named = loaded_plugins(parsed)
-        if closure_unsafe(parsed) or named is None:
+        if closure_unsafe(parsed) or named is None or writes_import_path(py[path]):
             return trees, None
         for name in named:
             files = _module_files(index, name)
