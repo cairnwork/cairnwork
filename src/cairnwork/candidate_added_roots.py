@@ -58,6 +58,10 @@ class _Acc:
     seen: set[str] = field(default_factory=set)
     cwds: set[str] = field(default_factory=set)  # tox changedir values, relative to the root
 
+    @property
+    def roots(self) -> list[str]:
+        return [r for lane in self.lanes for r in lane]
+
     def widen(self, why: str) -> None:
         self.reasons.append(why)
 
