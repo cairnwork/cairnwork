@@ -30,6 +30,7 @@ _TOX_KEYS = re.compile(r"set_?env|commands|legacy_tox_ini", re.I)
 _OWN_RULES = re.compile(r"python_files|import[-_]mode", re.I)
 _WIDE_ENV = frozenset({"PYTEST_PLUGINS", "PYTHONHOME", "PYTHONUSERBASE", "PYTHONSTARTUP"})
 _CD_KEYS = ("changedir", "change_dir")
+_PYTEST = re.compile(r"pytest|py\.test")
 _TOX_DIR = re.compile(r"\{(?:toxinidir|tox_root)\}/?")
 _POSARGS = re.compile(r"\{posargs:([^{}]*)\}")
 _ERRORS = (GitCommandError, UnicodeError, ValueError, TypeError, AttributeError, KeyError)
@@ -143,15 +144,16 @@ def _tox(acc: _Acc, leaf: str, text: str) -> None:
         return _tox_ini(acc, text)
     doc = tomllib.loads(text)
     tox = doc.get("tool", {}).get("tox", {}) if leaf == "pyproject.toml" else doc
+    _cwds(acc, tox)  # before the ini and the tables: a command runs in its changedir
     if "legacy_tox_ini" in tox:
         _tox_ini(acc, tox["legacy_tox_ini"])
-    _cwds(acc, tox)
     _tox_table(acc, tox)
 
 
 def _cwd(acc: _Acc, value) -> None:
-    text = _TOX_DIR.sub("", value) if isinstance(value, str) else "{"
-    root = _inside(text or ".") if not any(c in text for c in "{}$%") else None
+    text = _TOX_DIR.sub("", value).strip() if isinstance(value, str) else "{"
+    # a factor line (``py311: sub``) or a second line is not one directory: it widens
+    root = None if any(c in text for c in "{}$%:\n") else _inside(text or ".")
     if root is None:
         acc.widen(f"tox changedir {value!r} is built at run time or leaves the repository")
     else:
@@ -176,8 +178,11 @@ def _tox_table(acc: _Acc, table: dict) -> None:
             for name, val in items:
                 _env(acc, name.strip(), val)
         elif key.startswith("commands"):
-            for argv in value:
-                _command(acc, [w for word in argv for w in _word(acc, word)])
+            if not isinstance(value, list) or not all(isinstance(argv, list) for argv in value):
+                acc.widen(f"tox {key} is not a list of argv lists (a ref or a table)")
+            else:
+                for argv in value:
+                    _command(acc, [w for word in argv for w in _word(acc, word)])
         elif isinstance(value, dict):
             _tox_table(acc, value)
 
@@ -246,15 +251,17 @@ def _env(acc: _Acc, key: str, value) -> None:
     elif key == "PYTEST_ADDOPTS":
         _opts(acc, "", [value])
     elif key == "PYTHONPATH":
-        for part in value.split(":"):
+        for part in value.split(":") if value else []:  # an empty PYTHONPATH adds nothing
             if any(c in part for c in "$%; \t") or part.startswith("/"):
                 acc.widen(f"PYTHONPATH part {part!r} is built at run time or absolute")
-            elif part.strip():
-                for here in {"", *acc.cwds}:
-                    _paths(acc, here, [part.strip()])
+            else:
+                for here in {"", *acc.cwds}:  # an empty part is the working directory
+                    _paths(acc, here, [part.strip() or "."])
 
 
 def _command(acc: _Acc, argv: list[str]) -> None:
+    if acc.cwds and _PYTEST.search(" ".join(argv)) and not _plain(argv):
+        acc.roots.extend(sorted(acc.cwds))  # ``python -m pytest`` puts the working directory first
     args = argv_pytest_args(list(argv))  # the shared judgment of what a command runs
     if args is None:
         if any(w.startswith("@") for w in argv):
@@ -263,6 +270,10 @@ def _command(acc: _Acc, argv: list[str]) -> None:
         acc.widen("a pytest command cannot be read")
     else:
         _opts(acc, "", [shlex.join(a for a in args if a is not None)])
+
+
+def _plain(argv: list[str]) -> bool:
+    return bool(argv) and posixpath.basename(argv[0]) in ("pytest", "py.test")
 
 
 def _opts(acc: _Acc, here: str, items: Iterable[str]) -> None:
