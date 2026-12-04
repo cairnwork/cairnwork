@@ -80,7 +80,9 @@ def _tables(leaf: str, text: str) -> tuple[tuple[str, ...], tuple[str, ...]] | N
         if top is None:
             return None if leaf == "pyproject.toml" else ((), ())
         tables = [top, top.get("ini_options", {})]
-        paths = [p for t in tables for p in _strings(t.get("pythonpath", t.get("python_paths")))]
+        if any("python_paths" in t for t in tables):
+            raise ValueError("python_paths is a plugin option, not pytest's")
+        paths = [p for t in tables for p in _strings(t.get("pythonpath"))]
         addopts = [a for t in tables for a in _strings(t.get("addopts"))]
         return tuple(w for p in paths for w in p.split()), tuple(addopts)
     parser = configparser.RawConfigParser()
@@ -88,7 +90,9 @@ def _tables(leaf: str, text: str) -> tuple[tuple[str, ...], tuple[str, ...]] | N
     section = "tool:pytest" if leaf == "setup.cfg" else "pytest"
     if not parser.has_section(section):
         return None if leaf in ("tox.ini", "setup.cfg") else ((), ())
-    paths = [parser.get(section, k, fallback="") for k in ("pythonpath", "python_paths")]
+    if parser.has_option(section, "python_paths"):
+        raise ValueError("python_paths is a plugin option, not pytest's")
+    paths = [parser.get(section, "pythonpath", fallback="")]
     addopts = parser.get(section, "addopts", fallback=None)
     return tuple(" ".join(paths).split()), () if addopts is None else (addopts,)
 
