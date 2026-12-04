@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import re
 
-_WORD = re.compile(r"""(?:^|[\s,\[(])-[km]\s*[=\s]\s*['"]?@([^\s'",\]]+)""")
+_WORD = re.compile(
+    r"""(?:^|[\s,\[({:'"])-[km](?:\s*[=\s]\s*|['"]\s*,\s*['"])['"]?@([^\s'",\]}]+)"""
+)
 
 
 def argfile_in_tree(text: str, paths) -> bool:

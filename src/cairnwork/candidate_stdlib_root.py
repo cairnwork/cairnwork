@@ -360,6 +360,9 @@ def _refuse_override(addopts: object) -> None:
     if addopts is not None:
         if isinstance(addopts, str):
             _refuse_shell_quoting(addopts)
+        elif isinstance(addopts, list):
+            # a toml list is read as words: quotes and element borders hide nothing from the scan
+            addopts = " ".join(re.sub(r"['\"]", " ", str(i)) for i in addopts)
         if _OVERRIDE.search(str(addopts)):
             raise ValueError("addopts may override pythonpath")
 
