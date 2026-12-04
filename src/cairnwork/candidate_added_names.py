@@ -113,6 +113,7 @@ class _Scan:
                 value = follows if word in {"-o", "--override-ini"} else glued
                 key, _, value = (value if isinstance(value, str) else "").partition("=")
                 self.pytest(_split(value) if key.strip() == "addopts" else [])
+                self.strict_open |= key.strip() == "python_paths"  # pytest-pythonpath: wide
             elif word.startswith("@") and (path := posixpath.normpath(word[1:])) not in self.read:
                 self.read.add(path)
                 self.strict_open |= path not in self.files
