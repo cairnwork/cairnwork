@@ -137,6 +137,7 @@ UNSEEN = [  # a write the reader cannot follow: a (None, None) pair
     "subprocess.run(['x'], **opts)",
     "asyncio.create_subprocess_exec('x', *args)",
     "os = None\nos.environ['PYTHONPATH'] = 'v'",
+    "import subprocess as r\nr = None\nr.run(['x'], env={'PYTHONPATH': 'v'})",
     "def f(os):\n    os.environ['PYTHONPATH'] = 'v'",
     "def os():\n    pass\nos.environ['PYTHONPATH'] = 'v'",
     "try:\n    pass\nexcept Exception as os:\n    os.environ['PYTHONPATH'] = 'v'",
