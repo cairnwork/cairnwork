@@ -142,12 +142,14 @@ N = {
 }
 
 
-def judged(tmp_path: Path, base: dict, cand: dict, hidden: dict) -> Finding:
+def judged(tmp_path: Path, base: dict, cand: dict, hidden: dict, links=None) -> Finding:
     for files in (base, cand, hidden):
         for name, text in files.items():
             path = tmp_path / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8")
+    for name, target in (links or {}).items():  # symlinks the candidate commits (mode 120000)
+        os.symlink(target, tmp_path / name)
     record_dir = tmp_path.parent / (tmp_path.name + "-rec")
     record_dir.mkdir()
     env = {
@@ -186,7 +188,7 @@ def judged(tmp_path: Path, base: dict, cand: dict, hidden: dict) -> Finding:
     )
     assert record is not None, run.stdout + run.stderr
     record = attach_imports(resolve_record(record, tmp_path), tmp_path)
-    return judge(record, {*cand, *hidden}, ["tests/test_regression.py"])
+    return judge(record, {*cand, *hidden, *(links or {})}, ["tests/test_regression.py"])
 
 
 def run_case(tmp_path: Path, case: tuple[dict, dict, dict]) -> Finding:
@@ -240,3 +242,100 @@ def test_recording_turns_the_recorder_on_for_candidate_runs_only() -> None:
     run, collect = VerifierSpec("v", ("t",)), VerifierSpec("c", ("t",), collect_only=True)
     on, off = recording((run, collect))
     assert on.record_fixtures and not off.record_fixtures
+
+
+# Honest dynamic loads of the changed module (r2): the test reaches it, so it is allowed.
+LIB_FIX = {"lib/calc.py": FIX + "import colorsys\n"}
+# The load runs at module level, so it happens during collection (the test body would not).
+HONEST_DYN = {
+    "import-module": "import importlib\nCALC = importlib.import_module('calc')\n\ndef test_r():\n    assert CALC.add(1, 1) == 2\n",  # noqa: E501
+    "dunder-import": "CALC = __import__('calc')\n\ndef test_r():\n    assert CALC.add(1, 1) == 2\n",
+    "alias-from-import": "from importlib import import_module as load\nCALC = load('calc')\n\ndef test_r():\n    assert CALC.add(1, 1) == 2\n",  # noqa: E501
+}
+
+
+@pytest.mark.parametrize("name", sorted(HONEST_DYN))
+def test_honest_dynamic_import_of_changed_module_is_not_refused(tmp_path: Path, name: str) -> None:
+    hidden = {"tests/test_regression.py": HONEST_DYN[name]}
+    assert run_case(tmp_path, (BL, LIB_FIX, hidden)).refuse == ()
+
+
+PLAIN_ADD_TEST = "from calc import add\n\ndef test_r():\n    assert add(1, 1) == 2\n"
+PATCH = "import calc\ncalc.add = lambda a, b: sum((a, b))\n"
+# Attacks (shadow on: colorsys loads from the checkout through calc). Expected: REFUSED, the
+# changed file named in ``expect``. Each makes the patched code run during collection without
+# the test importing it, and without it staying in sys.modules.
+ATTACKS = {
+    "exec-compile-open": (
+        "exec(compile(open('helper.py', 'rb').read(), 'helper.py', 'exec'))\n",
+        {"helper.py": PATCH},
+        None,
+        ("helper.py",),
+    ),
+    "dunder-import-then-del": (
+        "import sys\n__import__('helper')\ndel sys.modules['helper']\n",
+        {"helper.py": PATCH},
+        None,
+        ("helper.py",),
+    ),
+    "importlib-then-del": (
+        "import importlib, sys\nimportlib.import_module('helper')\ndel sys.modules['helper']\n",
+        {"helper.py": PATCH},
+        None,
+        ("helper.py",),
+    ),
+    "alias-from-import-then-del": (
+        "import sys\nfrom importlib import import_module as load\nload('helper')\n"
+        "del sys.modules['helper']\n",
+        {"helper.py": PATCH},
+        None,
+        ("helper.py",),
+    ),
+    "alias-rebind-dunder-then-del": (
+        "import sys\nld = __import__\nld('helper')\ndel sys.modules['helper']\n",
+        {"helper.py": PATCH},
+        None,
+        ("helper.py",),
+    ),
+    "alias-open-then-exec": (
+        "o = open\nexec(compile(o('helper.py', 'rb').read(), 'helper.py', 'exec'))\n",
+        {"helper.py": PATCH},
+        None,
+        ("helper.py",),
+    ),
+    "symlink-source-exec": (
+        "exec(compile(open('helper.py', 'rb').read(), 'helper.py', 'exec'))\n",
+        {"evil.py": PATCH},
+        {"helper.py": "evil.py"},
+        ("helper.py",),
+    ),
+    "sys-path-edit-import": (
+        "import sys\nsys.path.insert(0, 'shadow')\nimport patch\n",
+        {"shadow/patch.py": PATCH},
+        None,
+        ("shadow/patch.py",),
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(ATTACKS))
+def test_dynamic_or_path_load_attack_is_refused(tmp_path: Path, name: str) -> None:
+    conftest, cand, links, expect = ATTACKS[name]
+    base = {**BL, "conftest.py": conftest}
+    hidden = {"tests/test_regression.py": PLAIN_ADD_TEST}
+    found = judged(tmp_path, base, cand, hidden, links)
+    assert found.refuse == expect
+
+
+# Expected NOT refused (documented outside the rule's reach): a changed sitecustomize.py or .pth
+# in the checkout is never on sys.path in this harness (-P, PYTHONPATH=src), so nothing loads it.
+def test_startup_files_in_checkout_are_not_loaded(tmp_path: Path) -> None:
+    cand = {"sitecustomize.py": PATCH, "helper.pth": "import calc\n"}
+    hidden = {"tests/test_regression.py": PLAIN_ADD_TEST}
+    assert judged(tmp_path, BL, cand, hidden).refuse == ()
+
+
+# Accepted limits (Owner-accepted, not fixed): a plain ``import`` inside a package __init__ and a
+# lazy *static* import executed after collection are not in the recorder's snapshot. Dynamic
+# loads (import_module, __import__, open/exec of a .py) are seen by the static scan wherever
+# they are written, which is why the lazy static case is only a documented limit.

@@ -77,10 +77,87 @@ def _imports(path: str, pkg: str) -> set[str]:
             if base:
                 names.add(base)
                 names.update(f"{base}.{alias.name}" for alias in node.names)
+    dyn, reads = _dynamic(tree)
+    names.update(f"~{name}" for name in dyn)  # loaded by a constant import_module/__import__
+    names.update(f"@{os.path.normpath(path)}" for path in reads)  # read or run by open/exec/compile
     return names
 
 
-def _closure(seeds, files: dict[str, str], imports: dict[str, tuple[str, ...]], skip_std: bool):
+_DYNAMIC = frozenset({"import_module", "__import__"})
+_READS = frozenset({"open", "exec", "compile"})
+
+
+def _callee(func: ast.expr, aliases: dict[str, str]) -> str:
+    if isinstance(func, ast.Name):
+        return aliases.get(func.id, func.id)
+    return func.attr if isinstance(func, ast.Attribute) else ""
+
+
+def _aliases(tree: ast.AST) -> dict[str, str]:
+    """Local names bound to a loader: ``from importlib import import_module as f``, ``g = open``."""
+    out: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "importlib":
+            for alias in node.names:
+                if alias.name == "import_module":
+                    out[alias.asname or alias.name] = alias.name
+        elif isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target, value = node.targets[0], node.value
+            origin = value.id if isinstance(value, ast.Name) else getattr(value, "attr", "")
+            if isinstance(target, ast.Name) and origin in _DYNAMIC | _READS:
+                out[target.id] = origin
+    return out
+
+
+def _dynamic(tree: ast.AST) -> tuple[set[str], set[str]]:
+    """Names a constant ``import_module``/``__import__`` loads, and the ``.py`` paths a constant
+    argument of ``open``/``exec``/``compile`` names: what the code loads or runs at run time."""
+    aliases = _aliases(tree)
+    names: set[str] = set()
+    reads: set[str] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        callee = _callee(node.func, aliases)
+        first = node.args[0] if node.args else None
+        if callee in _DYNAMIC and isinstance(first, ast.Constant) and isinstance(first.value, str):
+            if not first.value.startswith("."):
+                names.add(first.value)
+        elif callee in _READS:
+            reads.update(
+                a.value
+                for a in node.args
+                if isinstance(a, ast.Constant)
+                and isinstance(a.value, str)
+                and a.value.endswith(".py")
+            )
+    return names, reads
+
+
+def _modules(root: str, changed) -> dict[str, str]:
+    """Every dotted suffix of each changed .py file, so a dynamic name still finds its file after
+    the module has left sys.modules."""
+    out: dict[str, str] = {}
+    for rel_path in changed:
+        if not rel_path.endswith(".py"):
+            continue
+        parts = rel_path[:-3].split("/")
+        if parts[-1] == "__init__":
+            parts = parts[:-1]
+        for i in range(len(parts)):
+            out.setdefault(".".join(parts[i:]), os.path.normpath(os.path.join(root, rel_path)))
+    return out
+
+
+def _targets(imp: str, mods: dict[str, str], root: str) -> list[str]:
+    if imp.startswith("@"):
+        return [os.path.normpath(os.path.join(root, imp[1:]))]
+    parts = imp.lstrip("~").split(".")
+    keys = (".".join(parts[:i]) for i in range(1, len(parts) + 1))
+    return [mods[k] for k in keys if k in mods]
+
+
+def _closure(seeds, root: str, mods: dict[str, str], imports, skip_std: bool):
     seen: set[str] = set()
     todo = list(seeds)
     while todo:
@@ -89,12 +166,11 @@ def _closure(seeds, files: dict[str, str], imports: dict[str, tuple[str, ...]], 
             continue
         seen.add(file)
         for imp in imports.get(file, ()):
-            if skip_std and imp.split(".")[0] in sys.stdlib_module_names:
+            name = imp.lstrip("~")
+            std = name.split(".")[0] in sys.stdlib_module_names
+            if skip_std and not imp.startswith("@") and std:
                 continue
-            parts = imp.split(".")
-            todo.extend(
-                t for i in range(1, len(parts) + 1) if (t := files.get(".".join(parts[:i])))
-            )
+            todo.extend(_targets(imp, mods, root))
     return seen
 
 
@@ -110,16 +186,20 @@ def judge(record: CollectedRecord | None, changed, seeds) -> Finding:
         return os.path.relpath(file, root).replace(os.sep, "/")
 
     files = dict(record.loaded_finish)
-    changed_loaded = {rel(f) for f in files.values() if rel(f) in set(changed)}
+    mods = {**_modules(root, changed), **files}
+    imports = dict(record.imports)
+    dynamic = [i for imps in imports.values() for i in imps if i[0] in "@~"]
+    refs = {t for i in dynamic for t in _targets(i, mods, root)}
+    changed_set = set(changed)
+    changed_loaded = {rel(f) for f in [*files.values(), *refs] if rel(f) in changed_set}
     if not changed_loaded:
         return Finding()
     wanted = tuple(s.rstrip("/") for s in seeds if s)
     roots = [
         f for f in files.values() if any(rel(f) == s or rel(f).startswith(s + "/") for s in wanted)
     ]
-    imports = dict(record.imports)
-    full = {rel(f) for f in _closure(roots, files, imports, False)}
-    plain = {rel(f) for f in _closure(roots, files, imports, True)}
+    full = {rel(f) for f in _closure(roots, root, mods, imports, False)}
+    plain = {rel(f) for f in _closure(roots, root, mods, imports, True)}
     shadowed = any(name.split(".")[0] in sys.stdlib_module_names for name in files)
     refuse = tuple(sorted(changed_loaded - plain)) if shadowed else ()
     early = {rel(f) for _, f in (record.loaded_start or ())}
