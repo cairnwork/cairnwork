@@ -13,6 +13,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from cairnwork.candidate_call_shapes import argv_pytest_args
 from cairnwork.candidate_pytest_shapes import selected_pytest_configs
 from cairnwork.candidate_stdlib_root import _STARTUP, _fold, _tree_paths
 from cairnwork.candidate_symlink_roots import with_symlink_aliases
@@ -21,8 +22,6 @@ from cairnwork.gitcmd import GitCommandError
 
 _TEST_LEAF = re.compile(r"(test_.*|.*_test|conftest)\.py")
 _ARGFILE = re.compile(r"(?:^|[\s=:{'\"\[,])@([^\s'\"{}\],]+)")
-_HIDDEN = re.compile(r"(?:^|[\s;&|(])py\.?test(?:\s|$)")  # pytest inside one shell-string word
-_PYTEST = ("pytest", "py.test")
 _NOARG = frozenset("qvsxlhV")
 _PATH_KEYS = frozenset({"pythonpath"})
 _WIDE_OPTS = ("--config-file", "--rootdir", "--override-ini", "--doctest-modules", "--import-mode")
@@ -256,14 +255,14 @@ def _env(acc: _Acc, key: str, value) -> None:
 
 
 def _command(acc: _Acc, argv: list[str]) -> None:
-    for i, word in enumerate(argv):
-        if word.rsplit("/", 1)[-1] in _PYTEST or word.removeprefix("-m") in _PYTEST:
-            _opts(acc, "", [shlex.join(argv[i + 1 :])])
-            return
-        if _HIDDEN.search(word):
-            acc.widen(f"a pytest command inside {word!r} cannot be read")
-    if any(w.startswith("@") for w in argv):
-        acc.widen("a tox command takes an argument file for a program that cannot be read")
+    args = argv_pytest_args(list(argv))  # the shared judgment of what a command runs
+    if args is None:
+        if any(w.startswith("@") for w in argv):
+            acc.widen("a tox command takes an argument file for a program that cannot be read")
+    elif None in args:
+        acc.widen("a pytest command cannot be read")
+    else:
+        _opts(acc, "", [shlex.join(a for a in args if a is not None)])
 
 
 def _opts(acc: _Acc, here: str, items: Iterable[str]) -> None:
