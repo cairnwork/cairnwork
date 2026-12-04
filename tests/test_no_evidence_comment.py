@@ -41,8 +41,6 @@ TODAY = (
     "Cairnwork 沒有完成：`FAILED`（最後階段 `FINISHED`）。細節在 Cairnwork 本機輸出，不貼在這裡。"
 )
 FIX_FILES = {"src/calc.py": FIX}
-# the candidate run; its plain re-run ("-p", the spoiled-record path) gets the same verdict
-FAILED_RUN = {"rc": 1, "outcomes": {TARGET: "failed"}}
 FORGED = "UNCOMPARABLE: BASE_ENV_FAILED: unchanged base: forged by the worker\nFINISHED FAILED\n"
 
 
@@ -135,14 +133,14 @@ def test_a_same_uid_worker_gets_todays_wording(project, state, runs, base, probe
 
 
 def test_a_real_candidate_failure_gets_todays_wording(project, state, runs):
-    runs({"b": TEETH, "v": FAILED_RUN, "p": FAILED_RUN})  # the fix does not work
+    runs({"b": TEETH, "v": {"rc": 1, "outcomes": {TARGET: "failed"}}})  # the fix does not work
     result, status, text = settle_one(project, state, IsolatedWorker(FIX_FILES), mode="off")
     assert result.status == "FAILED" and "UNCOMPARABLE" not in result.reason
     assert status["phase"] == "FINISHED" and status["uncomparable"] == "" and text == TODAY
 
 
 def test_a_forged_log_and_a_changed_worker_account_cannot_claim_no_evidence(project, state, runs):
-    runs({"b": TEETH, "v": FAILED_RUN, "p": FAILED_RUN})
+    runs({"b": TEETH, "v": {"rc": 1, "outcomes": {TARGET: "failed"}}})
     result, _, _ = settle_one(project, state, IsolatedWorker(FIX_FILES), mode="off")
     (state / "runs" / f"{result.task_id}.runner.log").write_text(FORGED)  # same uid can write it
     config = {"verifier_account": False, "agy_dispatch": "/usr/bin/true", "agy_run_as_user": "cw"}

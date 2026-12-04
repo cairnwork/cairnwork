@@ -11,9 +11,16 @@ collectstart (after plugins and conftests) and at collection finish. Two checks 
 * warn (b): a changed file loaded before test collection (plugin or conftest phase) that the tests
   do not import. The verdict is unchanged; the warning goes to ``result.failure_evidence``.
 
-Limits: owner runs only (the record is not taken for a verifier account, as for #986 and #1769);
-no record, an unreadable git diff or a failed snapshot leaves the verdict as it was; only imports
-made by collection time are seen; the record is advisory like the rest of fixture_probe.py.
+Limits: owner runs only (the record is not taken for a verifier account, as for #986 and #1769).
+The plain run alone supplies the verdict; a second, recorded run can only refuse a passing one.
+A missing, incomplete or void record refuses; an unreadable git diff leaves the verdict as it was.
+Only imports made by collection time are seen. A loaded source over 2 MiB is UNREADABLE and
+refused if changed and unreached. Honest edits to conftest fixtures, -p plugins or pytest_plugins
+modules may be refused when a standard-library-named module is loaded.
+
+Residuals tracked in #2049: non-constant and indirect loaders (including import_module and
+runpy.run_path), dead static references (such as ``if False: import helper``) and same-process
+record tampering can hide a changed helper. These families are not closed by this check.
 """
 
 from __future__ import annotations
@@ -241,12 +248,26 @@ def refusal(prior: str, runs, task, judged: str, test_files, result) -> str:
     """``prior`` if set; else the refusal for the first run whose record says so; else ''."""
     if prior:
         return prior
+    for run in runs:
+        record = getattr(run, "collect_record", None)
+        if (
+            record is None
+            or not run.observation.passed
+            or not record.root
+            or record.loaded_start is None
+            or record.loaded_finish is None
+            or {file for _, file in record.loaded_finish} != {file for file, _ in record.imports}
+            or "disagrees with the recorded session status" in run.why
+        ):
+            return log_safe(
+                "RUNTIME_RECORD_UNAVAILABLE: candidate runtime source record is incomplete"
+            )
     try:
         changed = _changed(task, judged)
     except Exception:  # noqa: BLE001 - no diff, no check: the verdict stands (a stated limit)
         return ""
     for run in runs:
-        record = getattr(run, "collect_record", None)
+        record = run.collect_record
         seeds = [*map(str, test_files), *(file_part(t) for t in run.spec.targets)]
         found = judge(record, changed, seeds)
         if found.warn:
@@ -263,18 +284,16 @@ def refusal(prior: str, runs, task, judged: str, test_files, result) -> str:
     return ""
 
 
-def spoiled(run) -> bool:
-    """A recorded candidate run whose record is missing or contradicts pytest's own status: the
-    recorder may have changed the verdict, so the caller re-runs the plain specs (main's path)."""
-    return run.spec.record_fixtures and (
-        run.collect_record is None or "disagrees with the recorded session status" in run.why
-    )
-
-
-def candidate_runs_checked(run, specs, result):
-    """Run the candidate with the recorder on; re-run the plain specs when a run is spoiled.
-    The recorder never decides alone."""
-    runs = run(recording(specs), f"{result.attempt_id}-v", label_candidate=True)
-    if any(spoiled(r) for r in runs):
-        runs = run(specs, f"{result.attempt_id}-p", label_candidate=True)
-    return runs
+def recorded_refusal(run, ctx, judged, specs, task, test_files, result, observations) -> str:
+    """Only passing owner observations ask the recorder for an additional refusal."""
+    if ctx.account is not None or not specs or not all(item.passed for item in observations):
+        return ""
+    try:
+        recorded = run(
+            ctx, judged, recording(specs), f"{result.attempt_id}-r", label_candidate=True
+        )
+    except Exception:  # noqa: BLE001 - a recorder failure cannot turn a passing run into success
+        return log_safe("RUNTIME_RECORD_UNAVAILABLE: candidate runtime source recorder failed")
+    if len(recorded) != len(specs):
+        return log_safe("RUNTIME_RECORD_UNAVAILABLE: candidate runtime source run is incomplete")
+    return refusal("", recorded, task, judged, test_files, result)
