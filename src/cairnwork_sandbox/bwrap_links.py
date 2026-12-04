@@ -1,11 +1,10 @@
 """Where and how bwrap mounts a credential mask, including when the credential path is, or runs
 through, a symlink.
 
-bwrap sets its mounts up inside a temporary root, so it resolves an absolute symlink (for
-example home-manager's ``~/.config -> /nix/store/...``) against that root, where the target does
-not exist, and the whole run fails at mount (#341). A relative one happens to work. So a path
-reached through any link is masked at its real target instead, wherever that is: the secret the
-link points at stays hidden, and the literal link is left alone (it only names the target).
+bwrap mounts inside a temporary root, so it resolves an absolute symlink (for example
+home-manager's ``~/.config -> /nix/store/...``) against that root, where the target does not exist,
+and the whole run fails at mount (#341). So a path reached through any link is masked at its real
+target instead, wherever that is: the secret stays hidden, and the literal link is left alone.
 """
 
 from __future__ import annotations
@@ -35,8 +34,8 @@ def mask_target(
     appears later would be unmasked); a link target that is a system root or covers ``$HOME`` or
     a write root; and any mask, linked or not, that covers a read root (#378 V4). A tmpfs there
     would hide the run itself or the interpreter it reads, which fails later and more obscurely
-    than a clear refusal now. (A write root under a plain credential path under ``$HOME`` is the
-    documented deployment error that ``cairnwork-verify`` refuses, docs/SECURITY.md.)"""
+    than a clear refusal now. (A write root under a credential path is a deployment error that
+    ``cairnwork-verify`` refuses, docs/SECURITY.md.)"""
     real = os.path.realpath(literal)
     if not os.path.exists(literal):  # the caller saw it lexist: a dangling link or a link loop
         raise SandboxError(

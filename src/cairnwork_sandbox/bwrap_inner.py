@@ -16,14 +16,12 @@ instead), and otherwise skipped with a count in ``Policy.notes`` (``DANGLING_NOT
 a residual of the #353 kind, not a proof of safety: the policy binds the whole host root
 read-only, so a target created while the run is in progress outside the private /run and /tmp is
 readable (a socket connectable) at its own path. Refusing every dangling target instead would
-block each run while, for example, a daemon whose socket a link names
-(``~/.codex/.../app-server-control.sock -> /tmp/codex-daemon-*/...``) is not running. The
-scan reaches ``SCAN_DEPTH`` levels below each credential directory (``.config/a/b/c``), where
-credential links live (``~/.ssh/id_*``, ``~/.aws/credentials``, ``~/.config/gh/hosts.yml``);
-a full scan of a ``.local/state`` can be millions of entries per run. Deeper levels are not
-scanned and are counted in ``Policy.notes`` (``DEPTH_NOTE``): a residual, a link below them
-leaves its target readable. Within that depth the scan stops at ``SCAN_LIMIT`` entries per
-directory and refuses, as it does when a directory cannot be read (fail closed).
+block each run while a daemon whose socket a link names is not running. The scan reaches
+``SCAN_DEPTH`` levels below each credential directory (``.config/a/b/c``), where credential links
+live (``~/.ssh/id_*``, ``~/.aws/credentials``); a full scan of a ``.local/state`` can be millions of
+entries per run. Deeper levels are counted in ``Policy.notes`` (``DEPTH_NOTE``): a residual, a link
+below them leaves its target readable. Within that depth the scan refuses at ``SCAN_LIMIT``
+entries per directory, as when a directory cannot be read.
 """
 
 from __future__ import annotations
@@ -60,10 +58,10 @@ def inner_link_masks(
     ``masked`` is the credential masks already in the policy (``--tmpfs`` and ``/dev/null``
     binds): a target they already hide is skipped, and so is one inside the directory being
     scanned. ``mask`` is ``mask_target`` bound to this policy. ``owner`` false is the dedicated
-    account: a target is masked only when the account may reach it (``account_may_traverse`` on
-    its parent, the #358 rule); one it cannot reach cannot leak to it, and a mount there would
-    fail. Each real target is masked once. ``roots``: the run's read and write roots; a dangling
-    target under one is refused (by ``mask``) unless unreachable (#422); the rest are counted."""
+    account: a target is masked only when it may reach it (``account_may_traverse``, #358); one it
+    cannot reach cannot leak to it, and a mount there would fail. Each real target is masked once.
+    ``roots``: the run's read and write roots; a dangling target under one is refused (by ``mask``)
+    unless unreachable (#422); the rest are counted."""
     dirs, files = _hidden(masked)
     flags: list[str] = []
     skipped = deep = 0
@@ -145,7 +143,7 @@ def _links_in(base: str, attempts: int = SCAN_ATTEMPTS) -> tuple[list[str], int]
     a directory cannot be scanned. Depth first, each child opened by fd without following a link
     (#1314). A directory is (inode, device) from its listing and the opened fd must match; a listed
     directory must still be the one its path names; else scan again, up to ``attempts`` passes
-    (#1354). A directory seen earlier but missing from the last pass (moved out) refuses."""
+    (#1354). A directory missing from the last pass (moved out) refuses."""
     seen_ids: set[tuple[int, int]] = set()
     last = OSError(errno.ENOENT, "no scan pass ran")
     for _ in range(attempts):
