@@ -148,6 +148,12 @@ def test_writers_order_around_config_roots(tmp_path: Path) -> None:
     assert len(set(c.order)) == len(c.order) and set(c.order) == c.explicit
 
 
+def test_relative_inserts_and_appends_around_the_verifier_roots(tmp_path: Path) -> None:
+    body = "    sys.path.insert(0, 'v')\n    sys.path.append('t')\n    sys.path += ['u']\n"
+    order = import_roots(*_repo(tmp_path, _w(body)), import_paths=["lib"]).order
+    assert order.index("tests/v") < order.index("lib") < order.index("t") < order.index("u")
+
+
 @pytest.mark.parametrize(
     ("body", "first"),
     [
