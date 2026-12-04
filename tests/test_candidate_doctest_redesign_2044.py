@@ -99,7 +99,7 @@ def test_ac3_symlinked_conftest_blocks(tmp_path):
     assert BLOCK in _gate(tmp_path, {"real_conf.py": "X = 1\n"}, ADD, links)
 
 
-# AC4: hook names by any binding form (any conftest now fails closed, #2094 split)
+# AC4: hook names by any binding form
 HOOK_FORMS = {
     "def_unsafe": "def pytest_collect_file(file_path, parent):\n    return None\n",
     "getattr": "def __getattr__(name):\n    return name\n",
@@ -138,6 +138,22 @@ def test_ac4_hook_in_package_init_blocks(tmp_path):
 def test_ac4_pytest_plugins_non_literal_blocks(tmp_path):
     cand = {"conftest.py": "pytest_plugins = ['a'] + ['b']\n", **ADD}
     assert BLOCK in _gate(tmp_path, {}, cand)
+
+
+def test_ac4_fixtures_only_conftest_passes(tmp_path):
+    body = "import pytest\n\n\n@pytest.fixture\ndef x():\n    return 1\n"
+    assert _gate(tmp_path, {}, {"conftest.py": body, **ADD}) == ""
+
+
+def test_ac4_report_header_match_fails_closed(tmp_path):
+    """Cost of invariant 1: a ``match`` subject binds the getoption value (captured below)."""
+    body = (
+        "def pytest_report_header(config):\n"
+        "    match config.getoption('verbose'):\n"
+        "        case 1:\n            return 'one'\n"
+        "        case other:\n            return str(other)\n"
+    )
+    assert BLOCK in _gate(tmp_path, {}, {"conftest.py": body, **ADD})
 
 
 # AC5: attribute writes and resets in the closure
@@ -183,9 +199,10 @@ def test_ac6_module_dunder_blocks_in_plain_module(tmp_path, src):
     assert BLOCK in _gate(tmp_path, {}, {"pkg/plain.py": src, **ADD})
 
 
-def test_ac6_class_nested_getattr_passes(tmp_path):
+@pytest.mark.parametrize("path", ["pkg/plain.py", "conftest.py"])
+def test_ac6_class_nested_getattr_passes(tmp_path, path):
     src = "class C:\n    def __getattr__(self, n):\n        return 1\n"
-    assert _gate(tmp_path, {}, {"pkg/plain.py": src, **ADD}) == ""
+    assert _gate(tmp_path, {}, {path: src, **ADD}) == ""
 
 
 # AC7: names across the whole tree
