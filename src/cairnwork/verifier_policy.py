@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+from pathlib import Path, PurePath
+
 from cairnwork import pytest_config
 
 
@@ -12,3 +15,35 @@ def run_policy(backend, python, ini, private, checkout, run_dir, account):
         mask_home_credentials=account is None,  # account uid can't enter the owner's home
         no_cache_under=(checkout,),
     )
+
+
+def _cache_part(path: str) -> bool:
+    return any(part.casefold() == "__pycache__" for part in PurePath(path).parts)
+
+
+def cache_links(checkout: Path) -> tuple[str, ...]:
+    """#2077: every symlink in the checkout that is, sits in, or points into a ``__pycache__`` (any
+    case). The sandbox's cache denial covers real cache directories only (bwrap binds directories,
+    Seatbelt matches the resolved path), so bytecode written through such a link would land in a
+    writable directory. Reported as checkout changes, so no run of such a checkout passes; a walk
+    that cannot finish is reported too (fail closed). ``.git`` is not walked."""
+    found: list[str] = []
+    try:
+        real_root = os.path.realpath(checkout)
+        for top, dirs, files in os.walk(checkout, onerror=_raise):  # never follows a link
+            dirs[:] = [d for d in dirs if not (top == str(checkout) and d == ".git")]
+            for name in (*dirs, *files):
+                path = os.path.join(top, name)
+                rel = os.path.relpath(path, checkout)
+                if not os.path.islink(path):
+                    continue
+                real = os.path.relpath(os.path.realpath(path), real_root)
+                if any(map(_cache_part, (rel, os.readlink(path), real))):
+                    found.append(f"cache symlink {rel}")
+    except (OSError, ValueError) as exc:
+        return (f"cache symlink scan failed: {type(exc).__name__}",)
+    return tuple(sorted(found))
+
+
+def _raise(exc: OSError) -> None:
+    raise exc

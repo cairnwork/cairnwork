@@ -91,7 +91,7 @@ from cairnwork.verifier_exec import (  # low-level run primitives, split out for
     opaque_clone_id,
 )
 from cairnwork.verifier_failure_summary import failure_reason, labelled_why
-from cairnwork.verifier_policy import run_policy
+from cairnwork.verifier_policy import cache_links, run_policy
 from cairnwork.verifier_run import VerifierRun
 from cairnwork.verifier_spec import (  # re-exported for existing importers
     VerifierRejected,
@@ -339,7 +339,9 @@ def _run_one_in(batch: _Batch, spec, checkout, plugins, ini_text, private, chann
             )  # fmt: skip
         else:
             _write_new(log_path, b"no sandbox backend available: verifier not executed\n")
-    mutated = checkout_differences(ctx.repo, candidate_commit, checkout, before, account, python)
+    mutated = checkout_differences(
+        ctx.repo, candidate_commit, checkout, before, account, python
+    ) or cache_links(checkout)  # #2077: a committed cache symlink is never clean
     forged = bytecode_findings(tmp, checkout, run_dir, spec.targets, account, python)
     verdict, returncode = _read_verdict(
         channel, verdict_path, verdict_nonce, plugins, checkout, stop, returncode
