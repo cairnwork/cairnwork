@@ -6,7 +6,7 @@ import ast
 
 import pytest
 
-from cairnwork.candidate_call_shapes import env_writes, import_aliases
+from cairnwork.candidate_call_shapes import env_writes, import_aliases, module_env_writes
 
 
 def _calls(source: str) -> tuple[list[ast.AST], dict[str, str]]:
@@ -56,3 +56,75 @@ def test_aliases_undo_import_renames() -> None:
     source = "import importlib as il\nfrom unittest.mock import patch as p\nimport os.path\n"
     aliases = import_aliases(ast.parse(source))
     assert aliases == {"il": "importlib", "p": "unittest.mock.patch", "os": "os"}
+
+
+def _keys(source: str) -> set:
+    tree = ast.parse("import os\n" + source)
+    return {key for key, _ in module_env_writes(tree, import_aliases(tree))}
+
+
+D = "{'PYTHONPATH': 'v'}"
+E = "e['PYTHONPATH'] = 'v'"
+POPEN = f"subprocess.Popen(['x'], -1, None, None, None, None, None, True, False, None, {D})"
+BLOCK = [
+    f"mock.patch.dict(os.environ, values={D}).start()",
+    f"mock.patch.dict(in_dict='os.environ', values={D}).start()",
+    f"os.environ.__ior__({D})",
+    "os.environb[b'PYTHONPATH'] = b'v'",
+    "monkeypatch.setitem(os.environ, 'PYTHONPATH', 'v')",
+    f"for e in (os.environ,):\n    {E}",
+    f"def g(e=os.environ):\n    {E}",
+    f"e = os.environ if c else {{}}\n{E}",
+    f"e = x or os.environ\n{E}",
+    f"a, b = os.environ, 1\na{E[1:]}",
+    f"envs = [os.environ]\nenvs[0]{E[1:]}",
+    f"f = lambda: os.environ\nf(){E[1:]}",
+    f"dict.__ior__(os.environ, {D})",
+    f"dict.update(os.environ, {D})",
+    f"os.environ |= {D}",
+    "os.environ['PYTHONPATH']: str = 'v'",
+    "os.environ['PYTHONPATH'], x = 'v', 1",
+    "for os.environ['PYTHONPATH'] in ['v']:\n    pass",
+    "with open('f') as os.environ['PYTHONPATH']:\n    pass",
+    f"e = os.environ\n{E}",
+    "from os import *\nenviron['PYTHONPATH'] = 'v'",
+    "subprocess.run(['x'], **opts)",
+    "asyncio.create_subprocess_exec('x', *args)",
+    POPEN,
+    f"session.run_always('x', env={D})",
+    f"asyncio.create_subprocess_exec('x', env={D})",
+    f"os.execve('/bin/x', ['x'], {D})",
+    f"os.execle('/bin/x', 'x', {D})",
+    f"os.spawnve(0, '/bin/x', ['x'], {D})",
+    f"os.posix_spawn('/bin/x', ['x'], {D})",
+    "os = None\nos.environ['PYTHONPATH'] = 'v'",
+    "def f(os):\n    os.environ['PYTHONPATH'] = 'v'",
+    "from . import os\nos.environ['PYTHONPATH'] = 'v'",
+    "import json as os\nos.environ['PYTHONPATH'] = 'v'",
+    f"import subprocess as r\nimport json as r\nr.run(['x'], env={D})",
+]
+QUIET_ENV = [
+    "os.environ.get('PYTHONPATH', os.getcwd())",
+    "os.getenv('PYTHONPATH', d)",
+    "os.environ.get('PYTEST_ADDOPTS', str(1))",
+    "monkeypatch.setenv('HOME', 'h')",
+    "os.environ.setdefault('LANG', 'C')",
+    "os.environ['X'] = 'y'",
+    "subprocess.run(['git', 'x'], cwd='pkg', env={'HOME': 'h'})",
+    "env = {**os.environ, 'LANG': 'C'}",
+    "mock.patch.dict(os.environ, {'HOME': 'h'}, clear=True).start()",
+    "print(sys.path)\nfor k in os.environ:\n    print(k)",
+    "if 'A' in os.environ and len(os.environ) and dict(os.environ):\n    print(os.environ['A'])",
+    "subprocess.run(['x'], env=os.environ)\nenv = dict(os.environ.items())",
+    "cfg.path.append('vendor')",
+]
+
+
+@pytest.mark.parametrize("source", BLOCK)
+def test_an_environment_write_is_named_or_unseen(source: str) -> None:
+    assert {"PYTHONPATH", None} & _keys(source)
+
+
+@pytest.mark.parametrize("source", QUIET_ENV)
+def test_known_environment_reads_and_other_keys_stay_quiet(source: str) -> None:
+    assert not {"PYTHONPATH", None} & _keys(source)

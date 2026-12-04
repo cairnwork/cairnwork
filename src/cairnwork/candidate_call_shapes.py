@@ -87,3 +87,11 @@ def _mapping(node: ast.expr, aliases: dict[str, str]) -> list[Pair]:
     if called == "os.environ.copy" or qualname(node, aliases) in _ENVIRON:
         return []
     return [(None, None)]
+
+
+def environ_escapes(module: ast.AST, aliases: dict[str, str]) -> list[ast.AST]:
+    return []
+
+
+def module_env_writes(module: ast.AST, aliases: dict[str, str]) -> list[Pair]:
+    return [pair for node in ast.walk(module) for pair in env_writes(node, aliases)]
