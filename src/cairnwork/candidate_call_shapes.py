@@ -1,5 +1,6 @@
-"""#2045 shared shape check, part 2: environment writes (a consumer calls ``module_env_writes``;
-a ``(None, None)`` pair means *unseen*):
+"""#2045 shared shape check, parts 2 and 3: environment writes (a consumer calls
+``module_env_writes``; a ``(None, None)`` pair means *unseen*) and pytest runs (a consumer calls
+``module_pytest_runs``; ``[None]`` means unseen):
 
 * ``env_writes(node, aliases)``: the ``(key, value)`` pairs one statement or call writes.
 * ``environ_escapes(module, aliases)``: nodes that *take* ``os.environ`` / ``os.environb`` /
@@ -13,12 +14,14 @@ from __future__ import annotations
 import ast
 import builtins
 import re
+import shlex
 
 _ENVIRON = frozenset({"os.environ", "os.environb", "session.env"})  # session: nox's argument
 _RUNNERS = {f"subprocess.{f}" for f in ("run", "Popen", "call", "check_call", "check_output")}
 _RUNNERS |= {"session.run", "session.run_install", "session.install", "session.run_always"}
 _RUNNERS |= {f"asyncio.create_subprocess_{f}" for f in ("exec", "shell")}
 _EXECS = re.compile(r"os\.(exec|spawn|posix_spawn)(\w*)")
+_SHELLS = frozenset({"os.system", "os.popen", "subprocess.getoutput", "subprocess.getstatusoutput"})
 _GUARDED = frozenset({"os", "sys", "site", "subprocess", "pytest", "_pytest", "runpy", "asyncio"})
 _READERS = {"dict", "len", "list", "sorted", "set", "tuple", "print", "repr", "str", "copy.copy"}
 _METHODS = {"get", "copy", "items", "keys", "values", "update", "setdefault", "pop", "clear"}
@@ -272,3 +275,65 @@ def _mapping(node: ast.expr, aliases: dict[str, str]) -> list[Pair]:
     if called == "os.environ.copy" or qualname(node, aliases) in _ENVIRON:
         return []
     return [UNSEEN]
+
+
+def command_argv(node: ast.Call, aliases: dict[str, str]) -> list[str | None] | None:
+    """Words of the command a subprocess / ``session.run`` / ``os.system`` call really runs: text
+    for a constant word, None for any other; ``[None]`` when the command cannot be seen at all.
+    None when the call runs no command."""
+    name = qualname(node.func, aliases) or ""
+    if name not in _RUNNERS and name not in _SHELLS:
+        return None
+    shell = name in _SHELLS or any(
+        k.arg == "shell" and not (isinstance(k.value, ast.Constant) and not k.value.value)
+        for k in node.keywords
+    )
+    first = node.args[0] if node.args else None
+    if name.startswith("session."):
+        words: list[ast.expr] = list(node.args)
+    elif isinstance(first, ast.List | ast.Tuple):
+        words = list(first.elts)
+    elif first is not None and _text(first) is not None:
+        words, shell = [first], True
+    else:
+        return [None]
+    return _split([_text(w) for w in words], shell)
+
+
+def _split(words: list[str | None], shell: bool) -> list[str | None]:
+    if not shell:
+        return words
+    try:
+        return [part for w in words for part in ([None] if w is None else shlex.split(w))]
+    except ValueError:
+        return [None]
+
+
+def argv_pytest_args(words: list[str | None]) -> list[str | None] | None:
+    """Arguments pytest gets when ``words`` (a command's argv) run it, else None."""
+    for i, word in enumerate(words):
+        if word is not None and word.rsplit("/", 1)[-1] in ("pytest", "py.test"):
+            return words[i + 1 :]
+    return None
+
+
+def pytest_args(node: ast.Call, aliases: dict[str, str]) -> list[str | None] | None:
+    """Arguments a call really passes to pytest: ``pytest.main(...)``, or a command whose word is
+    ``pytest`` / ``py.test`` (also after ``-m``). Same None rules as :func:`command_argv`."""
+    if qualname(node.func, aliases) == "pytest.main":
+        given = [*node.args[:1], *(k.value for k in node.keywords if k.arg == "args")]
+        if not given:
+            return []
+        if isinstance(given[0], ast.List | ast.Tuple):
+            return [_text(e) for e in given[0].elts]
+        return _split([_text(given[0])], True)
+    argv = command_argv(node, aliases)
+    if argv is None or argv == [None]:
+        return argv
+    return argv_pytest_args(argv)
+
+
+def module_pytest_runs(module: ast.AST, aliases: dict[str, str]) -> list[list[str | None]]:
+    """The arguments of every pytest run ``module`` makes (see :func:`pytest_args`)."""
+    calls = (n for n in ast.walk(module) if isinstance(n, ast.Call))
+    return [args for n in calls if (args := pytest_args(n, aliases)) is not None]

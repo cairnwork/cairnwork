@@ -6,7 +6,12 @@ import ast
 
 import pytest
 
-from cairnwork.candidate_call_shapes import env_writes, import_aliases, module_env_writes
+from cairnwork.candidate_call_shapes import (
+    env_writes,
+    import_aliases,
+    module_env_writes,
+    module_pytest_runs,
+)
 
 
 def _calls(source: str) -> tuple[list[ast.AST], dict[str, str]]:
@@ -124,3 +129,32 @@ def test_an_environment_write_is_named_or_unseen(source: str) -> None:
 @pytest.mark.parametrize("source", QUIET_ENV)
 def test_known_environment_reads_and_other_keys_stay_quiet(source: str) -> None:
     assert not {"PYTHONPATH", None} & _keys(source)
+
+
+def _pytest(source: str) -> list:
+    module = ast.parse(source)
+    return module_pytest_runs(module, import_aliases(module))
+
+
+RUNS = [
+    ("import pytest\npytest.main(['-p', 'plugx', name])", [["-p", "plugx", None]]),
+    ("import pytest\npytest.main('-p plugx')", [["-p", "plugx"]]),
+    ("import subprocess\nsubprocess.run(['pytest', '-pplugx'])", [["-pplugx"]]),
+    ("import subprocess as s, sys\ns.call([sys.executable, '-m', 'pytest', '-x'])", [["-x"]]),
+    ("from subprocess import run as r\nr('py.test -p plugx', shell=True)", [["-p", "plugx"]]),
+    ("def s(session):\n    session.run('pytest', '-p', 'plugx')", [["-p", "plugx"]]),
+    ("import subprocess\nsubprocess.run(f'python -m {name}', shell=True)", [[None]]),
+    ("import os\nos.system(command)", [[None]]),
+    ("import subprocess\nsubprocess.run(argv)", [[None]]),
+]
+NO_RUN = [
+    "ARGS = ['pytest', '-p', 'plugx']",
+    "'''Run pytest -p plugx by hand.'''",
+    "import subprocess\nsubprocess.run(['git', 'status'])\nprint('pytest -p plugx')",
+    "import subprocess, sys\nsubprocess.run([sys.executable, 'tool.py'], check=True)",
+]
+
+
+@pytest.mark.parametrize(("source", "expected"), [*RUNS, *((n, []) for n in NO_RUN)])
+def test_only_real_pytest_runs_count(source: str, expected: list) -> None:
+    assert _pytest(source) == expected
