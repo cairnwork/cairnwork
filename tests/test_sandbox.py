@@ -282,16 +282,16 @@ def test_a_replaced_checkout_fails_the_run(project, tmp_path):
     """The child may write the work directory, so it could move its checkout away and put a
     symlink in its place; the owner then must not compare (or trust) another tree."""
     code = (
-        "import os\n"
-        "from pathlib import Path\n"
-        "def test_swap():\n"
+        "import os\nfrom pathlib import Path\ndef test_swap():\n"
         "    repo = Path(__file__).resolve().parents[1]\n"
-        "    os.rename(repo, repo.parent / 'moved')\n"
+        "    try:\n        os.rename(repo, repo.parent / 'moved')\n    except OSError:\n"
+        "        print('REFUSED', repo.is_dir() and not repo.is_symlink())\n        raise\n"
         "    os.symlink(repo.parent / 'moved', repo)\n"
     )
     result = verify(project, tmp_path, {"tests/test_swap.py": code}, "tests/test_swap.py")
     assert not result.observation.passed
-    assert "checkout replaced" in result.mutated
+    seen = "REFUSED True" in result.log_path.read_text()  # Seatbelt: refused, bwrap: detected
+    assert (not result.mutated) if seen else ("checkout replaced" in result.mutated)
 
 
 @pytest.mark.sandbox

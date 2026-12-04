@@ -91,6 +91,7 @@ from cairnwork.verifier_exec import (  # low-level run primitives, split out for
     opaque_clone_id,
 )
 from cairnwork.verifier_failure_summary import failure_reason, labelled_why
+from cairnwork.verifier_policy import run_policy
 from cairnwork.verifier_run import VerifierRun
 from cairnwork.verifier_spec import (  # re-exported for existing importers
     VerifierRejected,
@@ -330,11 +331,7 @@ def _run_one_in(batch: _Batch, spec, checkout, plugins, ini_text, private, chann
         before, backend = os.lstat(checkout), cairnwork_sandbox.select()
         profile, evidence, returncode, timed_out, survivors = None, None, None, False, 0
         if backend is not None:
-            profile = backend.policy(
-                read_roots=(*pytest_config.interpreter_roots(python), ini, private / "guard"),
-                write_roots=(checkout.parent, run_dir),
-                mask_home_credentials=account is None,  # account uid can't enter the owner's home
-            )
+            profile = run_policy(backend, python, ini, private, checkout, run_dir, account)
             profile, returncode, timed_out, survivors, evidence = _run_confined(
                 batch.deny, profile, python, argv, profile_path, checkout, env, timeout, log_path,
                 account, backend, (*(channel.pass_fds if channel else ()), *probe.pass_fds),

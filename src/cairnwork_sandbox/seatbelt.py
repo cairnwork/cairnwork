@@ -3,23 +3,19 @@
 Rules learned from Nexus-new (docs/LESSONS_FROM_NEXUS.md; knowledge
 nexus/research/2026-10-19-layer1-policy-sandbox-L1):
 
-- default deny; reads only from an allow-list (system libraries, the Python
-  installation, the checkout); writes only to the checkout and a per-run
-  directory; no network; credential stores denied again as the last rules;
-- the binary is called by absolute path and probed with a real run;
-  when it is missing or broken the caller must fail closed (``available``
-  returns False and nothing runs unconfined);
-- every path is resolved to its real path (``/tmp`` and ``/var`` are symlinks)
-  and checked for characters that could rewrite the policy;
-- ``/dev/null`` must be writable or pytest dies with INTERNALERROR.
+- default deny; reads only from an allow-list (system libraries, the Python installation, the
+  checkout); writes only to the checkout and a per-run directory; no network; credential stores
+  denied again as the last rules;
+- the binary is called by absolute path and probed with a real run; when it is missing or broken
+  the caller must fail closed (``available`` returns False and nothing runs unconfined);
+- every path is resolved to its real path (``/tmp``, ``/var`` are symlinks) and checked for
+  characters that could rewrite the policy; ``/dev/null`` must be writable (pytest INTERNALERROR).
 
-Known gap: a confined process can still read the arguments and environment of
-other processes run by the same user (sysctl KERN_PROCARGS2); no Seatbelt rule
-tried blocked it. Running under a separate uid does: see cairnwork/verifier_account.py.
+Known gap: a confined process can still read other same-user processes' arguments and environment
+(sysctl KERN_PROCARGS2); no rule blocked it. A separate uid does: cairnwork/verifier_account.py.
 
-File metadata (stat) is readable everywhere: Python cannot start without it.
-That leaks names, sizes and times, not contents. Seatbelt is a macOS tool
-Apple documents as legacy; it confines, it is not a portable production sandbox.
+File metadata (stat) is readable everywhere (Python cannot start without it): names, sizes and
+times leak, not contents. Apple documents Seatbelt as legacy; not a portable production sandbox.
 """
 
 from __future__ import annotations
@@ -36,14 +32,11 @@ SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 _SAFE = re.compile(r"^/[A-Za-z0-9 _./+@~-]*$")
 TIMEZONE_DATA = "/private/var/db/timezone"  # zoneinfo, localtime: tz/<any version>/ (#802)
 SYSTEM_READ_SUBPATHS = ("/usr/lib", "/usr/share", "/System/Library", "/dev", TIMEZONE_DATA)
-# /usr/bin/shasum is a perl script: perl must read it, or every verifier that hashes a file
-# fails with "Can't open perl script". Exactly these two literal paths (council action 3, C1);
-# the rest of /usr/bin stays unreadable (tests/test_seatbelt_shasum.py).
+# /usr/bin/shasum is a perl script: perl must read it, or a verifier that hashes a file fails.
+# Exactly these two literal paths (council action 3, C1); the rest of /usr/bin stays unreadable.
 SHASUM_SCRIPTS = ("/usr/bin/shasum", "/usr/bin/shasum5.34")
-# stdlib mimetypes.init() opens this public system file if it exists and does not catch
-# PermissionError, so a package that calls mimetypes.init() at import fails collection (#1997).
-# Exactly this one literal realpath (Seatbelt matches the resolved path, so /etc/... reads are
-# covered too); no wildcard, no subpath, no wider /etc read.
+# stdlib mimetypes.init() opens this public system file and does not catch PermissionError, so a
+# package that calls it at import fails collection (#1997). Exactly this literal realpath.
 MIME_TYPES_FILES = ("/private/etc/apache2/mime.types",)
 SYSTEM_READ_LITERALS = (
     "/",
@@ -57,6 +50,7 @@ SYSTEM_READ_LITERALS = (
 # Where xcodebuild records that the Xcode license was accepted; a full Xcode's tools
 # refuse to run without reading it. It holds no user data.
 XCODE_LICENSE_PLIST = "/Library/Preferences/com.apple.dt.Xcode.plist"
+CACHE_TAIL = r"(.*/)?__pycache__(/.*)?$"
 DEVICE_WRITES = ("/dev/null", "/dev/tty", "/dev/dtracehelper")
 CREDENTIAL_HOME_PATHS = (
     ".ssh", ".aws", ".gnupg", ".netrc", ".config", ".docker", ".kube", "Library/Keychains",
@@ -96,9 +90,8 @@ def _sem_rule_from_probes(regex_rule: str, baseline: int | None, regex: int | No
     """Pick the semaphore rule from the two probe exit codes (pure, so it is testable).
 
     Only a *confirmed* regex rejection (the baseline policy runs, the regex policy gets a
-    definite non-zero exit) falls back to the broad (allow ipc-posix-sem). A probe that could
-    not run or was inconclusive (None: timeout/OSError; or a failing baseline) fails closed:
-    no semaphore rule at all, so semaphores stay denied.
+    definite non-zero exit) falls back to the broad (allow ipc-posix-sem). An inconclusive probe
+    (None: timeout/OSError; or a failing baseline) fails closed: no semaphore rule at all.
     """
     if regex == 0:
         return regex_rule
@@ -184,14 +177,17 @@ def _local_directory_only() -> bool:
     )
 
 
-def _pyc_under(root: Path) -> str:
-    """#368: a filter for every ``*.pyc`` below root. Bytecode the run writes is never read back, so
-    a redirected sys.pycache_prefix cannot load a forged pyc it removes before the after-run scan.
-    Seatbelt matches a symlink by its target, so none may be created under a .pyc name there, and no
-    .pyc there may be unlinked (else RENAME_SWAP swaps a symlink in); one in the candidate commit is
-    the after-run scan's. '.' and '+' are the only regex metacharacters sbpl_path lets through."""
+def _pyc_under(root: Path, tail: str = r".*\.pyc$") -> str:
+    """#368: a filter for every ``*.pyc`` below root (#2051: ``tail`` selects ``__pycache__``), so a
+    redirected pycache_prefix cannot load a forged pyc. Seatbelt matches a symlink by its target:
+    none may be created or unlinked (RENAME_SWAP). Only '.' and '+' are regex metacharacters."""
     escaped = re.sub(r"([.+])", r"\\\1", sbpl_path(root))
-    return f'(regex #"^{escaped}/.*\\.pyc$")'
+    return f'(regex #"^{escaped}/{tail}")'
+
+
+def _anchors(roots: tuple[Path, ...]) -> list[str]:
+    """#2051: each root and its ancestors: a rename must not move the checkout out of its rule."""
+    return [sbpl_path(q) for p in roots for q in (Path(sbpl_path(p)), *Path(sbpl_path(p)).parents)]
 
 
 def build_profile(
@@ -199,19 +195,18 @@ def build_profile(
     write_roots: tuple[Path, ...],
     home: Path | None = None,
     allow_ipc: bool = True,
+    no_cache_under: tuple[Path, ...] = (),
 ) -> Profile:
     """Default-deny profile: reads from system + read_roots, writes to write_roots only.
 
-    ``allow_ipc`` covers POSIX/SysV IPC only. False (the blackbox run, #311) drops the semaphore
-    rule, so deny-by-default refuses every IPC operation: the run can neither create nor open a
-    named semaphore, POSIX shared memory or an existing SysV object. The trailing ``(deny
-    ipc*)`` only states that; the dropped rule is what does it. What no profile closes on macOS:
-    these namespaces are global, a lookup of an absent name fails (ENOENT) before the sandbox is
-    asked (EPERM), and creating a new SysV object is not mediated, so whether a name or key
-    exists stays observable (docs/SECURITY.md, #316). The user-record lookup (``libinfo``, #527)
-    is allowed in every profile when ``_local_directory_only()`` holds, else noted (unhashed)."""
+    ``allow_ipc`` False (the blackbox run, #311) drops the semaphore rule, so deny-by-default
+    refuses every named semaphore, POSIX shared memory and SysV operation (``(deny ipc*)`` states
+    it). No profile closes: these namespaces are global, so whether a name or key exists stays
+    observable (docs/SECURITY.md, #316). The user-record lookup (``libinfo``, #527) is allowed in
+    every profile when ``_local_directory_only()`` holds, else noted (unhashed).
+    ``no_cache_under`` (#2051): checkouts whose ``__pycache__`` is write-denied; '/' is refused."""
     real_home = sbpl_path(home or Path.home())
-    for root in (*read_roots, *write_roots):
+    for root in (*read_roots, *write_roots, *no_cache_under):
         _require_narrow(sbpl_path(root), real_home)
     reads = [f'(subpath "{sbpl_path(p)}")' for p in (*read_roots, *write_roots)]
     writes = [f'(subpath "{sbpl_path(p)}")' for p in write_roots]
@@ -243,6 +238,8 @@ def build_profile(
         *[f"(deny file-read-data {rule})" for rule in pycs],
         *[f"(deny file-write-create (require-all {rule} (vnode-type SYMLINK)))" for rule in pycs],
         *[f"(deny file-write-unlink {rule})" for rule in pycs],
+        *[f"(deny file-write* {_pyc_under(p, CACHE_TAIL)})" for p in no_cache_under],
+        *[f'(deny file-write-unlink (literal "{a}"))' for a in _anchors(no_cache_under)],
         *([LIBINFO_RULE] if user_record else []),
         "(deny network*)",
         *([] if allow_ipc else ["(deny ipc*)"]),
@@ -290,13 +287,11 @@ class SeatbeltBackend:
         home: Path | None = None,
         mask_home_credentials: bool = True,
         allow_ipc: bool = True,
+        no_cache_under: tuple[Path, ...] = (),
     ) -> Policy:
-        # Seatbelt is default-deny (allow-list): the owner's home is unreadable whether or not
-        # the explicit credential denies are present, and they mount nothing, so there is no
-        # EPERM under the dedicated account. mask_home_credentials is accepted for the Backend
-        # protocol and intentionally ignored (macOS behaviour is unchanged on either path);
-        # allow_ipc is used (#311).
-        return build_profile(read_roots, write_roots, home, allow_ipc)
+        # Seatbelt is default-deny (allow-list): the home is unreadable either way and nothing is
+        # mounted, so mask_home_credentials is ignored; allow_ipc (#311), no_cache_under (#2051).
+        return build_profile(read_roots, write_roots, home, allow_ipc, no_cache_under)
 
     def wrap(self, argv: list[str], policy_path: Path) -> list[str]:
         return wrap(argv, policy_path)
