@@ -147,14 +147,26 @@ def _collect(repo: Path, commit: str, known: frozenset[tuple[str, str]]) -> _Acc
                 _tox(acc, leaf, text)
         except (*_ERRORS, *_PARSE):
             acc.widen(f"config {path} cannot be read")
+    links = _link_paths(repo, commit)
     sources: dict[str, list[str]] = {}
     for path, oid in acc.tree.items():
-        if (
+        if path.casefold().endswith(".py") and path in links:
+            acc.widen(f"source {path} is a symlink")  # its target is not read as this path
+        elif (
             path.casefold().endswith(".py") and (path, oid) not in known
         ):  # test_commit: changed only
             sources.setdefault(oid, []).append(path)
     scan_sources(repo, sources, acc)
     return acc
+
+
+def _link_paths(repo, commit: str) -> frozenset[str]:
+    items = read_git_bytes(repo, "ls-tree", "-r", "-z", commit).split(b"\0")
+    return frozenset(
+        i.split(b"\t", 1)[1].decode("utf-8", "surrogateescape")
+        for i in items
+        if i.startswith(b"120000 ")
+    )
 
 
 def _tox(acc: _Acc, leaf: str, text: str) -> None:
