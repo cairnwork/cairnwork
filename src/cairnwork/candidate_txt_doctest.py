@@ -38,21 +38,60 @@ _INERT_DOCTEST_WORDS = frozenset({"--doctest-modules", "--doctest-continue-on-fa
 _SYMLINK_MODE = "120000"
 # Encodings a doctest file may be read in when the encoding is not known for sure (a doctest
 # option in addopts or a conftest is not parsed here). A file with examples in any of them counts.
-_PROBE_ENCODINGS = ("utf-8-sig", "latin-1", "utf-16")
+_PROBE_ENCODINGS = (
+    "utf-8-sig",
+    "latin-1",
+    "utf-16",
+    "utf-16-le",
+    "utf-16-be",
+    "utf-32",
+    "utf-32-le",
+    "utf-32-be",
+    # EBCDIC code pages pytest may be told to read doctests in (a `>>>` is not ASCII there)
+    "cp037",
+    "cp273",
+    "cp424",
+    "cp500",
+    "cp875",
+    "cp1026",
+    "cp1140",
+    "cp1141",
+    "cp1142",
+    "cp1143",
+    "cp1144",
+    "cp1145",
+    "cp1146",
+    "cp1147",
+    "cp1148",
+    "cp1149",
+)
+# A `>>>` prompt in a wide encoding, for a file that no probe above reads examples from.
+_WIDE_PROMPTS = tuple(
+    ">>>".encode(enc) for enc in ("utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be")
+)
 
 
 def collected_text_paths(repo: Path, commit: str, paths: list[str]) -> dict[str, str]:
-    """Map each changed non-.py path that pytest may collect as a doctest to its doctest encoding.
+    """Map each changed non-.py path that pytest may collect as a doctest to the encoding its
+    examples are read in.
 
     The collection surface is every pytest config and conftest in the commit, not only the root,
     because a nested config is read for the files under it. A config or conftest that cannot be
     read, or that touches doctest in a form not parsed here, collects every changed non-.py file.
+    When the commit names a doctest encoding anywhere (an ini key, an addopts word, a conftest
+    mark), a file whose examples read in any other encoding is refused. Otherwise the file is
+    scanned in the encoding that found its examples (the default when it has any there).
     A symlink that may be collected is refused: its blob holds only a target name."""
     modes = _tree_modes(repo, commit)
+    surface: list[bytes] = []
+    fallback = False
     try:
-        globs, encoding = _config_surface(repo, commit, modes)
+        globs, encoding = _config_surface(repo, commit, modes, surface)
     except (GitCommandError, OSError, UnicodeError, ValueError, PytestConfigError):
-        globs, encoding = {_FAIL_CLOSED_GLOB}, _DEFAULT_ENCODING
+        globs, encoding, fallback = {_FAIL_CLOSED_GLOB}, _DEFAULT_ENCODING, True
+    if _changes_collection_code(paths, surface):
+        globs.add(_FAIL_CLOSED_GLOB)
+    pinned = fallback or encoding != _DEFAULT_ENCODING or _names_encoding(surface)
     exact = globs - {_FAIL_CLOSED_GLOB}
     collected: dict[str, str] = {}
     for path in paths:
@@ -60,27 +99,66 @@ def collected_text_paths(repo: Path, commit: str, paths: list[str]) -> dict[str,
             continue
         if modes.get(path) == _SYMLINK_MODE:
             raise ValueError(f"{commit}:{path} is a symlink that pytest may collect as a doctest")
-        if not _collected(path, exact) and not _has_examples(repo, commit, path, encoding):
+        found = _example_encodings(repo, commit, path, encoding)
+        if not _collected(path, exact) and not found:
             continue  # only the fail-closed `*` reaches it, and it holds nothing doctest runs
-        collected[path] = encoding
+        if pinned and found and encoding not in found:
+            raise ValueError(
+                f"{commit}:{path} has examples in an encoding the doctest settings do not name"
+            )
+        collected[path] = encoding if encoding in found or not found else found[0]
     return collected
 
 
-def _has_examples(repo: Path, commit: str, path: str, encoding: str) -> bool:
-    """False for a file under the fail-closed `*` that no candidate encoding reads examples from
-    (binary, or undecodable in every encoding, or no parseable example): pytest would not run
-    anything from it. A file that reads examples in any encoding pytest might use stays collected.
-    A blob that cannot be read here stays collected."""
+def _example_encodings(repo: Path, commit: str, path: str, encoding: str) -> list[str]:
+    """Encodings (the configured one first) in which the file reads doctest examples. Empty when
+    no probe reads any, so pytest would run nothing from it. A blob that cannot be read here
+    stays collected in the configured encoding. Wide-encoded prompts that no probe reads raise
+    (fail closed)."""
     try:
         raw = read_git_bytes(repo, "cat-file", "blob", f"{commit}:{path}")
     except GitCommandError:
-        return True
+        return [encoding]
+    found: list[str] = []
     for candidate in dict.fromkeys((encoding, *_PROBE_ENCODINGS)):
         try:
             if doctest_source(raw, candidate):
-                return True
+                found.append(candidate)
         except (ValueError, UnicodeError):
             continue
+    if not found and any(prompt in raw for prompt in _WIDE_PROMPTS):
+        # prompts pytest may run, in an encoding no probe reads: refuse rather than skip
+        raise ValueError(f"{commit}:{path} has wide-encoded prompts no probe encoding reads")
+    return found
+
+
+def _names_encoding(surface: list[bytes]) -> bool:
+    """True when a config or conftest names a doctest encoding in any form (ini key, addopts
+    word, conftest attribute or _inicache write)."""
+    return any(
+        any(
+            mark in data.lower()
+            for mark in (b"doctest_encoding", b"doctest-encoding", b"_inicache")
+        )
+        for data in surface
+    )
+
+
+def _changes_collection_code(paths: list[str], surface: list[bytes]) -> bool:
+    """True when the candidate changes code pytest loads as part of collection: a conftest, or a
+    module a config or conftest names (pytest_plugins, -p). Whether the change is harmless is not
+    read: a dynamic option name (setattr with a joined string) cannot be seen in the text, so every
+    such change falls back to the fail-closed `*` (a conservative choice, not a per-line
+    verdict)."""
+    names = {path.rsplit("/", 1)[-1].casefold() for path in paths}
+    if "conftest.py" in names:
+        return True
+    text = b"\n".join(surface).lower()
+    for path in paths:
+        if path.endswith(".py"):
+            stem = path.rsplit("/", 1)[-1][: -len(".py")].casefold().encode()
+            if stem and stem in text:
+                return True
     return False
 
 
@@ -94,8 +172,11 @@ def _tree_modes(repo: Path, commit: str) -> dict[str, str]:
     return modes
 
 
-def _config_surface(repo: Path, commit: str, modes: dict[str, str]) -> tuple[set[str], str]:
-    """Return every doctest_glob pattern and the one doctest_encoding of the commit's configs."""
+def _config_surface(
+    repo: Path, commit: str, modes: dict[str, str], surface: list[bytes]
+) -> tuple[set[str], str]:
+    """Return every doctest_glob pattern and the one doctest_encoding of the commit's configs.
+    Each config and conftest blob is also appended to `surface` (the names they may load)."""
     globs = {_DEFAULT_GLOB}
     encodings: set[str] = set()
     for path, mode in modes.items():
@@ -104,6 +185,7 @@ def _config_surface(repo: Path, commit: str, modes: dict[str, str]) -> tuple[set
             if mode == _SYMLINK_MODE:
                 raise ValueError(f"{path} is a symlinked pytest config")
             raw = read_git_bytes(repo, "cat-file", "blob", f"{commit}:{path}")
+            surface.append(raw)
             try:
                 text = raw.decode("utf-8")
             except UnicodeDecodeError:
@@ -122,8 +204,12 @@ def _config_surface(repo: Path, commit: str, modes: dict[str, str]) -> tuple[set
                     table = _section(text, section, form, path)
                     if table is not None:
                         _add_table(table, path.rpartition("/")[0], globs, encodings)
-        elif name == "conftest.py" and mode != _SYMLINK_MODE:
-            data = read_git_bytes(repo, "cat-file", "blob", f"{commit}:{path}").lower()
+        elif name == "conftest.py":
+            if mode == _SYMLINK_MODE:
+                raise ValueError(f"{path} is a symlinked conftest that pytest may load")
+            data = read_git_bytes(repo, "cat-file", "blob", f"{commit}:{path}")
+            surface.append(data)
+            data = data.lower()
             if any(mark in data for mark in _CONFTEST_MARKS):
                 globs.add(_FAIL_CLOSED_GLOB)
     if len(encodings) > 1:
