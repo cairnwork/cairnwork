@@ -146,7 +146,7 @@ def test_collect_passes_exact_spec_context_run_id_and_removes_log_parent(monkeyp
     (run.log_path.parent / "record").write_text("private evidence")
     calls = []
 
-    def verifiers(*args: Any, **_kw: Any) -> tuple[Any, ...]:
+    def verifiers(*args: Any) -> tuple[Any, ...]:
         calls.append(args)
         return (run,)
 
@@ -168,7 +168,7 @@ def test_collect_rejects_multiple_runs_without_reading_and_cleans_each_parent(
     for run in runs:
         run.log_path.parent.mkdir()
     read_calls = []
-    monkeypatch.setattr(deferred_collected, "run_verifiers", lambda *args, **_k: runs)
+    monkeypatch.setattr(deferred_collected, "run_verifiers", lambda *args: runs)
     monkeypatch.setattr(
         deferred_collected, "read_collected", lambda run: read_calls.append(run) or Collected()
     )
@@ -181,11 +181,11 @@ def test_collect_fault_and_missing_record_reasons_are_stable(monkeypatch):
     token = deferred_collected._WHY.set({})
     try:
         monkeypatch.setattr(
-            deferred_collected, "run_verifiers", lambda *a, **_k: (_ for _ in ()).throw(OSError())
+            deferred_collected, "run_verifiers", lambda *a: (_ for _ in ()).throw(OSError())
         )
         assert deferred_collected._collect(None, "c", (), "fault") is None
         assert deferred_collected._why()["fault"] == "collect-fault"
-        monkeypatch.setattr(deferred_collected, "run_verifiers", lambda *a, **_k: ())
+        monkeypatch.setattr(deferred_collected, "run_verifiers", lambda *a: ())
         assert deferred_collected._collect(None, "c", (), "empty") is None
         assert deferred_collected._why()["empty"] == "collect-no-record"
     finally:

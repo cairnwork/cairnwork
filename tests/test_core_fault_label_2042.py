@@ -209,6 +209,22 @@ def test_fault_type_needs_code_core_error_as_well_as_class_and_status_zero():
     assert fault_type(_notary_fault_row(), None) is None
 
 
+@pytest.mark.parametrize("status", [False, True, 0.0])
+def test_non_int_core_status_is_never_labelled_a_fault(repo, tmp_path, status):
+    # #2042 r4: bool and float statuses are Core's own format error, never the notary's CORE_FAULT
+    notary = Notary(tmp_path / "n.sqlite", core_verify=lambda _r: (status, _notary_fault_row()))
+    verdict, recorded = _notarize(notary, repo)
+    assert not verdict.verified and recorded is not None and not recorded.verified
+    assert "CORE_FAULT" not in str(verdict.response)
+    assert "CORE_FAULT" not in verdict_reason(False, verdict, recorded)
+
+
+def test_bool_and_float_zero_statuses_are_not_fault_labels():
+    assert fault_type(_notary_fault_row(), False) is None
+    assert fault_type(_notary_fault_row(), cast(Any, 0.0)) is None
+    assert _safe_type(None) == "unknown"
+
+
 def test_safe_type_keeps_a_64_character_token_and_rejects_65():
     assert _safe_type("A" * 64) == "A" * 64
     assert _safe_type("A" * 65) == "unknown"
