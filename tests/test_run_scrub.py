@@ -198,7 +198,7 @@ def test_recorder_discards_its_private_dir_on_every_ordinary_exit(tmp_path, monk
                 batch, VerifierSpec("recorder", ()), _Checkout(tmp_path, f"{attempt}-x-v0")
             )
     else:
-        result = verifiers._run_one(
+        result: Any = verifiers._run_one(
             batch, VerifierSpec("recorder", ()), _Checkout(tmp_path, f"{attempt}-x-v0")
         )
         assert result.passed == (outcome == "pass")
