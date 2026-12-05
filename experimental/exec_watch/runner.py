@@ -53,7 +53,10 @@ def _added_dirs(cand: Path, base: Path, job: Job) -> set[str]:
 def run_side(job: Job, checkout: Path, hook: Path, log: Path) -> Run:
     log.write_text("")
     env = {key: os.environ[key] for key in ENV_KEEP if key in os.environ}
-    roots = [str(hook), *(str(checkout / _safe_rel(p)) for p in job.pythonpath)]
+    roots = [
+        str(hook),
+        *(str(checkout / (p if p == "." else _safe_rel(p))) for p in job.pythonpath),
+    ]
     env.update(
         PYTHONPATH=os.pathsep.join(roots),
         PYTHONDONTWRITEBYTECODE="1",
