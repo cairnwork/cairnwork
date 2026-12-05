@@ -23,6 +23,7 @@ EDIT_PY = '"""\n>>> import sys\n>>> getattr(sys, "pa" + "th").insert(0, "pkg")\n
 NOTES = {"pkg/notes.py": NOTES_PY}
 
 # --- L: symlinks. (base files, candidate links); the candidate also adds pkg/json.py ---
+CFG = "[pytest]\nfilterwarnings = ignore::evlink.W\n"
 LINK_BLOCKS = [
     pytest.param(NOTES, {"docs/test_x.txt": "../pkg/notes.py"}, id="link-txt-to-py-docstring"),
     pytest.param(NOTES, {"docs/x.rst": "../pkg/notes.py"}, id="link-rst-to-py"),
@@ -54,6 +55,13 @@ LINK_PASSES = [
         {"docs/test_y.txt": "../pkg/plain2.py"},
         id="link-to-py-without-doctest",
     ),
+]
+LINK_ESCAPES = [  # suffix-less links that leave the tree stay refused (file and directory)
+    pytest.param({}, {"docs/x": "/abs/file"}, id="nosuffix-abs-file"),
+    pytest.param({}, {"docs/x": "../../outside"}, id="nosuffix-up-file"),
+    pytest.param({"pytest.ini": CFG}, {"evlink": "/abs/dir"}, id="nosuffix-abs-dir-in-config"),
+    pytest.param({"pytest.ini": CFG}, {"evlink": "../sib"}, id="nosuffix-up-dir-in-config"),
+    pytest.param({}, {"docs/a": "b", "docs/b": "/abs/file"}, id="nosuffix-chain-to-abs"),
 ]
 TEXT_BLOCKS = [  # reflection in a regular text doctest (same scanner the links now reach)
     pytest.param(
@@ -116,6 +124,15 @@ WARN_PASSES = [
 @pytest.mark.parametrize(("base", "links"), LINK_BLOCKS)
 def test_link_blocks(tmp_path, base, links):
     assert BLOCK in _gate(tmp_path, base, ADD, links)
+
+
+@pytest.mark.parametrize(("base", "links"), LINK_ESCAPES)
+def test_link_escapes_refused(tmp_path, base, links):
+    assert BLOCK in _gate(tmp_path, base, ADD, links)
+
+
+def test_dangling_nosuffix_link_keeps_narrowed_behaviour(tmp_path):
+    assert _gate(tmp_path, {}, ADD, {"docs/x": "nowhere"}) == ""
 
 
 @pytest.mark.parametrize(("base", "links"), LINK_PASSES)

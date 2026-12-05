@@ -16,7 +16,9 @@ file so the caller can refuse an added file named like an imported module.
 Links (#2094 round 1): a link is followed one path component at a time, as the kernel does, up to
 40 hops. One that ends at an in-tree directory adds nothing (its files are read under their own
 paths); one that is absolute, leaves the tree, dangles, loops or ends at a gitlink raises
-``ValueError`` and the caller counts it as a launch (false refusal: a repository with such a link).
+``ValueError`` and the caller counts it as a launch (false refusal: a repository with such a link),
+except that a suffix-less link that dangles or loops inside the tree is only recorded as unresolved;
+a suffix-less link that is absolute or leaves the tree is always refused.
 
 Failure: a blob that cannot be read, or is over the read cap, raises ``GitCommandError``; the caller
 counts that as a doctest launch. Capability ceiling: it is the scanner's own: code written to disk
@@ -70,6 +72,10 @@ def read_blobs(repo, oids: Iterable[str]) -> dict[str, bytes]:
 _DIR = "\0dir:"
 
 
+class _Unreadable(ValueError):
+    """A link that dangles or loops inside the tree: the only kind a suffix-less name may skip."""
+
+
 def link_files(
     repo,
     entries: Mapping[str, tuple[str, str]],
@@ -93,9 +99,9 @@ def link_files(
     for path in sorted(links):
         try:
             oid = _resolve(path, targets, entries, dirs)
-        except ValueError:
-            if "." in path.rsplit("/", 1)[-1]:
-                raise
+        except ValueError as error:
+            if "." in path.rsplit("/", 1)[-1] or not isinstance(error, _Unreadable):
+                raise  # suffixed, absolute or leaving the tree: fail closed
             if unresolved is not None:
                 unresolved.add(path)
             continue  # no suffix: no text file name, and the target is not candidate content
@@ -126,15 +132,17 @@ def _resolve(path: str, targets: Mapping[str, str], entries: Mapping, dirs: set[
             continue
         hops += 1
         target = targets[here]
-        if hops > _HOPS or target.startswith("/"):
-            raise ValueError(f"{path!r}: symlink loops or is absolute")
+        if target.startswith("/"):
+            raise ValueError(f"{path!r}: symlink is absolute")
+        if hops > _HOPS:
+            raise _Unreadable(f"{path!r}: symlink loops")
         pending = target.split("/") + pending
     whole = "/".join(done)
     if not whole or whole in dirs:
         return _DIR + whole
     mode, oid = entries.get(whole, ("", ""))
     if mode not in _REGULAR:
-        raise ValueError(f"{path!r}: symlink does not end at a file in the tree")
+        raise _Unreadable(f"{path!r}: symlink does not end at a file in the tree")
     return oid
 
 
