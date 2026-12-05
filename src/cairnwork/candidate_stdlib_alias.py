@@ -16,9 +16,12 @@ second name the change set never lists: the candidate edits ``pkg/impl.py`` and 
 can differ. The walk keeps one state per pair of real directories, so a link to a parent directory
 (``pkg/self -> .``) ends instead of unfolding without end.
 
-A link is followed as far as any host would follow it: a target name that matches one entry only
-by case is that entry, and a chain is followed up to the higher kernel limit (40); beyond it no
-host resolves the chain, so it reaches no code, like a dangling link or a closed cycle. A link to
+A link is followed as far as any host would follow it, under both host semantics, and a change
+either one reports is reported: a host that folds names (case, Unicode NFC/NFD, sharp s versus
+"ss") reads a target name that matches one entry only by folding as that entry, a host that keeps
+names exact reads it as no entry, so a change that reaches different code on the two is never
+judged unchanged by picking one (#2096). A chain is followed up to the higher kernel limit (40);
+beyond it no host resolves the chain, so it reaches no code, like a dangling link or a closed cycle. A link to
 a submodule is a directory whose content this tree does not hold.
 
 A link that cannot be followed is reported: always when its target is not text or names an entry
@@ -77,7 +80,10 @@ def _fold(name: str) -> str:
 class _Tree:
     """One tree by exact path: file blobs, link targets, and the names in each directory."""
 
-    def __init__(self, entries: dict[str, tuple[str, str]], targets: dict[str, bytes]) -> None:
+    def __init__(
+        self, entries: dict[str, tuple[str, str]], targets: dict[str, bytes], folding: bool = True
+    ) -> None:
+        self.folding = folding  # a host that folds names (APFS) or one that keeps them exact
         self.files: dict[str, str] = {}
         self.links: dict[str, bytes] = {}
         self.marks: dict[str, bool] = {}
@@ -119,7 +125,7 @@ class _Tree:
             parent = "/".join(out)
             out.append(seg)
             path = "/".join(out)
-            if hops:  # a name a link target spells: a host that folds case may meet another entry
+            if hops and self.folding:  # a name a link target spells: a folding host may match it
                 same = self.folds.get(parent, {}).get(_fold(seg), [])
                 if len(same) > 1:
                     raise _Unresolved(path, "names differ only by case", b"", tuple(pending))
@@ -261,7 +267,13 @@ def stdlib_alias_changes(
         if not links or before == after:
             return []
         targets = _read_targets(repo, links)
-        return _walk(_Tree(before, targets), _Tree(after, targets), names)
+        found: list[_Found] = []
+        for folding in (True, False):  # a change either host semantics reports is reported
+            pair = (_Tree(before, targets, folding), _Tree(after, targets, folding))
+            for item in _walk(*pair, names):
+                if item not in found:
+                    found.append(item)
+        return found
     except (
         GitCommandError,
         OSError,
