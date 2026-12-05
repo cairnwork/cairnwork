@@ -224,6 +224,18 @@ FAULTS = {  # name: (how to break the run, expects collect None)
     "a record forged empty after the last write": ("hook", FORGED, None),
 }
 
+RECORDER_REFUSED = frozenset(
+    {
+        "the process reports a timeout",
+        "the exit code is True",
+        "the exit code is 3",
+        "a real collection error in the base",
+        "a real exit code 1 from the recorder run",
+        "a record replaced by a symlink",
+        "a record forged empty after the last write",
+    }
+)
+
 
 def _break(monkeypatch, how, arg):
     if how == "raise":
@@ -248,6 +260,7 @@ def _break(monkeypatch, how, arg):
 def test_a_fault_gives_the_static_verdict_never_a_looser_one(
     project, tmp_path, monkeypatch, spy, name, scenario, status, code
 ):
+    runtime_only = scenario is RUNTIME_ONLY
     how, arg, none = FAULTS[name]
     if how in ("hook", "timeout"):
         scenario = _with_hook(arg, scenario)
@@ -264,6 +277,9 @@ def test_a_fault_gives_the_static_verdict_never_a_looser_one(
         assert result.status == "FAILED"  # nothing runs: not a pass, and no names
         assert not spy or spy[-1] is None
         return
+    if runtime_only and name in RECORDER_REFUSED:
+        # Stricter than main: the passing plain run cannot accept a broken candidate record.
+        status, code = "FAILED", "RUNTIME_RECORD_UNAVAILABLE"
     assert result.status == status, result.reason
     assert code in result.reason
     if none is not None:  # a forged record may be taken or not: it can only add refusals
