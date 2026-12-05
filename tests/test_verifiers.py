@@ -75,7 +75,7 @@ def project(repo):
 
 def run(repo, tmp_path, commit, target, **kwargs):
     spec = parse_verifier("pytest", PYTEST + [target])
-    ctx = VerifyContext(repo, tmp_path / "runs", python=sys.executable)
+    ctx = VerifyContext(repo, tmp_path / "runs", python=sys.executable, base_commit=commit)
     return run_verifiers(ctx, commit, (spec,), "r1", **kwargs)[0]
 
 
