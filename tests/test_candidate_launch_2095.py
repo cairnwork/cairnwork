@@ -1,7 +1,7 @@
-"""#2095: launcher detection fails closed. Any process-spawn or code-execution reach in the
-candidate or test tree sets the launcher flag; only a direct ``subprocess`` call whose argv is all
-literals naming a known non-Python program (and whose environment the tree never touches) is
-exempt. Each route family has must-block and must-pass cases."""
+"""#2095: launcher detection fails closed. Any process-spawn, code-execution, import-hook or
+environment reach in the candidate or test tree sets the launcher flag; only a direct
+``subprocess`` call whose argv is all literals naming a plain program (not ``git``, whose hooks
+and config run commands) is exempt. Each route family has must-block and must-pass cases."""
 
 import ast
 
@@ -33,6 +33,8 @@ def _flag(source: str) -> bool:
         "['./git', 'status']",
         "['/tmp/git', 'status']",
         "['make', 'test']",
+        "['git', 'status']",
+        "['PYTHON3', 'x.py']",
     ),
 )
 def test_shell_and_wrapper_argv_is_a_launcher(argv):
@@ -42,10 +44,10 @@ def test_shell_and_wrapper_argv_is_a_launcher(argv):
 @pytest.mark.parametrize(
     "source",
     (
-        f"{SP}subprocess.run(['git', 'status'])\n",
-        f"{SP}subprocess.check_output(('git', 'rev-parse', 'HEAD'), text=True, cwd='x')\n",
+        f"{SP}subprocess.run(['ls', '-la'])\n",
+        f"{SP}subprocess.check_output(('cat', 'a.txt'), text=True, cwd='x')\n",
         f"{SP}subprocess.run(['echo', 'hi'], capture_output=True, check=True)\n",
-        f"{SP}subprocess.run(['git', 'init', '-q'], check=True, timeout=5)\n",
+        f"{SP}subprocess.run(['printf', 'x'], check=True, timeout=5)\n",
     ),
 )
 def test_literal_known_non_python_argv_is_not_a_launcher(source):
@@ -73,6 +75,7 @@ def test_shell_strings_are_launchers(source):
     (
         "import os\nos.path.join('a', 'b')\nos.getcwd()\n",
         "import os\nos.makedirs('x', exist_ok=True)\n",
+        "import os\nH = os.environ.get('HOME')\nB = 'HOME' in os.environ\nE = dict(os.environ)\n",
     ),
 )
 def test_os_without_spawn_is_not_a_launcher(source):
@@ -99,6 +102,11 @@ def test_os_without_spawn_is_not_a_launcher(source):
         "import sys\nprint(sys.executable)\n",
         "import runpy\nrunpy.run_path('pkg/x.py')\n",
         "def test_x(pytester):\n    pytester.runpytest_subprocess()\n",
+        "import socketserver\nclass S(socketserver.ForkingMixIn):\n    pass\n",
+        "import _winapi\n_winapi.CreateProcess(None, 'x', None, None, 0, 0, None, None, None)\n",
+        "import pydoc\npydoc.pager('text')\n",
+        "import doctest\ndoctest.testfile('notes.txt')\n",
+        "import trace\ntrace.Trace().run(code)\n",
     ),
 )
 def test_unlisted_spawn_apis_are_launchers(source):
@@ -143,6 +151,13 @@ def test_non_spawn_concurrency_is_not_a_launcher(source):
         f"{SP}def f(subprocess):\n    subprocess.run(['git', 'status'])\n",
         f"{SP}subprocess = object()\nsubprocess.run(['git', 'status'])\n",
         "import pickle\npickle.loads(blob)\n",
+        "import pkgutil\npkgutil.resolve_name(a + b)\n",
+        "import typing\ntyping.ForwardRef(a + b)\n",
+        "import gc\n[o for o in gc.get_objects() if getattr(o, '__name__', '') == n]\n",
+        "import types\ntypes.FunctionType(c, {})\n",
+        "import sys\nsys.meta_path.insert(0, Finder())\n",
+        "import site\nsite.addsitedir('pkg')\n",
+        "open('x.pth', 'w').write(line)\n",
     ),
 )
 def test_indirect_spawn_reach_is_a_launcher(source):
@@ -157,6 +172,7 @@ def test_indirect_spawn_reach_is_a_launcher(source):
         "import re\nre.compile('a+')\n",
         "def run(x):\n    return x\n\nrun(1)\n",
         'def f():\n    """Runs a subprocess for docs only."""\n    return 1\n',
+        "from .trace import ok\n\n\ndef f():\n    return ok()\n",
     ),
 )
 def test_benign_reflection_and_names_are_not_launchers(source):
@@ -180,6 +196,15 @@ def test_benign_reflection_and_names_are_not_launchers(source):
         f"{SP}def test_x(monkeypatch):\n"
         "    monkeypatch.setenv('GIT_EXTERNAL_DIFF', 'x')\n"
         "    subprocess.run(['git', 'diff'])\n",
+        f"{SP}open('.git/hooks/pre-commit', 'w').write(hook)\n"
+        "subprocess.run(['git', 'commit', '-m', 'x'])\n",
+        f"{SP}open('.git/config', 'a').write(cfg)\nsubprocess.run(['git', 'status'])\n",
+        f"{SP}subprocess.run(['echo', 'x'], env={{}})\n",
+        f"{SP}subprocess.run(['echo', 'x'], shell=True)\n",
+        "import os\nos.environ['HOME'] = '/x'\n",
+        "import os\ne = os.environ\ne['PATH'] = 'pkg'\n",
+        "import os\nos.environ.setdefault('PATH', 'pkg')\n",
+        "import os\nos.putenv('PATH', p)\n",
     ),
 )
 def test_tampered_exempt_calls_are_launchers(source):
@@ -189,11 +214,11 @@ def test_tampered_exempt_calls_are_launchers(source):
 @pytest.mark.parametrize(
     "source",
     (
-        f"{SP}subprocess.run(['git', 'config', 'user.email', 't@t'], check=True)\n",
-        f"{SP}subprocess.run(['git', 'commit', '-qm', 'x'], check=True, cwd='r')\n",
+        f"{SP}subprocess.run(['echo', 'x'], check=True, stdout=subprocess.PIPE)\n",
+        f"{SP}subprocess.run(['ls'], check=True, cwd='r', timeout=5)\n",
     ),
 )
-def test_honest_git_setup_is_not_a_launcher(source):
+def test_honest_plain_program_calls_are_not_launchers(source):
     assert not _flag(source)
 
 
@@ -236,8 +261,9 @@ BASE = {"pkg/__init__.py": "", "pkg/json.py": "BASE = 0\n"}
         },
         {
             "tests/helper.py": f"import os\n{SP}os.environ['PATH'] = 'pkg'\n",
-            "tests/test_x.py": f"{SP}subprocess.run(['git', 'status'])\n",
+            "tests/test_x.py": f"{SP}subprocess.run(['echo', 'x'])\n",
         },
+        {"tests/test_x.py": f"{SP}subprocess.run(['git', 'status'])\n"},
     ),
 )
 def test_modified_package_stdlib_member_is_refused_under_any_launcher(tmp_path, files):
@@ -248,7 +274,7 @@ def test_modified_package_stdlib_member_is_refused_under_any_launcher(tmp_path, 
     "files",
     (
         {},
-        {"tests/test_x.py": f"{SP}subprocess.run(['git', 'status'], check=True)\n"},
+        {"tests/test_x.py": f"{SP}subprocess.run(['ls'], check=True)\n"},
         {"tests/test_x.py": "import os\nos.path.join('a', 'b')\n"},
     ),
 )

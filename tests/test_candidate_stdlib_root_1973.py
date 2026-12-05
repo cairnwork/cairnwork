@@ -135,7 +135,7 @@ def test_ordinary_package_bare_import_still_passes(tmp_path):
 
 @pytest.mark.parametrize(
     "source",
-    ("import subprocess\nsubprocess.run(['git', 'status'])\n",),
+    ("import subprocess\nsubprocess.run(['echo', 'status'])\n",),  # git: #2095 (hooks/config)
 )
 def test_known_unrelated_launchers_do_not_set_the_launcher_flag(source):
     import ast

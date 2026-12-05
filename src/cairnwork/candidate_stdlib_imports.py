@@ -8,7 +8,7 @@ import re
 import tomllib
 from collections.abc import Iterable
 
-from cairnwork.candidate_launch_scan import has_launcher, launch_signals
+from cairnwork.candidate_launch_scan import has_launcher
 from cairnwork.candidate_path_write import writes_import_path
 from cairnwork.candidate_shadow import _read_source_blobs, _source_batches
 from cairnwork.git_read_cap import read_git_bytes
@@ -35,7 +35,7 @@ def imports_and_launchers(repo, commits: Iterable[str | None]) -> tuple[dict[str
                     if not is_test_commit or name not in sources or sources[name][0] != oid:
                         sources[name] = (oid, is_test_commit)
     imported: dict[str, set[str]] = {}
-    launchers = exempt = env = False  # environment written in one file redirects another's call
+    launchers = False
     for batch in _source_batches(repo, list(dict.fromkeys(oid for oid, _ in sources.values()))):
         for oid, raw in _read_source_blobs(repo, batch).items():
             for path, (source_oid, is_test) in sources.items():
@@ -50,15 +50,12 @@ def imports_and_launchers(repo, commits: Iterable[str | None]) -> tuple[dict[str
                         elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
                             names.add(node.module.split(".", 1)[0])
                     imported[path] = {key for name in names for key in _keys(name)}
-                    reach, has_exempt, touches_env = launch_signals(tree)
-                    launchers |= reach
-                    exempt |= has_exempt
-                    env |= touches_env
+                    launchers |= has_launcher(tree)
                     if is_test:
                         launchers |= writes_import_path(raw)
                 except (SyntaxError, ValueError, UnicodeError, MemoryError, RecursionError):
                     return {"*": {"*"}}, True
-    return imported, launchers or (exempt and env)
+    return imported, launchers
 
 
 def pytest_unknown_launcher(repo, commit: str, paths: dict[str, str]) -> bool:
@@ -133,5 +130,4 @@ def _ini_pytest_options(text: str) -> list[dict]:
 
 
 def _has_program_launcher(tree: ast.AST) -> bool:
-    """One source on its own; ``imports_and_launchers`` joins the signals across the tree."""
     return has_launcher(tree)
