@@ -279,7 +279,9 @@ def refusal(prior: str, runs, task, judged: str, test_files, result) -> str:
     try:
         changed = _changed(task, judged)
     except Exception:  # noqa: BLE001 - a diff failure cannot establish the candidate source
-        return log_safe("RUNTIME_RECORD_UNAVAILABLE: git diff failed, the changed files are unknown")
+        return log_safe(
+            "RUNTIME_RECORD_UNAVAILABLE: git diff failed, the changed files are unknown"
+        )
     for run in runs:
         record = run.collect_record
         seeds = [*map(str, test_files), *(file_part(t) for t in run.spec.targets)]

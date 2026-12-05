@@ -7,11 +7,11 @@ import types
 from pathlib import Path
 
 import pytest
+from test_runtime_source import judged
 
 from cairnwork import runtime_source as rs
 from cairnwork.collected_names import CollectedRecord
 from cairnwork.gitcmd import GitCommandError
-from test_runtime_source import judged
 
 
 def _insensitive(tmp: Path) -> bool:
