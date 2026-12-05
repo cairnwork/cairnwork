@@ -132,6 +132,8 @@ def _resolve(path: str, targets: Mapping[str, str], entries: Mapping, dirs: set[
             continue
         hops += 1
         target = targets[here]
+        if not target:
+            raise ValueError(f"{path!r}: symlink target is empty")  # main reports it too
         if target.startswith("/"):
             raise ValueError(f"{path!r}: symlink is absolute")
         if hops > _HOPS:

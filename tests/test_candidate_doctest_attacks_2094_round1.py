@@ -62,6 +62,9 @@ LINK_ESCAPES = [  # suffix-less links that leave the tree stay refused (file and
     pytest.param({"pytest.ini": CFG}, {"evlink": "/abs/dir"}, id="nosuffix-abs-dir-in-config"),
     pytest.param({"pytest.ini": CFG}, {"evlink": "../sib"}, id="nosuffix-up-dir-in-config"),
     pytest.param({}, {"docs/a": "b", "docs/b": "/abs/file"}, id="nosuffix-chain-to-abs"),
+    pytest.param({}, {"docs/x": ""}, id="nosuffix-empty-target"),
+    pytest.param({}, {"docs/a": "b", "docs/b": ""}, id="nosuffix-chain-to-empty"),
+    pytest.param({"pytest.ini": CFG}, {"evlink": ""}, id="nosuffix-empty-target-in-config"),
 ]
 TEXT_BLOCKS = [  # reflection in a regular text doctest (same scanner the links now reach)
     pytest.param(
