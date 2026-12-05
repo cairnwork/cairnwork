@@ -204,8 +204,8 @@ def test_a_table_plugin_that_is_found_but_fails_to_load_is_not_plugin_not_instal
 
     real_install = report_guard.install_plugin
 
-    def install_with_broken_plugin(guard):
-        real_install(guard)
+    def install_with_broken_plugin(guard, *args, **kwargs):
+        real_install(guard, *args, **kwargs)
         (guard / "pytest_mock.py").write_text("raise RuntimeError('plugin fails to import')\n")
 
     monkeypatch.setattr(report_guard, "install_plugin", install_with_broken_plugin)

@@ -92,8 +92,8 @@ def _leaky(monkeypatch, code, current):
     install = report_guard.install_plugin
     prepare = verifiers._prepare_run
 
-    def leaky_install(directory, data_paths=()):
-        install(directory, data_paths)
+    def leaky_install(directory, data_paths=(), **kwargs):
+        install(directory, data_paths, **kwargs)
         with (directory / f"{report_guard.MODULE}.py").open("a") as handle:
             handle.write("\n" + code)
 
@@ -188,8 +188,8 @@ def test_a_guard_that_writes_no_collection_record_leaves_an_unusable_run(
 ):
     install = report_guard.install_plugin
 
-    def without_record(directory, data_paths=()):
-        install(directory, data_paths)
+    def without_record(directory, data_paths=(), **kwargs):
+        install(directory, data_paths, **kwargs)
         path = directory / f"{report_guard.MODULE}.py"
         text = path.read_text()
         assert "_write(self, record, self._cfd, self._cpath, _io)" in text

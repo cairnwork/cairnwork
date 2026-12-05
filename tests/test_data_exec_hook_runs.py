@@ -68,7 +68,7 @@ def verify(repo, tmp_path, monkeypatch, test_text, data=(DATA,)):
         report_guard, "install_plugin", partial(report_guard.install_plugin, data_paths=data)
     )
     head = commit_change(repo, {"tests/test_d.py": test_text, DATA: "X = 1\n"})
-    ctx = VerifyContext(repo, tmp_path / "runs", python=sys.executable)
+    ctx = VerifyContext(repo, tmp_path / "runs", python=sys.executable, base_commit=head)
     (run,) = run_verifiers(ctx, head, (VerifierSpec("d", ("tests/test_d.py",)),), "r1")
     return run
 

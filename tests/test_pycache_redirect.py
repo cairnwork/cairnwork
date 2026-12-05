@@ -57,7 +57,10 @@ def run_one(repo, tmp_path, files, *targets, account=None):
         root, python = account.run_root, None
     run_id = "r" + os.urandom(6).hex()
     (run,) = run_verifiers(
-        VerifyContext(repo, root, python=python, account=account), head, (spec,), run_id
+        VerifyContext(repo, root, python=python, account=account, base_commit=head),
+        head,
+        (spec,),
+        run_id,
     )
     return run
 

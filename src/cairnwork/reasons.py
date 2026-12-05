@@ -114,6 +114,7 @@ def why_not_passed(
     *, ran_sandboxed: bool, returncode, timed_out: bool, mutated, survivors: int,
     log_too_big: bool, tests_ran: bool, report_too_big: bool = False, forged=(), not_run=(),
     renamed=(), exitstatus=None, testsfailed=None, fail_kind=None, data_refused=(),
+    launch_refused=(),
     denied_path="",
     hidden_tests: bool = False,
     all_skipped: bool = False,
@@ -134,6 +135,8 @@ def why_not_passed(
         )
     if data_refused:  # #850 data_exec_hook.py: refused even when the test caught the refusal
         causes.append(f"DATA_EXEC_REFUSED: declared test data executed ({names(data_refused)})")
+    if launch_refused:  # #2095 launch_hook.py: refused even when the test caught the refusal
+        causes.append(f"LAUNCH_REFUSED: armed run launched a process ({names(launch_refused)})")
     if survivors:
         causes.append(
             f"{survivors} process(es) outlived the run, or the process list was unreadable"
