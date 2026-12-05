@@ -122,9 +122,9 @@ def test_symlinked_source_is_scanned_as_its_target(tmp_path):
         ["git", "rev-parse", "HEAD"], cwd=repo, check=True, capture_output=True, text=True
     ).stdout.strip()
     (repo / "tests").mkdir()
-    (repo / "tests" / "y.py").write_text("import subprocess as s\n")
+    (repo / "tests" / "y.py").write_text("import os as o\n")
     os.symlink("y.py", repo / "tests" / "x.py")
-    (repo / "tests" / "test_t.py").write_text("from tests.x import s\ns.run" + RUN)
+    (repo / "tests" / "test_t.py").write_text("from tests.x import o\no.system('python x')\n")
     _git(repo, "add", "-A")
     _git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c")
     head = subprocess.run(
