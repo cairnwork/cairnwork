@@ -30,6 +30,11 @@ class CollectedRecord:
         ""  # the run's checkout, realpath: set by the caller that ran it, not read from disk
     )
     real: tuple[tuple[str, str], ...] = ()  # (entry or plugin file, its realpath) from the run
+    # runtime_source.py: (module, realpath) of the checkout's loaded modules at the first test
+    # module's collectstart and at collection finish; None when the recorder gave no usable list
+    loaded_start: tuple[tuple[str, str], ...] | None = None
+    loaded_finish: tuple[tuple[str, str], ...] | None = None
+    imports: tuple[tuple[str, tuple[str, ...]], ...] = ()  # (realpath, imported dotted names)
 
 
 def collected_names(
@@ -58,7 +63,18 @@ def collected_record(
         plugins=tuple((plugin["name"], plugin["file"]) for plugin in record["plugin_modules"]),
         sys_path=tuple(record["sys_path"]),
         sys_path_finish=tuple(record["sys_path_finish"]),
+        loaded_start=_loaded_list(record.get("loaded_start")),
+        loaded_finish=_loaded_list(record.get("loaded_finish")),
     )
+
+
+def _loaded_list(value: Any) -> tuple[tuple[str, str], ...] | None:
+    """A recorded (module, file) map as a sorted tuple, or None when it is not a clean one."""
+    if not isinstance(value, dict):
+        return None
+    if not all(isinstance(k, str) and isinstance(v, str) for k, v in value.items()):
+        return None
+    return tuple(sorted(value.items()))
 
 
 def _load(path: Path) -> Any:

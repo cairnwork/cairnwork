@@ -127,6 +127,7 @@ def run_verifiers(
     note: str = "",
     deny: bool = False,
     label_candidate: bool = False,
+    discard_private: bool = False,
 ) -> tuple[VerifierRun, ...]:
     """Run each spec on a fresh checkout of candidate_commit; a failing test is not an error.
 
@@ -146,7 +147,7 @@ def run_verifiers(
         require_plain_dirs(ctx.repo, candidate_commit, settings.pythonpath)
     account = ctx.account
     keep = bool(ctx.attempt_id) and run_id == f"{ctx.attempt_id}-v"  # the Core run's own id
-    rest = (candidate_commit, timeout, settings, note, deny, keep, label_candidate)
+    rest = (candidate_commit, timeout, settings, note, deny, keep, label_candidate, discard_private)
     if account is not None:
         python = verifier_interpreter(ctx)
         ctx = replace(ctx, run_root=account.run_root)
@@ -174,6 +175,7 @@ class _Batch:
     deny: bool = False
     keep_log: bool = False  # the Core run's: recovery keeps its verify log (EVIDENCE_MARK)
     label_candidate: bool = False  # #2015: candidate runs only (pipeline_judge._candidate_runs)
+    discard_private: bool = False  # the extra recorder run has no Core evidence to retain
 
 
 def _run_all(batch: _Batch, specs, run_id) -> tuple[VerifierRun, ...]:
@@ -260,7 +262,7 @@ def _run_one(batch: _Batch, spec, checkout) -> VerifierRun:
     private = Path(tempfile.mkdtemp(prefix=f"{checkout.name}.", dir=checkout.parent.parent))
     channel = report_channel.open_channel(private) if account is None else None
     # close the channel, then drop private/run even if that close raises
-    with unless_interrupted(partial(close_private, private, account)):
+    with unless_interrupted(partial(close_private, private, account, batch.discard_private)):
         try:
             run = _run_one_in(batch, spec, checkout, plugins, ini_text, private, channel)
             got = fixture_probe.finish_record(
