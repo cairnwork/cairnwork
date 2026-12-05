@@ -203,19 +203,6 @@ def _closure(seeds, root: str, mods: dict[str, str], imports, skip_std: bool):
     return seen
 
 
-def _case_insensitive(root: str) -> bool:
-    """Whether the checkout's filesystem ignores case: the root and its case-swapped spelling are
-    one inode. Any error other than "no such file" counts as insensitive (refuse, not allow)."""
-    try:
-        a = os.lstat(root)
-        b = os.lstat(root.swapcase())
-    except FileNotFoundError:
-        return False
-    except OSError:
-        return True
-    return (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino)
-
-
 def judge(record: CollectedRecord | None, changed, seeds) -> Finding:
     """The two checks on one run's record. ``changed``: repository paths the candidate (with the
     test commit) changes; ``seeds``: test files and verifier targets (a directory covers
@@ -223,23 +210,9 @@ def judge(record: CollectedRecord | None, changed, seeds) -> Finding:
     if record is None or not record.root or record.loaded_finish is None:
         return Finding()
     root = record.root
-    changed_set = set(changed)
-    changed_index: dict[str, list[str]] = {}
-    for path in changed_set if _case_insensitive(root) else ():
-        changed_index.setdefault(path.casefold(), []).append(path)
 
     def rel(file: str) -> str:
-        path = os.path.relpath(file, root).replace(os.sep, "/")
-        if path in changed_set:
-            return path
-        for candidate in changed_index.get(path.casefold(), ()):
-            if candidate != path:
-                try:
-                    if os.path.samefile(os.path.join(root, path), os.path.join(root, candidate)):
-                        return candidate
-                except OSError:  # a vanished file cannot be told apart: match by name, refuse
-                    return candidate
-        return path
+        return os.path.relpath(file, root).replace(os.sep, "/")
 
     files = dict(record.loaded_finish)
     mods = {**_modules(root, changed), **files}
@@ -247,6 +220,7 @@ def judge(record: CollectedRecord | None, changed, seeds) -> Finding:
     dynamic = [i for imps in imports.values() for i in imps if i[0] in "@~"]
     unreadable = {rel(f) for f, imps in record.imports if UNREADABLE in imps}
     refs = {t for i in dynamic for t in _targets(i, mods, root)}
+    changed_set = set(changed)
     loaded = [*files.values(), *refs]
     changed_loaded = {f for f in {rel(x) for x in loaded} | unreadable if f in changed_set}
     if not changed_loaded:
