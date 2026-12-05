@@ -137,6 +137,7 @@ def scan_tree(tree: ast.AST, names: Names, ctx: Ctx) -> bool:
     nodes = list(ast.walk(tree))
     calls = {id(n.func) for n in nodes if isinstance(n, ast.Call)}
     bases = {id(n.value) for n in nodes if isinstance(n, ast.Attribute)}
+    names = _with_modules_aliases(nodes, names, ctx)
     exempt = _exempt_values(nodes, names, ctx)
     for node in nodes:
         if isinstance(node, (ast.Import, ast.ImportFrom)) and _launch_import(node):
@@ -145,9 +146,6 @@ def scan_tree(tree: ast.AST, names: Names, ctx: Ctx) -> bool:
             return True
         if isinstance(node, ast.Subscript) and _modules_lookup(node.value, node.slice, names, ctx):
             return True
-        if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and node.value is not None:
-            if any(q == "sys.modules" for q in _qualified(node.value, names, ctx)):
-                return True  # ``m = sys.modules``: an alias the lookup rule cannot follow
         if isinstance(node, ast.Name) and node.id == "__import__" and id(node) not in calls:
             return True  # ``imp = __import__``
         if isinstance(node, ast.Attribute) and node.attr in _DUNDER_REACH:
@@ -168,6 +166,19 @@ def scan_tree(tree: ast.AST, names: Names, ctx: Ctx) -> bool:
             if q in _VALUE_MODULES and id(node) not in exempt and id(node) not in calls:
                 return True  # a launcher module as a value: ``s = subprocess``, ``f(os)``
     return False
+
+
+def _with_modules_aliases(nodes: list[ast.AST], names: Names, ctx: Ctx) -> Names:
+    """``m = sys.modules``: the alias is ``sys.modules`` for the literal-lookup rule."""
+    out = {k: set(v) for k, v in names.items()}
+    for n in nodes:
+        value = getattr(n, "value", None)
+        if isinstance(n, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and value is not None:
+            if any(q == "sys.modules" for q in _qualified(value, out, ctx)):
+                for t in n.targets if isinstance(n, ast.Assign) else [n.target]:
+                    if isinstance(t, ast.Name):
+                        out.setdefault(t.id, set()).add("sys.modules")
+    return out
 
 
 def _qualified(node: ast.AST, names: Names, ctx: Ctx) -> set[str]:
