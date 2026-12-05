@@ -14,14 +14,15 @@ attribute or index, whose object or result is exactly a module, frame, traceback
 coroutine, async generator or code object (``{0.sys.path}`` on ``os``, ``{0.gi_frame.f_globals}``,
 ``{0.tb_frame.f_globals}``, ``{0[sys]}``: plain names that reach ``sys`` without an ``_``). The
 claim: no stdlib-formatter traversal through ``_``-names or through
-module/frame/traceback/generator/coroutine/code objects. The type test is exact identity against
-types taken at install, so a subclass of an ordinary class is no way around it. The original
+module/frame/traceback/generator/coroutine/code objects. The type test is ``issubclass`` against the
+types taken at install (they have no custom metaclass, so it is type's own check of the real MRO),
+so an instance of a ``ModuleType`` subclass is refused too. The original
 function is not kept anywhere, so there is nothing to patch back.
 
 How it is written (the bytecode hook's rules, bytecode_hook.py): a plain function built with
 ``exec`` under its own file name, no closure, no defaults and the stdlib signature (an extra
 argument is a ``TypeError``, as in the stdlib); the name check uses an exact copy of the part's
-text taken by ``str``'s own slot. Its helpers (``getattr``, ``type``, the C splitter
+text taken by ``str``'s own slot. Its helpers (``getattr``, ``type``, ``issubclass``, the C splitter
 ``_string.formatter_field_name_split``, the refusal class, the type tuple, the type check) live in
 the function's private builtins mapping, not in its defaults: a caller's extra arguments can
 override defaults, and ``__defaults__`` is readable, which would hand out a working ``getattr``
@@ -76,11 +77,9 @@ def get_field(self, field_name, args, kwargs):
 
 
 def _cw_check(obj):
-    kind = _cw_type(obj)
-    for bad in _cw_bad:
-        if kind is bad:
-            raise _cw_refuse("cairnwork: string.Formatter does not traverse module, frame,"
-                          " traceback, generator, coroutine or code objects in a verifier run")
+    if _cw_issub(_cw_type(obj), _cw_bad):
+        raise _cw_refuse("cairnwork: string.Formatter does not traverse module, frame,"
+                      " traceback, generator, coroutine or code objects in a verifier run")
 
 
 def hook(event, args, _t=None, _str=None, _func=None, _code=None, _name=None, _file=None,
@@ -114,7 +113,8 @@ def _cw_install_formatter_guard():
     bad = (types.ModuleType, types.FrameType, types.TracebackType, types.GeneratorType,
            types.CoroutineType, types.AsyncGeneratorType, types.CodeType)  # fmt: skip
     private = {"getattr": getattr, "_cw_split": _string.formatter_field_name_split,
-               "_cw_refuse": FormatterFieldRefused, "_cw_type": type, "_cw_bad": bad}  # fmt: skip
+               "_cw_refuse": FormatterFieldRefused, "_cw_type": type, "_cw_bad": bad,
+               "_cw_issub": issubclass}  # fmt: skip
     space = {"__builtins__": private}
     exec(compile(_CW_GUARD_BODY, name, "exec"), space)
     get_field, hook = space.pop("get_field"), space.pop("hook")

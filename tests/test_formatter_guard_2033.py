@@ -87,6 +87,10 @@ SHAPES = {
         "GOT.append(Base().format('{0.tb_frame.f_globals}', tb))\n"
     ),
     "l_index_to_module": "GOT.append(Base().get_field('0[sys]', ({'sys': sys},), {}))\n",
+    "l_module_subclass": (
+        "import types\nclass Mod(types.ModuleType):\n    pass\n"
+        "m = Mod('m')\nm.p = sys.path\nGOT.append(Base().get_field('0.p', (m,), {}))\n"
+    ),
 }
 EXTRA_ARGS = {  # the stdlib signature: no default a caller could override
     "fake_splitter": "Base().get_field(G, (f,), {}, lambda n: (0, iter([(True, n[2:])])))\n",
