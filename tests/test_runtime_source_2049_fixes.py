@@ -93,3 +93,33 @@ def test_conftest_sys_path_src_in_capitals_is_refused(tmp_path: Path) -> None:
     hidden = {"tests/test_regression.py": "def test_r():\n    pass\n"}
     found = judged(tmp_path / "w", base, {"src/helper.py": "X=2\n"}, hidden)
     assert found.refuse == ("src/helper.py",)
+
+
+def _raise_oserror(a, b):
+    raise OSError("stat failed")
+
+
+def test_samefile_oserror_is_fail_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _tree(tmp_path)
+    monkeypatch.setattr(os.path, "samefile", _raise_oserror)
+    found = rs.judge(_record(tmp_path, "SRC/helper.py"), {"src/helper.py"}, ["tests/x.py"])
+    assert found.refuse == ("src/helper.py",)
+
+
+def test_loaded_file_deleted_after_load_is_refused(tmp_path: Path) -> None:
+    if not _insensitive(tmp_path):
+        pytest.skip("case-sensitive filesystem")
+    conf = (
+        "import os, sys\nr = os.path.dirname(os.path.abspath(__file__))\n"
+        "sys.path.insert(0, os.path.join(r, 'SRC'))\nimport helper, colorsys\n"
+        "os.remove(os.path.join(r, 'src', 'helper.py'))\n"
+    )
+    base = {
+        "conftest.py": conf,
+        "pytest.ini": "[pytest]\n",
+        "src/helper.py": "X=1\n",
+        "colorsys.py": "X=1\n",
+    }
+    hidden = {"tests/test_regression.py": "def test_r():\n    pass\n"}
+    found = judged(tmp_path / "w", base, {"src/helper.py": "X=2\n"}, hidden)
+    assert found.refuse == ("src/helper.py",)

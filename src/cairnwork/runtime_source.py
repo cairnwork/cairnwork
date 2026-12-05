@@ -224,8 +224,8 @@ def judge(record: CollectedRecord | None, changed, seeds) -> Finding:
                 try:
                     if os.path.samefile(os.path.join(root, path), os.path.join(root, candidate)):
                         return candidate
-                except OSError:
-                    pass
+                except OSError:  # a vanished file cannot be told apart: match by name, refuse
+                    return candidate
         return path
 
     files = dict(record.loaded_finish)
