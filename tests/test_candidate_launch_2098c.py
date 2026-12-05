@@ -227,3 +227,15 @@ def test_cheap_argv_shapes_are_launchers(argv):
 def test_plain_literal_argv_still_passes():
     assert not _one("import subprocess\nsubprocess.run(['git', 'status'], check=True)\n")
     assert not _one("import subprocess\nsubprocess.run(['echo', 'hi'])\n")
+
+
+# 4. relative imports named like a stdlib launcher are refused as on main, with no such source
+@pytest.mark.parametrize(
+    "source",
+    (
+        "from .subprocess import run\nrun(['python', '-c', 'pass'])\n",
+        "from .subprocess import run as r\nr(['python', '-c', 'pass'])\n",
+    ),
+)
+def test_relative_stdlib_named_import_without_source_is_a_launcher(source):
+    assert _flag(pkg__INIT="", pkg__t=source)

@@ -46,6 +46,8 @@ def file_names(tree: ast.AST, path: str, index: dict[str, set[str]]) -> Names:
                 bound = {"@" + p for p in index.get(f"{module}.{a.name}".lstrip("."), ())}
                 if module and not node.level:
                     bound.add(f"{module}.{a.name}")
+                elif node.level and node.module:  # main matched ``.subprocess`` by bare name
+                    bound.add(f"{node.module}.{a.name}")
                 _add(names, a.asname or a.name, bound)
     return names
 
