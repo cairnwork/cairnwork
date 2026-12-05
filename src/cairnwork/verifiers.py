@@ -341,7 +341,7 @@ def _run_one_in(batch: _Batch, spec, checkout, plugins, ini_text, private, chann
             _write_new(log_path, b"no sandbox backend available: verifier not executed\n")
     mutated = checkout_differences(
         ctx.repo, candidate_commit, checkout, before, account, python
-    ) or cache_links(checkout)  # #2077: a committed cache symlink is never clean
+    ) or cache_links(checkout, (checkout.parent, run_dir))  # #2077: cache symlinks never clean
     forged = bytecode_findings(tmp, checkout, run_dir, spec.targets, account, python)
     verdict, returncode = _read_verdict(
         channel, verdict_path, verdict_nonce, plugins, checkout, stop, returncode

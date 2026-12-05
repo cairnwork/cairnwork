@@ -21,15 +21,22 @@ def _cache_part(path: str) -> bool:
     return any(part.casefold() == "__pycache__" for part in PurePath(path).parts)
 
 
-def cache_links(checkout: Path) -> tuple[str, ...]:
+def _nested(a: str, b: str) -> bool:
+    return os.path.commonpath((a, b)) in (a, b)
+
+
+def cache_links(checkout: Path, write_roots: tuple[Path, ...] = ()) -> tuple[str, ...]:
     """#2077: every symlink in the checkout that is, sits in, or points into a ``__pycache__`` (any
-    case). The sandbox's cache denial covers real cache directories only (bwrap binds directories,
-    Seatbelt matches the resolved path), so bytecode written through such a link would land in a
-    writable directory. Reported as checkout changes, so no run of such a checkout passes; a walk
-    that cannot finish is reported too (fail closed). ``.git`` is not walked."""
+    case), or that leaves the checkout for a write root (``pkg -> ../outside``), an ancestor of one
+    or a path inside one. The sandbox's cache denial covers real cache directories in the checkout
+    only (bwrap binds directories, Seatbelt matches the resolved path), so bytecode written through
+    such a link would land in a writable directory. Reported as checkout changes, so no run of such
+    a checkout passes; a walk that cannot finish is reported too (fail closed). ``.git`` is not
+    walked."""
     found: list[str] = []
     try:
         real_root = os.path.realpath(checkout)
+        writable = [os.path.realpath(r) for r in write_roots]
         for top, dirs, files in os.walk(checkout, onerror=_raise):  # never follows a link
             dirs[:] = [d for d in dirs if not (top == str(checkout) and d == ".git")]
             for name in (*dirs, *files):
@@ -37,8 +44,10 @@ def cache_links(checkout: Path) -> tuple[str, ...]:
                 rel = os.path.relpath(path, checkout)
                 if not os.path.islink(path):
                     continue
-                real = os.path.relpath(os.path.realpath(path), real_root)
-                if any(map(_cache_part, (rel, os.readlink(path), real))):
+                target = os.path.realpath(path)
+                real = os.path.relpath(target, real_root)
+                out = not _nested(real_root, target) and any(_nested(w, target) for w in writable)
+                if out or any(map(_cache_part, (rel, os.readlink(path), real))):
                     found.append(f"cache symlink {rel}")
     except (OSError, ValueError) as exc:
         return (f"cache symlink scan failed: {type(exc).__name__}",)

@@ -42,6 +42,13 @@ BLOCK = {
         "pkg/__pycache__/mod.pyc",
         "",
     ),
+    "parent-link-to-a-writable-sibling": (
+        [("pkg3", "../outside")],
+        {},
+        "pkg3/__pycache__/mod.pyc",
+        "(root.parent / 'outside' / '__pycache__').mkdir(parents=True, exist_ok=True)",
+    ),
+    "link-to-the-checkout-parent": ([("up", "..")], {}, "up/forged.pyc", ""),
 }
 PARENT_LINK = ([("pkg2", "real")], {"real/__pycache__/keep.txt": "k\n", "real/mod.py": ""})
 HONEST_LINK = ([("plain/alias.txt", "keep.txt")], {})
@@ -91,14 +98,17 @@ def _run(repo, tmp_path, layout, tests, collect_only=False):
 @pytest.mark.parametrize("name", sorted(BLOCK))
 def test_must_block_every_cache_link_shape_is_reported(tmp_path, name):
     links, files, _, _ = BLOCK[name]
-    _layout(tmp_path, links, files)
-    assert cache_links(tmp_path) == (f"cache symlink {links[0][0]}",)
+    _layout(tmp_path / "co", links, files)
+    assert cache_links(tmp_path / "co", (tmp_path,)) == (f"cache symlink {links[0][0]}",)
 
 
-@pytest.mark.parametrize("layout", [PARENT_LINK, HONEST_LINK, ([], {"x/__pycache__/k.txt": ""})])
+PASS = [PARENT_LINK, HONEST_LINK, ([], {"x/__pycache__/k.txt": ""}), ([("sys", "/usr")], {})]
+
+
+@pytest.mark.parametrize("layout", PASS)
 def test_must_pass_a_real_cache_dir_and_other_links_are_not_reported(tmp_path, layout):
-    _layout(tmp_path, *layout)
-    assert cache_links(tmp_path) == ()
+    _layout(tmp_path / "co", *layout)
+    assert cache_links(tmp_path / "co", (tmp_path,)) == ()
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads a 000 directory")
