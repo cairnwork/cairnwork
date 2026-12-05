@@ -91,6 +91,25 @@ SHAPES = {
         "import types\nclass Mod(types.ModuleType):\n    pass\n"
         "m = Mod('m')\nm.p = sys.path\nGOT.append(Base().get_field('0.p', (m,), {}))\n"
     ),
+    "l_module_subclass_mro_hidden": (
+        "import types\nclass MM(type):\n    def mro(cls):\n        return [cls, object]\n"
+        "class Mod(types.ModuleType, metaclass=MM):\n    pass\n"
+        "m = Mod('m')\nm.p = sys.path\nGOT.append(Base().get_field('0.p', (m,), {}))\n"
+    ),
+    "l_module_namespace_without_modules": (
+        "import keyword\nclass W:\n    @property\n    def g(self):\n"
+        "        return vars(keyword)\n"
+        "GOT.append(Base().get_field('0.g', (W(),), {}))\n"
+    ),
+    "l_dict_holding_module": (
+        "class W:\n    d = {'s': sys}\nGOT.append(Base().get_field('0.d', (W(),), {}))\n"
+    ),
+    # a Python-level wrapper whose plain-named property returns a module's namespace dict
+    "l_wrapper_module_namespace": (
+        "import _pytest._code\ntry:\n    1 / 0\nexcept ZeroDivisionError:\n"
+        "    ei = _pytest._code.ExceptionInfo.from_current()\n"
+        "GOT.append(Base().format('{0.traceback[0].frame.f_globals}', ei))\n"
+    ),
 }
 EXTRA_ARGS = {  # the stdlib signature: no default a caller could override
     "fake_splitter": "Base().get_field(G, (f,), {}, lambda n: (0, iter([(True, n[2:])])))\n",
@@ -102,6 +121,15 @@ FIXED = {  # the guard cannot be undone from pure Python
     "code": "Base.get_field.__code__ = (lambda self, n, a, k: (f, n)).__code__\n",
     "reload": "importlib.reload(string)\n",
     "fresh_import": "del sys.modules['string']\nimport string as s2\n",
+}
+RELOADS = {  # string's own source, reached by another spelling of its path
+    "path_variant": (
+        "import importlib.util, os\n"
+        "p = os.path.join(os.path.dirname(string.__file__), '.', 'string.py')\n"
+        "spec = importlib.util.spec_from_file_location('s3', p)\n"
+        "m = importlib.util.module_from_spec(spec)\nspec.loader.exec_module(m)\n"
+        "GOT.append(m.Formatter().get_field(G, (f,), {}))\n"
+    ),
 }
 CONTROLS = (
     "assert Base().format('{0.real} {x}', 1, x=2) == '1 2'\n"
@@ -155,6 +183,12 @@ def test_the_guard_cannot_be_replaced_or_reloaded(tmp_path, way):
         way,
         done.stdout,
     )
+
+
+@pytest.mark.parametrize("way", sorted(RELOADS))
+def test_string_source_is_not_executed_again(tmp_path, way):
+    done = _child(tmp_path, _outcome(RELOADS[way]))
+    assert done.stdout.startswith("RuntimeError cairnwork: the string module"), (way, done.stdout)
 
 
 @pytest.mark.parametrize("way", sorted(EXTRA_ARGS))
