@@ -56,15 +56,23 @@ LINK_PASSES = [
         id="link-to-py-without-doctest",
     ),
 ]
-LINK_ESCAPES = [  # suffix-less links that leave the tree stay refused (file and directory)
+LINK_ESCAPES = [  # suffix-less escaping links the candidate adds: main's stdlib-alias gate refuses
+    # them (the doctest gate only records them, #2113); an unrelated base link passes (1996 test)
     pytest.param({}, {"docs/x": "/abs/file"}, id="nosuffix-abs-file"),
     pytest.param({}, {"docs/x": "../../outside"}, id="nosuffix-up-file"),
-    pytest.param({"pytest.ini": CFG}, {"evlink": "/abs/dir"}, id="nosuffix-abs-dir-in-config"),
-    pytest.param({"pytest.ini": CFG}, {"evlink": "../sib"}, id="nosuffix-up-dir-in-config"),
     pytest.param({}, {"docs/a": "b", "docs/b": "/abs/file"}, id="nosuffix-chain-to-abs"),
     pytest.param({}, {"docs/x": ""}, id="nosuffix-empty-target"),
     pytest.param({}, {"docs/a": "b", "docs/b": ""}, id="nosuffix-chain-to-empty"),
+    pytest.param({"pytest.ini": CFG}, {"evlink": "/abs/dir"}, id="nosuffix-abs-dir-in-config"),
+    pytest.param({"pytest.ini": CFG}, {"evlink": "../sib"}, id="nosuffix-up-dir-in-config"),
     pytest.param({"pytest.ini": CFG}, {"evlink": ""}, id="nosuffix-empty-target-in-config"),
+]
+LINK_COLLECTED = [
+    pytest.param({}, {"docs/notes.txt": "/etc/hosts"}, id="i-abs-link-named-as-text"),
+    pytest.param({}, {"docs/test_x.txt": "/abs/file"}, id="i-abs-link-default-glob"),
+    pytest.param(
+        {}, {"ext": "/abs/dir", "docs/test_x.txt": "../ext/a.txt"}, id="iii-through-abs-dir-link"
+    ),
 ]
 TEXT_BLOCKS = [  # reflection in a regular text doctest (same scanner the links now reach)
     pytest.param(
@@ -131,6 +139,11 @@ def test_link_blocks(tmp_path, base, links):
 
 @pytest.mark.parametrize(("base", "links"), LINK_ESCAPES)
 def test_link_escapes_refused(tmp_path, base, links):
+    assert BLOCK in _gate(tmp_path, base, ADD, links)
+
+
+@pytest.mark.parametrize(("base", "links"), LINK_COLLECTED)
+def test_collected_or_through_link_refused(tmp_path, base, links):
     assert BLOCK in _gate(tmp_path, base, ADD, links)
 
 

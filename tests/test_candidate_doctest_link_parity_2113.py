@@ -2,7 +2,8 @@
 
 Differential: a grid of target shapes (chains of 1-3 hops, suffixed and suffix-less names, at the
 root and in a subdirectory) is resolved by main's ``candidate_stdlib_alias._Tree.reach`` under both
-host semantics; when either reports the link (``bad``), ``link_files`` must raise ``ValueError``.
+host semantics; when either reports the link (``bad``), ``link_files`` must raise ``ValueError`` for a suffixed
+(collectable) name and record a suffix-less one as unresolved (layer1 decision on #2113).
 The oracle is main's own class (no copy).
 """
 
@@ -88,8 +89,14 @@ def test_main_reported_link_is_refused(repo, tmp_path, shape, hops, name, where)
     entries = tree_entries(repo, commit)
     if not _reported(entries, links, where, name):
         pytest.skip("main does not report this shape")
-    with pytest.raises(ValueError):
-        link_files(repo, entries, set(), {})
+    unresolved: set[str] = set()
+    if "." in name:  # a name doctest collection may pick: refused
+        with pytest.raises(ValueError):
+            link_files(repo, entries, unresolved, {})
+        return
+    # suffix-less: never collected; recorded so a config naming it as a module still refuses
+    link_files(repo, entries, unresolved, {})  # must not raise: an unrelated link never refuses
+    assert f"{prefix}{name}" in unresolved
 
 
 def test_grid_reports_nul_and_ff_for_every_name(repo, tmp_path):
