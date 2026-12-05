@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path, PurePath
 
 from cairnwork import pytest_config
@@ -26,8 +27,17 @@ def _nested(a: str, b: str) -> bool:  # casefold: APFS ignores case, so /USERS/.
     return os.path.commonpath((a, b)) in (a, b)
 
 
+# Roots no verifier can write to; a link that leaves the checkout is exempt only under one of them.
+READ_ONLY_ROOTS = ("/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc", "/opt", "/System")
+
+
+def _fold_case() -> bool:  # only APFS ignores case; on Linux ``/w/CO`` is not ``/w/co``
+    return sys.platform == "darwin"
+
+
 def _inside(root: str, target: str) -> bool:  # one way: the target is the checkout or in it
-    root, target = root.casefold(), target.casefold()
+    if _fold_case():
+        root, target = root.casefold(), target.casefold()
     return os.path.commonpath((root, target)) == root
 
 
@@ -52,7 +62,11 @@ def cache_links(checkout: Path, write_roots: tuple[Path, ...] = ()) -> tuple[str
                     continue
                 target = os.path.realpath(path)
                 real = os.path.relpath(target, real_root)
-                out = not _inside(real_root, target) and any(_nested(w, target) for w in writable)
+                # fail closed (#2077): any link leaving the checkout, unless under a read-only root
+                out = not _inside(real_root, target) and (
+                    any(_nested(w, target) for w in writable)
+                    or not any(_inside(r, target) for r in READ_ONLY_ROOTS)
+                )
                 if out or any(map(_cache_part, (rel, os.readlink(path), real))):
                     found.append(f"cache symlink {rel}")
     except (OSError, ValueError) as exc:
