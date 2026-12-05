@@ -189,7 +189,8 @@ def _scan(
     broken: set[str] = set()
     dir_links: dict[str, str] = {}
     files.update(link_files(repo, entries, broken, dir_links))
-    broken |= {link for link, target in dir_links.items() if _empty_tree(entries, files, target)}  # a link is read as its target, under it
+    # a link is read as its target, under its own name
+    broken |= {link for link, target in dir_links.items() if _empty_tree(entries, files, target)}
     py = {path: raw for path, raw in files.items() if path.casefold().endswith(".py")}
     other = {path: raw for path, raw in files.items() if path not in py}
     if _config_scan(files, _module_stems(entries, broken), exempt):
@@ -242,7 +243,9 @@ def _config_scan(
     return False
 
 
-def _empty_tree(entries: Mapping[str, tuple[str, str]], files: Mapping[str, bytes], top: str) -> bool:
+def _empty_tree(
+    entries: Mapping[str, tuple[str, str]], files: Mapping[str, bytes], top: str
+) -> bool:
     """True when the directory ``top`` holds nothing but blank regular ``.py`` files: a link to it
     imports no code."""
     prefix = f"{top}/" if top else ""
@@ -255,7 +258,9 @@ def _empty_tree(entries: Mapping[str, tuple[str, str]], files: Mapping[str, byte
     )
 
 
-def _module_stems(entries: Mapping[str, tuple[str, str]], broken: set[str] = frozenset()) -> set[str]:
+def _module_stems(
+    entries: Mapping[str, tuple[str, str]], broken: set[str] = frozenset()
+) -> set[str]:
     """Folded names an import may reach in the tree (module docstring 3)."""
     stems: set[str] = set()
     for path, (mode, _oid) in entries.items():
