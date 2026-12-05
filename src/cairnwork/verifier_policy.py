@@ -21,7 +21,8 @@ def _cache_part(path: str) -> bool:
     return any(part.casefold() == "__pycache__" for part in PurePath(path).parts)
 
 
-def _nested(a: str, b: str) -> bool:
+def _nested(a: str, b: str) -> bool:  # casefold: APFS ignores case, so /USERS/... is /Users/...
+    a, b = a.casefold(), b.casefold()
     return os.path.commonpath((a, b)) in (a, b)
 
 

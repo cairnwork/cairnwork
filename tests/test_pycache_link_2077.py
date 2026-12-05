@@ -102,6 +102,12 @@ def test_must_block_every_cache_link_shape_is_reported(tmp_path, name):
     assert cache_links(tmp_path / "co", (tmp_path,)) == (f"cache symlink {links[0][0]}",)
 
 
+def test_must_block_an_absolute_link_to_a_write_root_in_another_case(tmp_path):
+    # APFS ignores case, so an upper-cased absolute path still reaches the writable root.
+    _layout(tmp_path / "co", [("abs", str(tmp_path).upper())], {})
+    assert cache_links(tmp_path / "co", (tmp_path,)) == ("cache symlink abs",)
+
+
 PASS = [PARENT_LINK, HONEST_LINK, ([], {"x/__pycache__/k.txt": ""}), ([("sys", "/usr")], {})]
 
 
