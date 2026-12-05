@@ -195,9 +195,7 @@ def _unsafe_argv(call: ast.Call, target: str) -> bool:
             words.extend(_split(item.value) if isinstance(arg, ast.Constant) else [item.value])
     programs = [posixpath.basename(w).casefold() for w in words]
     return (
-        not programs
-        or programs[0] in _WRAPPERS
-        or any(_INTERPRETER.fullmatch(p) for p in programs)
+        not programs or programs[0] in _WRAPPERS or any(_INTERPRETER.fullmatch(p) for p in programs)
     )
 
 
