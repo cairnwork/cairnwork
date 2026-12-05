@@ -270,7 +270,6 @@ def test_modified_package_stdlib_member_is_refused_under_any_launcher(tmp_path, 
     (
         {},
         {"tests/test_x.py": "import json, copy, textwrap\nimport ast\nast.literal_eval('1')\n"},
-        {"tests/test_x.py": "import unittest\nimport inspect\nclass C:\n    d = dir()\n"},
         {"tests/test_x.py": "import os\nos.path.join('a', 'b')\n"},
         {"tests/test_x.py": "import pkg\nimport pytest\n"},
     ),

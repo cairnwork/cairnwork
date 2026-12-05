@@ -192,11 +192,10 @@ def _unsafe_argv(call: ast.Call, target: str) -> bool:
         for item in items or [None]:
             if not (isinstance(item, ast.Constant) and isinstance(item.value, str)):
                 return True
-            words.extend(_split(item.value) if isinstance(arg, ast.Constant) else [item.value])
-    programs = [posixpath.basename(w).casefold() for w in words]
-    return (
-        not programs or programs[0] in _WRAPPERS or any(_INTERPRETER.fullmatch(p) for p in programs)
-    )
+            words.append(item.value)
+    tokens = [posixpath.basename(t).casefold() for w in words for t in _split(w)]
+    # every token, so ``['git', 'submodule', 'foreach', 'python x.py']`` names Python too
+    return not tokens or tokens[0] in _WRAPPERS or any(_INTERPRETER.fullmatch(t) for t in tokens)
 
 
 def _split(text: str) -> list[str]:
