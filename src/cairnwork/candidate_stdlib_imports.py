@@ -60,7 +60,11 @@ def imports_and_launchers(repo, commits: Iterable[str | None]) -> tuple[dict[str
                         launchers |= writes_import_path(raw)
                 except (SyntaxError, ValueError, UnicodeError, MemoryError, RecursionError):
                     return {"*": {"*"}}, True
-    return imported, launchers or launcher_in_files(trees)
+    try:
+        launchers = launchers or launcher_in_files(trees)
+    except (RecursionError, MemoryError):
+        launchers = True  # a tree too deep to follow is unsafe
+    return imported, launchers
 
 
 def _link_to_source(path: str, target: bytes, sources: dict) -> bool:
