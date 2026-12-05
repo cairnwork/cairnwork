@@ -49,8 +49,14 @@ _ALWAYS = frozenset(
     | _SHELL_APIS
 )
 _LAUNCH_FUNCS = _ARGV_APIS | _ALWAYS
-# modules whose every reach is a launch shape
+# modules whose every reach is a launch shape, except the listed non-spawning names
 _PROCESS_MODULES = ("multiprocessing", "concurrent.futures.process", "runpy", "pty")
+_NO_SPAWN = frozenset(
+    f"multiprocessing.{n}"
+    for n in ("cpu_count", "current_process", "parent_process", "active_children")
+    + ("get_start_method", "get_all_start_methods", "TimeoutError", "ProcessError")
+    + ("AuthenticationError", "BufferTooShort")
+)
 # modules a ``getattr`` / star import / ``import_module`` must not reach by name
 _LAUNCH_MODULES = frozenset({"subprocess", "os", "posix", "nt", "pty", "runpy", "multiprocessing"})
 # event-loop methods (the loop object cannot be resolved statically)
@@ -73,6 +79,7 @@ def has_launcher(tree: ast.AST) -> bool:
     """True when ``tree`` holds one of the launch shapes in the module docstring."""
     names = _aliases(tree)
     calls = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
+    bases = {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
     for node in ast.walk(tree):
         if isinstance(node, (ast.Import, ast.ImportFrom)) and _launch_import(node):
             return True
@@ -81,8 +88,9 @@ def has_launcher(tree: ast.AST) -> bool:
         if isinstance(node, (ast.Name, ast.Attribute)) and id(node) not in calls:
             if _qualified(node, names) in _LAUNCH_FUNCS:
                 return True  # a launch function taken as a value
-        if isinstance(node, ast.Attribute) and _under(_qualified(node, names), _PROCESS_MODULES):
-            return True
+        if isinstance(node, (ast.Name, ast.Attribute)) and id(node) not in bases:
+            if _process_reach(_qualified(node, names)):
+                return True  # ``mp.Pool``, ``process.mp``, a process module taken as a value
     return False
 
 
@@ -112,16 +120,20 @@ def _under(name: str | None, modules: tuple[str, ...]) -> bool:
     return name is not None and any(name == m or name.startswith(m + ".") for m in modules)
 
 
+def _process_reach(name: str | None) -> bool:
+    return _under(name, _PROCESS_MODULES) and name not in _NO_SPAWN
+
+
 def _launch_import(node: ast.Import | ast.ImportFrom) -> bool:
-    if isinstance(node, ast.Import):
-        return any(_under(a.name, _PROCESS_MODULES) for a in node.names)
-    if node.level or not node.module:
+    """``from multiprocessing import Pool`` / ``from subprocess import *``; a plain ``import``
+    binds a name whose uses are judged where they occur."""
+    if isinstance(node, ast.Import) or node.level or not node.module:
         return False
-    full = [f"{node.module}.{a.name}" for a in node.names]
-    return (
-        _under(node.module, _PROCESS_MODULES)
-        or any(_under(f, _PROCESS_MODULES) or f in _LAUNCH_FUNCS for f in full)
-        or (node.module in _LAUNCH_MODULES and any(a.name == "*" for a in node.names))
+    if any(a.name == "*" for a in node.names):
+        return node.module in _LAUNCH_MODULES or _under(node.module, _PROCESS_MODULES)
+    return any(
+        _process_reach(f"{node.module}.{a.name}") or f"{node.module}.{a.name}" in _LAUNCH_FUNCS
+        for a in node.names
     )
 
 
