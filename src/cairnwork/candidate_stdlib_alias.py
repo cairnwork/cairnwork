@@ -49,6 +49,7 @@ _MAX_STATES = 100_000  # pairs of real directories the walk may visit
 _NONE = ("none", "")
 _OUTSIDE = "outside the repository"
 UNREADABLE = "the candidate tree's symlinks cannot be read"
+UNFOLLOWED = "a symlink that cannot be resolved inside the tree"
 _CHANGED = (
     "{!r}: named like a standard-library module, and through a symlink it now loads a file the "
     "candidate changed or chose"
@@ -193,8 +194,8 @@ def _visit(
     if a_kind == "bad" or b_kind == "bad":
         side = a_hit if a_kind == "bad" else b_hit
         if relevant or (a_kind == "bad" and (b_hit != a_hit or side[1][1] != _OUTSIDE)):
-            why = f"{visible!r}: a symlink that cannot be resolved inside the tree"
-            report = (visible, why, None)
+            # judged where the link is: no host may load what it reaches from a root (#2093)
+            report = (visible, f"{visible!r}: {UNFOLLOWED}", b_dir if a_dir is None else a_dir)
     if report is None and a_kind == "file":
         if via and relevant and loadable and b_hit != a_hit:
             where = a_dir if stem in names else up if stem == "__init__" else None

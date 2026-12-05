@@ -18,8 +18,8 @@ path. A standard-library-named module the change reaches or removes only through
 with neither, a reported standard-library-named module file or package marker refuses when its real
 directory may be a root by the same test as a direct add (the root, ``src`` and ``pythonpath``
 tests also on the directory as the visible path spells it); other reports (a member of a
-standard-library-named package, a link that cannot be followed, removed code) need a launcher or
-a loose tree.
+standard-library-named package, removed code) need a launcher or a loose tree; a link that cannot
+be followed refuses when its own directory may be a root, an unreadable tree always (#2093).
 The repository root (depth 0) and any directory without ``__init__.py`` always count as possible
 roots (a test file, a ``conftest.py`` or ``python -m`` from it makes it one). A configuration file
 that cannot be read, is over the read cap, is not UTF-8 or does not parse counts as "may name any
@@ -42,7 +42,7 @@ from typing import Any
 
 from cairnwork.candidate_path_write import writes_import_path
 from cairnwork.candidate_shadow import _ALWAYS_SHADOW, _read_source_blobs, _source_batches
-from cairnwork.candidate_stdlib_alias import stdlib_alias_changes
+from cairnwork.candidate_stdlib_alias import UNFOLLOWED, UNREADABLE, stdlib_alias_changes
 from cairnwork.candidate_stdlib_imports import imports_and_launchers, pytest_unknown_launcher
 from cairnwork.candidate_symlink_roots import with_symlink_aliases
 from cairnwork.git_read_cap import read_git_bytes
@@ -188,8 +188,8 @@ def _refuse_moved(
 ) -> None:
     """Judge ``stdlib_alias_changes`` (#2049): a launcher or a loose tree refuses each report."""
     for visible, reason, where in moved:
-        shown = _import_dir(visible)
-        refused = loose or launcher
+        shown = where if reason.endswith(UNFOLLOWED) else _import_dir(visible)
+        refused = loose or launcher or reason == UNREADABLE
         if not refused and shown is not None and where is not None:
             refused = _may_be_root(visible, where, loose, roots, tree) or any(
                 _fold(shown) == r for r in ("", "src", *(roots or ()))

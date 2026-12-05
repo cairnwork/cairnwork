@@ -13,8 +13,8 @@ from tests.test_stdlib_alias_2049 import (
     LAUNCHERS,
     ONE,
     Link,
-    _gate,
 )
+from tests.test_stdlib_alias_2049_probe import _index_gate as _gate  # case twins: never on disk
 
 
 def _hops(count: int, tail: str) -> dict:
