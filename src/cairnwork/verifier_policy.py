@@ -26,6 +26,11 @@ def _nested(a: str, b: str) -> bool:  # casefold: APFS ignores case, so /USERS/.
     return os.path.commonpath((a, b)) in (a, b)
 
 
+def _inside(root: str, target: str) -> bool:  # one way: the target is the checkout or in it
+    root, target = root.casefold(), target.casefold()
+    return os.path.commonpath((root, target)) == root
+
+
 def cache_links(checkout: Path, write_roots: tuple[Path, ...] = ()) -> tuple[str, ...]:
     """#2077: every symlink in the checkout that is, sits in, or points into a ``__pycache__`` (any
     case), or that leaves the checkout for a write root (``pkg -> ../outside``), an ancestor of one
@@ -47,7 +52,7 @@ def cache_links(checkout: Path, write_roots: tuple[Path, ...] = ()) -> tuple[str
                     continue
                 target = os.path.realpath(path)
                 real = os.path.relpath(target, real_root)
-                out = not _nested(real_root, target) and any(_nested(w, target) for w in writable)
+                out = not _inside(real_root, target) and any(_nested(w, target) for w in writable)
                 if out or any(map(_cache_part, (rel, os.readlink(path), real))):
                     found.append(f"cache symlink {rel}")
     except (OSError, ValueError) as exc:

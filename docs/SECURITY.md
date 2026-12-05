@@ -53,7 +53,7 @@ Candidate code runs confined by an OS sandbox; when no working backend exists no
   created during the run too; it also refuses to unlink (rename away) the checkout and each of its
   ancestors. Hard links and symlinks into a cache directory are refused. A symlink in the checkout
   that is named `__pycache__` (any case), sits in a cache directory, points into one, or leaves the
-  checkout for a writable root (or an ancestor of one) makes every run fail as a checkout change,
+  checkout for a writable root (or an ancestor of one, such as `..` or `/`; only a target inside the checkout is exempt) makes every run fail as a checkout change,
   collection included (#2077): the denial covers real cache directories in the checkout only, so
   bytecode written through such a link would land in a writable one. Moving a subdirectory out
   and back, or a directory built beside the checkout in, is not refused; the after-run scan marks

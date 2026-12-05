@@ -108,6 +108,66 @@ def test_must_block_an_absolute_link_to_a_write_root_in_another_case(tmp_path):
     assert cache_links(tmp_path / "co", (tmp_path,)) == ("cache symlink abs",)
 
 
+# (links, extra committed files); checked against write roots (checkout.parent, run_dir)
+ANC = ["..", "../..", "/"]
+
+
+def _roots(tmp_path):
+    run_dir = tmp_path / "run"
+    run_dir.mkdir(exist_ok=True)
+    return (tmp_path, run_dir), run_dir
+
+
+@pytest.mark.parametrize(
+    "link,target",
+    [
+        ("up", ".."),
+        ("up2", "../.."),
+        ("root", "/"),
+        ("abs", "{T}"),
+        ("ABS", "{TU}"),
+        ("run", "{R}"),
+        ("runp", "{RP}"),
+        ("alias", "pkg/__pycache__"),
+        ("alias2", "other/__pycache__/m.pyc"),
+        ("alias3", "PKG/__PYCACHE__/m.pyc"),
+        ("dang", "../__pycache__/x"),
+    ],
+)
+def test_must_block_ancestor_and_target_cache_links(tmp_path, link, target):
+    roots, run_dir = _roots(tmp_path)
+    t = target.format(T=tmp_path, TU=str(tmp_path).upper(), R=run_dir, RP=run_dir.parent)
+    files = {"pkg/__pycache__/keep.txt": "k", "other/__pycache__/m.pyc": ""}
+    _layout(tmp_path / "co", [(link, t)], files)
+    assert cache_links(tmp_path / "co", roots) == (f"cache symlink {link}",)
+
+
+def test_must_block_a_link_whose_own_name_is_clean_but_target_is_a_cache(tmp_path):
+    # kills a mutant that tests only the link's path: no cache part in name, readlink or write root
+    _layout(tmp_path / "co", [("alias", "pkg/__pycache__")], {"pkg/__pycache__/keep.txt": "k"})
+    assert cache_links(tmp_path / "co", ()) == ("cache symlink alias",)
+    os.symlink("sub/..//pkg/./__PyCache__", tmp_path / "co" / "alias4")
+    assert "cache symlink alias4" in cache_links(tmp_path / "co", ())
+
+
+@pytest.mark.parametrize(
+    "layout",
+    [
+        ([("self", ".")], {}),
+        ([("sub", "pkg")], {}),
+        ([("plain/alias.txt", "keep.txt")], {}),
+        ([("sys", "/usr")], {}),
+        ([("share", "/usr/share")], {}),
+        ([], {"x/__pycache__/k.txt": ""}),
+        PARENT_LINK,
+    ],
+)
+def test_must_pass_links_inside_the_checkout_or_to_system_dirs(tmp_path, layout):
+    roots, _ = _roots(tmp_path)
+    _layout(tmp_path / "co", *layout)
+    assert cache_links(tmp_path / "co", roots) == ()
+
+
 PASS = [PARENT_LINK, HONEST_LINK, ([], {"x/__pycache__/k.txt": ""}), ([("sys", "/usr")], {})]
 
 
