@@ -186,6 +186,12 @@ def _cw_install_launch_hook():
     os.close(pipe[1])
     if not live or seen != want_seen:
         raise RuntimeError("cairnwork: the launch hook is not active")
+    if sys.version_info < (3, 14):  # say so: a direct fork_exec is not refused here (#2095)
+        sys.stderr.write(
+            "cairnwork launch hook: fork_exec-unaudited on Python %d.%d; a direct "
+            "_posixsubprocess.fork_exec call is not refused (#2095 residual)\\n"
+            % sys.version_info[:2]
+        )
     finish = _Reporter.pytest_sessionfinish
     io, audit = finish.__defaults__[0], sys.audit
 

@@ -56,7 +56,8 @@ def test_change_set_adding_a_stdlib_named_member_is_armed(repo):
 
 def test_unarmed_plugin_bytes_are_origin_mains(tmp_path):
     first, second = tmp_path / "a", tmp_path / "b"
-    first.mkdir(), second.mkdir()
+    first.mkdir()
+    second.mkdir()
     report_guard.install_plugin(first)
     report_guard.install_plugin(second, launch_lock=False)
     for directory in (first, second):
@@ -140,3 +141,20 @@ def test_plugin_source_is_empty_unarmed():
         True
     )
     assert sys.version_info >= (3, 11)
+
+
+def test_fork_exec_gap_is_named_in_the_log_below_3_14(repo, tmp_path):
+    from launch_hook_support import SHADOW, run_candidate
+
+    run, _, _ = run_candidate(repo, tmp_path, SHADOW, "def test_x():\n    pass\n")
+    assert run.observation.passed, run.why
+    text = run.log_path.read_text(errors="replace")
+    assert ("fork_exec-unaudited" in text) == (sys.version_info < (3, 14)), text
+
+
+def test_armed_for_a_deleted_package_marker(repo):
+    from cairnwork import launch_hook
+
+    added = commit_change(repo, {"pkg/__init__.py": ""})
+    gone = commit_change(repo, delete=("pkg/__init__.py",))
+    assert launch_hook.armed(repo, added, gone)
