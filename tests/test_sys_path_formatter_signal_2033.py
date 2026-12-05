@@ -44,22 +44,22 @@ PASS = {
     "pydantic_format": (
         "app.py",
         "import pydantic\n\n\nclass Money(pydantic.BaseModel):\n    def format(self):\n        return 1\n",
-        True,
+        False,  # design A: a new subclass body plus a shadow file now refuses
     ),
     "generic_parse": (
         "app.py",
         "from typing import Generic, TypeVar\n\nT = TypeVar('T')\n\n\nclass P(Generic[T]):\n    def parse(self, x):\n        return x\n",
-        True,
+        False,  # design A: a new subclass body plus a shadow file now refuses
     ),
     "docutils_parser": (
         "app.py",
         "import docutils.parsers\n\n\nclass Parser(docutils.parsers.Parser):\n    def parse(self, x, d):\n        return x\n",
-        True,
+        False,  # design A: a new subclass body plus a shadow file now refuses
     ),
     "plain_get_value": (
         "app.py",
         "import pydantic\n\n\nclass M(pydantic.BaseModel):\n    def get_value(self):\n        return 1\n",
-        True,
+        False,  # design A: a new subclass body plus a shadow file now refuses
     ),
 }
 
