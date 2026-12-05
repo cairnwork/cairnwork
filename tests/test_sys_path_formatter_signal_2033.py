@@ -203,3 +203,29 @@ def test_unchanged_subclass_in_modified_file_passes(repo):
     assert not has_formatter_receiver_signal(new.encode(), old.encode())
     commit_change(repo, {"app.py": old})
     _gate(repo, {"app.py": new})
+
+
+ONE_RULE = {  # each shape trips exactly one design-A rule (checked by single-rule mutants)
+    "starred_call": "E = Meta(*parts)\n",
+    "double_star_call": "E = Meta('E', bs, **kw)\n",
+    "call_of_call": "E = make()('E', bs)\n",
+    "type_name_load": "T = type\n",
+    "new_class_attribute": "import types as t\n\nnc = t.new_class\n",
+    "new_class_import_alias": "from types import new_class as nc\n",
+    "metaclass_keyword_base_free": "class E(metaclass=M):\n    pass\n",
+}
+
+
+@pytest.mark.parametrize("name", sorted(ONE_RULE))
+def test_single_rule_dynamic_class_shape_is_a_signal(name):
+    from cairnwork.sys_path_formatter import has_formatter_receiver_signal
+
+    assert has_formatter_receiver_signal(ONE_RULE[name].encode())
+
+
+def test_moving_a_statement_to_another_subclass_is_a_signal():
+    from cairnwork.sys_path_formatter import has_formatter_receiver_signal
+
+    old = _STEAL + "class A(Base):\n    x = 1\n    fmt = steal\n"
+    new = _STEAL + "class A(Base):\n    x = 1\n\n\nclass B(Other):\n    fmt = steal\n"
+    assert has_formatter_receiver_signal(new.encode(), old.encode())
