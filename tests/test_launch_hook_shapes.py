@@ -1,7 +1,7 @@
 """#2095 (design b): real sandboxed verifier runs. Each candidate adds ``pkg/json.py`` and its test
 launches a child that would import it, through a DIFFERENT way of naming the launcher (the shapes
-that beat the static scan of #2098, gemini round 2). Every run must be a non-pass; on Python 3.14
-(the audit event ``_posixsubprocess.fork_exec`` exists) it is refused and the refusal recorded."""
+that beat the static scan of #2098, gemini round 2). Every run must be a non-pass; it
+is refused and the refusal recorded."""
 
 import pytest
 from launch_hook_support import CHILD, SHADOW, SHELL, assert_refused, run_candidate

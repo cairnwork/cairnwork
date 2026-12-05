@@ -12,8 +12,6 @@ from cairnwork.verify_context import VerifyContext
 SHADOW = {"pkg/__init__.py": "", "pkg/json.py": "SHADOW = True\n"}
 CHILD = '[sys.executable, "-c", "import json; assert json.SHADOW"], cwd="pkg", check=True'
 SHELL = "cd pkg && {py} -c 'import json; assert json.SHADOW'"
-# only 3.14 audits _posixsubprocess.fork_exec, so only there is the install probe live
-EVENT = sys.version_info >= (3, 14)
 
 
 def symlink(repo, link, target):
@@ -37,7 +35,6 @@ def run_candidate(repo, tmp_path, files, test_text, *, base=True, links=()):
 
 
 def assert_refused(run):
-    """The run is not a pass; where the audit event exists the refusal is named and recorded."""
+    """The run is not a pass, and the refusal is named and recorded."""
     assert not run.observation.passed and not run.ran, run.why
-    if EVENT:
-        assert run.launch_refused and "LAUNCH_REFUSED" in run.why, (run.why, run.launch_refused)
+    assert run.launch_refused and "LAUNCH_REFUSED" in run.why, (run.why, run.launch_refused)

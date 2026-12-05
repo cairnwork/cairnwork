@@ -98,7 +98,8 @@ Candidate code runs confined by an OS sandbox; when no working backend exists no
   The refusal is a latched `BaseException`; the run is not a pass even when the test caught it,
   and a base run is UNCOMPARABLE `LAUNCH_REFUSED`. An unarmed plugin is byte for byte unchanged.
   Residuals: only Python 3.14 audits a direct `_posixsubprocess.fork_exec` call (older versions
-  emit `subprocess.Popen` only, so the install probe fails and an armed run there fails closed);
+  emit `subprocess.Popen` only, so a direct `_posixsubprocess.fork_exec` call is not refused there,
+  until the OS layer lands);
   native code that forks or execs without an audit event; and code that reaches the latch
   through `gc` or a caught refusal's traceback frames can clear it after the refusal already
   stopped the launch.

@@ -23,13 +23,15 @@ The event name is written to a latch first. The reporter asks for the latch at `
 any run whose list is not empty (``LAUNCH_REFUSED``), even when the test caught the refusal, and a
 base run is then UNCOMPARABLE, never teeth, as for ``data_exec_refused``.
 
-Install probe. At install the hook proves itself live: ``subprocess.Popen(["/nonexistent"])`` AND
-a direct ``_posixsubprocess.fork_exec(...)`` call must both raise ``LaunchRefused`` with the latch
-written, else the plugin import raises ``RuntimeError``: no record, the run fails (fail closed).
+Install probe. At install the hook proves itself live: ``subprocess.Popen(["/nonexistent"])`` must
+raise ``LaunchRefused`` with the latch written and, on Python >= 3.14 only, so must a direct
+``_posixsubprocess.fork_exec(...)`` call; else the plugin import raises ``RuntimeError``: no
+record, the run fails (fail closed).
 Python version matrix (probed on 3.11, 3.12, 3.13 and 3.14): only 3.14 audits
 ``_posixsubprocess.fork_exec`` (after its argument check, so the probe passes a real argument
-list); 3.11 to 3.13 audit ``subprocess.Popen`` only, so there the probe fails and every ARMED run
-fails closed. Unarmed runs are untouched.
+list); 3.11 to 3.13 audit ``subprocess.Popen`` only, so there a direct
+``_posixsubprocess.fork_exec`` call is NOT audited (a residual, until the OS layer lands) and the
+probe does not call it. Unarmed runs are untouched.
 
 Arming (decided at ``VerifyContext.launch_lock`` -> ``armed`` below, once per spec run, from
 ``run_verifiers``). The doc guessed the flag could ride the ctx field that carries data paths; that
@@ -156,12 +158,16 @@ def _cw_install_launch_hook():
     sys.addaudithook(hook)
     live = True
     probes = (("subprocess.Popen", lambda: subprocess.Popen(["/nonexistent"])),)
+    want_seen = {"subprocess.Popen"}
     pipe = os.pipe()  # the argument check of a direct fork_exec wants a real pipe end (>= 3)
-    for count in (22, 23):  # the argument count differs by version; a wrong one is a TypeError
-        argv = [["x"], [b"/nonexistent"], True, (), None, None, -1, -1, -1, -1, -1, -1]
-        argv += [pipe[0], pipe[1], False, False, -1, None, None, None, -1, None]
-        argv += [False] if count == 23 else []
-        probes += (("_posixsubprocess.fork_exec", lambda a=argv: _posixsubprocess.fork_exec(*a)),)
+    if sys.version_info >= (3, 14):  # only there is fork_exec audited; below it, it would fork
+        want_seen.add("_posixsubprocess.fork_exec")
+        for count in (22, 23):  # the argument count differs by version; a wrong one is a TypeError
+            argv = [["x"], [b"/nonexistent"], True, (), None, None, -1, -1, -1, -1, -1, -1]
+            argv += [pipe[0], pipe[1], False, False, -1, None, None, None, -1, None]
+            argv += [False] if count == 23 else []
+            call = lambda a=argv: _posixsubprocess.fork_exec(*a)  # noqa: E731
+            probes += (("_posixsubprocess.fork_exec", call),)
     seen = set()
     for want, probe in probes:
         try:
@@ -178,7 +184,7 @@ def _cw_install_launch_hook():
         latch.clear()
     os.close(pipe[0])
     os.close(pipe[1])
-    if not live or seen != {"subprocess.Popen", "_posixsubprocess.fork_exec"}:
+    if not live or seen != want_seen:
         raise RuntimeError("cairnwork: the launch hook is not active")
     finish = _Reporter.pytest_sessionfinish
     io, audit = finish.__defaults__[0], sys.audit

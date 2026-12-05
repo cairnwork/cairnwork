@@ -5,7 +5,7 @@ import sys
 
 import pytest
 from conftest import commit_change, git
-from launch_hook_support import CHILD, EVENT, SHADOW, assert_refused, run_candidate
+from launch_hook_support import CHILD, SHADOW, assert_refused, run_candidate
 
 from cairnwork import report_guard
 from cairnwork.candidate_stdlib_root import refuse_stdlib_named_adds
@@ -82,8 +82,7 @@ def test_a_test_that_catches_the_refusal_still_fails_the_run(repo, tmp_path):
         f"        subprocess.run({CHILD})\n    assert type(e.value).__name__ == 'LaunchRefused'\n"
     )
     run, _, _ = run_candidate(repo, tmp_path, SHADOW, text)
-    if EVENT:
-        assert run.outcomes == {"tests/test_d.py::test_x": "passed"}, run.why  # the test passed
+    assert run.outcomes == {"tests/test_d.py::test_x": "passed"}, run.why  # the test passed
     assert_refused(run)
 
 
@@ -105,8 +104,7 @@ def test_a_launching_armed_run_is_not_a_pass_with_the_data_hook_too(repo, tmp_pa
     )
     run, _, _ = run_candidate(repo, tmp_path, SHADOW, LAUNCH)
     assert_refused(run)
-    if EVENT:
-        assert run.data_refused == ()
+    assert run.data_refused == ()
 
 
 def test_armed_fails_closed_and_is_exact_on_readable_change_sets(repo):
