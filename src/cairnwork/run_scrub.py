@@ -233,8 +233,10 @@ def _delete_run(account, run: Path) -> None:
         _alert(f"{_shown(run)} was not removed")
 
 
-def close_private(private: Path, account) -> None:
-    """Delete ``private/run`` and chmod ``private`` to 0700. Expected failures do not raise.
+def close_private(private: Path, account, discard: bool = False) -> None:
+    """Delete ``private/run`` and seal ``private``; discard owner-only recorder evidence on request.
+
+    Expected failures do not raise.
 
     A symlink, a path outside the run root or an unexpected name is left in place (stderr
     ALERT). The verdict already stands. Owner mode passes ``account=None``. An exception other
@@ -254,6 +256,10 @@ def close_private(private: Path, account) -> None:
         # recovery steps, which need to traverse private (still 0750).
         if _real_dir(private) is not None and not os.path.lexists(run):
             seal_private(private, root)
+            own, base = _real_dir(private), _real_dir(root)
+            if discard and account is None and own and base and own.parent == base:
+                if _private_name(private.name) and shutil.rmtree.avoids_symlink_attacks:
+                    shutil.rmtree(private)
     except OSError:
         _alert(f"{_shown(private)} could not be closed")
 

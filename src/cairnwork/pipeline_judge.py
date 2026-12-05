@@ -4,8 +4,7 @@
 runs the verifiers over the candidate and has Core notarise it. Both take everything they need as
 arguments (no module-level state) and are called by ``pipeline._attempt``; ``judge_candidate`` is
 also shared with ``verify_candidate``. They never call back into ``pipeline``, so there is no cycle.
-``judge_candidate`` also runs a task's blackbox checks (#303, blackbox.py) when it declares any,
-first (#311).
+Declared blackbox checks run first (#303/#311).
 """
 
 from __future__ import annotations
@@ -46,6 +45,7 @@ from cairnwork.node_ids import unmatched_note, without_case
 from cairnwork.p2p import P2PPlan, run_plan
 from cairnwork.pytest_config import PytestConfigError, gate_import_paths, test_file_rule
 from cairnwork.reasons import explain, verdict_reason
+from cairnwork.runtime_source import recorded_refusal
 from cairnwork.seed_detail import seed_sensitive_detail
 from cairnwork.skip_evidence import raise_for_env_skips
 from cairnwork.verifier_account import VerifierAccountError
@@ -247,7 +247,6 @@ def judge_candidate(
     refusal runs first."""
     _refuse_candidate_sys_path(task, result)
     judged = result.candidate_commit
-    task_id = result.task_id
     reach("VERIFYING")
     checks, subject, bb_logs = (), binding["head"] if binding else judged, []
     declared = task.blackbox.checks if task.blackbox is not None else ()
@@ -257,24 +256,20 @@ def judge_candidate(
         bb_run, strict = f"{result.attempt_id}-v", bool(task.require_protection)
         checks, log = judge_blackbox(task.blackbox, ctx, subject, bb_run, strict=strict)
         bb_logs = [str(log)] if log else []
-    # #803: no candidate code ran as the account before this run unless a blackbox run (verify
-    # only, which judges any account error the same) came first: then a refusal is a plain error
-    runs = _candidate_runs(task, ctx, judged, specs, result)
+    runs = _candidate_runs(task, ctx, judged, specs, result)  # #803: first account section
     verified_by = list(runs)  # the verifier runs alone, as the base run's check reads them
     if p2p is not None:
         p2p_runs, result.p2p = after_candidate_ran(run_plan, p2p, task, judged, result, ctx)
         runs += p2p_runs
-    # keep what came before, e.g. a failed base probe's tail (#331)
     result.logs = [*result.logs, *(str(run.log_path) for run in runs), *bb_logs]
     result.failure_evidence = failure_evidence.capture_for_task(runs, task, ctx)
     if unless_passed is not None and not all(run.observation.passed for run in runs):
         raise unless_passed
     missing = _not_run_here(task, verified_by, test_files)
-    if refusal := _not_run_refusal(missing, test_files, verified_by, (*runs, *checks)):
-        result.reason = refusal  # #697, #1034: Core is not asked
+    if stop := _not_run_refusal(missing, test_files, verified_by, (*runs, *checks)):
+        result.reason = stop  # #697, #1034: Core is not asked
         return
     raise_for_env_skips(runs, task, judged, test_files, checks, env_skip_downgrade, (ctx, specs))
-    # Core's ALLOW is whole-contract; only the test commit's files can be deleted (producer check)
     if deleted_of(test_files) and not task.allow_deletions:
         if stray := stray_deletions(task.repo, task.base_commit, judged, deleted_of(test_files)):
             result.reason = f"DELETION_OUTSIDE_TEST_COMMIT: {stray[:5]}"
@@ -282,8 +277,13 @@ def judge_candidate(
     ids, observations, gate_note = _contract(task, runs, checks, declared, binding, result)
     if control and not missing:  # #1030 r1 nit: a missing deferred test is reported as is
         candidate_env.decide(task, verified_by, observations, ctx, result)
+    if stop := recorded_refusal(
+        run_verifiers, ctx, judged, specs, task, test_files, result, observations
+    ):
+        result.reason = stop  # recorder can add a refusal, never an observation for Core
+        return
     spec = AcceptanceSpec(
-        task_id,
+        result.task_id,
         digest,
         ids,
         tuple(task.allowed_files) + test_files + deleted_of(test_files),
@@ -291,7 +291,7 @@ def judge_candidate(
     )
     reach("NOTARIZING")
     verdict = notary.notarize(
-        task_id,
+        result.task_id,
         result.attempt_id,
         spec,
         task.repo,
@@ -300,7 +300,7 @@ def judge_candidate(
         observations,
         binding,
     )
-    recorded = notary.verdict(task_id, result.attempt_id, expected_candidate=subject)
+    recorded = notary.verdict(result.task_id, result.attempt_id, expected_candidate=subject)
     result.verified = bool(verdict.verified and recorded and recorded.verified)
     result.reason = verdict_reason(result.verified, verdict, recorded) + explain(runs, test_files)
     result.reason += "".join(f" [{check.reason}]" for check in checks) + gate_note

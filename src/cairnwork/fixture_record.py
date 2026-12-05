@@ -78,6 +78,31 @@ def _safe(hook: Any) -> Any:
     return run
 
 
+def _loaded(config: Any) -> dict[str, str] | None:
+    """Module name -> realpath of every loaded module whose file is inside the checkout (the
+    rootdir). Record only: a module that cannot be read voids this part, never the run."""
+    try:
+        root = os.path.realpath(str(config.rootpath)) + os.sep
+        out = {}
+        for name, mod in list(sys.modules.items()):
+            file = getattr(mod, "__file__", None)
+            if isinstance(name, str) and isinstance(file, str):
+                real = os.path.realpath(file)
+                if real.startswith(root):
+                    out[name] = real
+        return out
+    except BaseException:  # noqa: BLE001 - checkout code can make any of this raise
+        return None
+
+
+@pytest.hookimpl(tryfirst=True)
+@_safe
+def pytest_collectstart(collector: Any) -> None:
+    """The first test module about to be imported: plugins and conftests are loaded by now."""
+    if "loaded_start" not in _extra and isinstance(collector, pytest.Module):
+        _extra["loaded_start"] = _loaded(collector.config)
+
+
 def _names(items: list[Any]) -> set[str]:
     return {n for item in items for n in getattr(item, "fixturenames", ())}
 
@@ -150,4 +175,5 @@ def _plugin_modules(config: Any) -> list[dict[str, Any]]:
 def pytest_collection_finish(session: Any) -> None:
     _extra["plugin_modules"] = _plugin_modules(session.config)
     _extra["sys_path_finish"] = _snapshot_sys_path()
+    _extra["loaded_finish"] = _loaded(session.config)
     _record("finish", session.items, complete=session.testsfailed == 0)

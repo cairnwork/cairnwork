@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
+from collections.abc import Callable
 from typing import Any
 
 from cairnwork import protection
@@ -23,6 +25,42 @@ from cairnwork_protocol import (
 )
 
 CORE_ERROR = "CORE_ERROR"
+CORE_FAULT = "CORE_FAULT"  # #2042: class label for a Core raise / malformed / unserialisable reply
+
+
+def fault_response(error_type: str) -> dict[str, Any]:
+    """The stored reply for a Core fault: code stays CORE_ERROR, the class and type are recorded."""
+    return {"error": {"code": CORE_ERROR, "type": error_type, "class": CORE_FAULT}}
+
+
+def fault_type(response: Any, http_status: int | None) -> str | None:
+    """The error type when the notary recorded a Core fault, else None (verdict-neutral label).
+
+    Only a row the notary wrote (http 0, code CORE_ERROR, class CORE_FAULT) counts: a reply Core
+    sent can carry the same class key and must not be relabelled as a service fault (#2042).
+    """
+    error = response.get("error") if isinstance(response, dict) else None
+    if (
+        type(http_status) is int
+        and http_status == 0
+        and isinstance(error, dict)
+        and error.get("code") == CORE_ERROR
+        and error.get("class") == CORE_FAULT
+    ):
+        return _safe_type(error.get("type"))
+    return None
+
+
+_SAFE_TYPE = re.compile(r"[A-Za-z0-9_.-]{1,64}")
+
+
+def _safe_type(value: Any) -> str:
+    """#2042 r2: the type is rendered into a reason, so only a short plain token is shown."""
+    if value is None:
+        return "unknown"
+    text = str(value)
+    return text if _SAFE_TYPE.fullmatch(text) else "unknown"
+
 
 _HASH_KEYS = (
     "acceptance_contract_hash",
@@ -138,3 +176,25 @@ def _frozen(value: dict[str, Any]) -> dict[str, Any]:
 
 def _digest(value: dict[str, Any]) -> str:
     return "sha256:" + hashlib.sha256(_dumps(value).encode("utf-8")).hexdigest()
+
+
+def call_core(
+    core_verify: Callable[[dict[str, Any]], tuple[int, dict[str, Any]]], request: dict[str, Any]
+) -> tuple[int, dict[str, Any]]:
+    """One Core call; a raise, a malformed reply or an unserialisable one is a CORE_FAULT record."""
+    try:
+        http_status, response = core_verify(request)
+    except Exception as exc:  # noqa: BLE001 - any Core failure is recorded as not verified
+        return 0, fault_response(type(exc).__name__)
+    if type(http_status) is not int:
+        # #2042 r4: a non-int status (bool, float, ...) is Core's own format error, like status 0
+        return 0, {"error": {"code": CORE_ERROR, "type": "CORE_STATUS_INVALID"}}
+    if http_status == 0:
+        # #2042 r2: Core's own status 0 is a format error; it must not carry the notary's CORE_FAULT
+        return 0, {"error": {"code": CORE_ERROR, "type": "CORE_STATUS_ZERO"}}
+    if not isinstance(response, dict):
+        return 0, fault_response("MALFORMED_CORE_RESPONSE")
+    try:
+        return http_status, _frozen(response)
+    except (TypeError, ValueError, RecursionError):
+        return 0, fault_response("UNSERIALISABLE_CORE_RESPONSE")
