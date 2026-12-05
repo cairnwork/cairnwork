@@ -18,7 +18,9 @@ Links (#2094 round 1): a link is followed one path component at a time, as the k
 paths); one that is absolute, leaves the tree, dangles, loops or ends at a gitlink raises
 ``ValueError`` and the caller counts it as a launch (false refusal: a repository with such a link),
 except that a suffix-less link that dangles or loops inside the tree is only recorded as unresolved;
-a suffix-less link that is absolute or leaves the tree is always refused.
+a suffix-less link that is absolute or leaves the tree is always refused, as is one whose target
+is empty or not text (NUL, not UTF-8) or names, after a hop, an entry with a case twin: every link
+main's ``candidate_stdlib_alias`` resolver reports is refused here for any link name.
 
 Failure: a blob that cannot be read, or is over the read cap, raises ``GitCommandError``; the caller
 counts that as a doctest launch. Capability ceiling: it is the scanner's own: code written to disk
@@ -29,6 +31,7 @@ from __future__ import annotations
 
 import ast
 import doctest
+import unicodedata
 from collections.abc import Iterable, Mapping
 
 from cairnwork.candidate_doctest_names import identifiers
@@ -89,16 +92,21 @@ def link_files(
     if not links:
         return {}
     texts = read_blobs(repo, links.values())
-    targets = {path: texts[oid].decode("utf-8", "surrogateescape") for path, oid in links.items()}
+    targets = {path: texts[oid] for path, oid in links.items()}
     dirs = {
         "/".join(parts[:end])
         for parts in (path.split("/") for path in entries)
         for end in range(1, len(parts))
     }
+    folds: dict[tuple[str, str], int] = {}  # (directory, folded name) -> entries so named
+    for name in dirs | set(entries):
+        parent, _, leaf = name.rpartition("/")
+        key = (parent, _fold(leaf))
+        folds[key] = folds.get(key, 0) + 1
     found: dict[str, str] = {}
     for path in sorted(links):
         try:
-            oid = _resolve(path, targets, entries, dirs)
+            oid = _resolve(path, targets, entries, dirs, folds)
         except ValueError as error:
             if "." in path.rsplit("/", 1)[-1] or not isinstance(error, _Unreadable):
                 raise  # suffixed, absolute or leaving the tree: fail closed
@@ -114,8 +122,21 @@ def link_files(
     return {path: blobs[oid] for path, oid in found.items()}
 
 
-def _resolve(path: str, targets: Mapping[str, str], entries: Mapping, dirs: set[str]) -> str:
-    """The blob oid ``path`` resolves to, ``_DIR`` + path for an in-tree directory; ValueError otherwise."""
+def _fold(name: str) -> str:
+    return unicodedata.normalize("NFC", name).casefold()
+
+
+def _resolve(
+    path: str,
+    targets: Mapping[str, bytes],
+    entries: Mapping,
+    dirs: set[str],
+    folds: Mapping[tuple[str, str], int],
+) -> str:
+    """The blob oid ``path`` resolves to, ``_DIR`` + path for an in-tree directory; ValueError
+    otherwise. Every link main's ``candidate_stdlib_alias`` resolver reports (absolute, leaving
+    the tree, a target that is not text, a name with a case twin after a hop) raises a plain
+    ``ValueError``, so no link name, suffixed or not, may skip it."""
     pending, done, hops = path.split("/"), [], 0
     while pending:
         part = pending.pop(0)
@@ -126,16 +147,22 @@ def _resolve(path: str, targets: Mapping[str, str], entries: Mapping, dirs: set[
                 raise ValueError(f"{path!r}: symlink leaves the tree")
             done.pop()
             continue
+        if hops and folds.get(("/".join(done), _fold(part)), 0) > 1:
+            raise ValueError(f"{path!r}: symlink names an entry that has a case twin")
         here = "/".join([*done, part])
         if here not in targets:
             done.append(part)
             continue
         hops += 1
-        target = targets[here]
-        if not target:
-            raise ValueError(f"{path!r}: symlink target is empty")  # main reports it too
-        if target.startswith("/"):
+        raw = targets[here]
+        if not raw or b"\0" in raw:
+            raise ValueError(f"{path!r}: symlink target is not text")  # main reports it too
+        if raw.startswith(b"/"):
             raise ValueError(f"{path!r}: symlink is absolute")
+        try:
+            target = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            raise ValueError(f"{path!r}: symlink target is not text") from None
         if hops > _HOPS:
             raise _Unreadable(f"{path!r}: symlink loops")
         pending = target.split("/") + pending
