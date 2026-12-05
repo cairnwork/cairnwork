@@ -170,6 +170,8 @@ def _resolve(
     if not whole or whole in dirs:
         return _DIR + whole
     mode, oid = entries.get(whole, ("", ""))
+    if mode == "160000":
+        raise ValueError(f"{path!r}: symlink ends at a gitlink")  # fails closed, any name
     if mode not in _REGULAR:
         raise _Unreadable(f"{path!r}: symlink does not end at a file in the tree")
     return oid

@@ -98,3 +98,20 @@ def test_grid_reports_nul_and_ff_for_every_name(repo, tmp_path):
         links = {"L": SHAPES[shape]}
         entries = tree_entries(repo, _tree(repo, BASE, links, tmp_path / f"i{shape}"))
         assert _reported(entries, links, "", "L")
+
+
+@pytest.mark.parametrize("name", ["sub-link", "sub-link.txt"])
+def test_link_to_gitlink_is_refused_for_any_name(repo, tmp_path, name):
+    """The module docstring promises a gitlink end fails closed; a suffix-less name included."""
+    commit = _tree(repo, BASE, {name: b"sub"}, tmp_path / "index")
+    env = {**os.environ, "GIT_INDEX_FILE": str(tmp_path / "index")}
+    gitlink = f"160000 {'1' * 40}\tsub\n".encode()
+    subprocess.run(
+        ["git", "-C", str(repo), "update-index", "--add", "--index-info"],
+        input=gitlink, check=True, capture_output=True, env=env,
+    )
+    commit = subprocess.run(
+        ["git", "-C", str(repo), "write-tree"], check=True, capture_output=True, env=env
+    ).stdout.decode().strip()
+    with pytest.raises(ValueError):
+        link_files(repo, tree_entries(repo, commit), set(), {})

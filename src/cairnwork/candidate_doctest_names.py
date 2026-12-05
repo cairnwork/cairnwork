@@ -16,6 +16,11 @@ T1  A dunder identifier is allowed only as a load of ``__name__`` and the like (
 T2  No ``pytest_`` identifier (start-up code such as conftest.py is refused before these rules
     run, candidate_doctest_signal.py rule 3).
 T3  No identifier that holds ``doctest``. T4 No ``_pytest*`` or ``pluggy`` name.
+T5  No ``globals()``/``vars()``/``locals()`` written by subscript or reached by ``.get`` and the
+    like, and no string key (subscript, ``.get``-style or ``getattr``-style) that starts with
+    ``pytest_`` or holds ``doctest``. ``super().__x__`` (T1) is only the zero-argument form, only
+    when ``super`` is never rebound in the file, and never ``__getattribute__``, ``__getattr__``,
+    ``__dict__``, ``__globals__`` or ``__setattr__``.
 
 Capability ceiling: a library state change made by an ordinary method call that names nothing
 above (``codecs.register``, ``warnings.filterwarnings``); installed plugins, ``PYTEST_ADDOPTS``
@@ -40,6 +45,10 @@ _MODULE_STORE = frozenset("__all__ __version__ __author__ __tracebackhide__ __te
 _FUNCS = (ast.FunctionDef, ast.AsyncFunctionDef)
 _SCOPES = (*_FUNCS, ast.ClassDef, ast.Lambda)
 _ASSIGNS = (ast.Assign, ast.AnnAssign, ast.AugAssign)
+_NEVER_ON_SUPER = frozenset("__getattribute__ __getattr__ __dict__ __globals__ __setattr__".split())
+_NAMESPACES = frozenset({"globals", "vars", "locals"})
+_KEYED = frozenset("get setdefault pop update __setitem__ __getitem__ __delitem__".split())
+_KEY_FUNCS = frozenset({"getattr", "setattr", "delattr", "hasattr"})
 
 
 def parents_of(tree: ast.AST) -> dict[int, ast.AST]:
@@ -61,11 +70,18 @@ def identifiers(tree: ast.AST) -> Iterator[tuple[str, ast.AST, str]]:
 
 
 def tree_unsafe(tree: ast.AST) -> bool:
-    """T1-T4 for one Python file."""
+    """T1-T5 for one Python file."""
     parents = parents_of(tree)
-    for ident, node, field in identifiers(tree):
+    found = list(identifiers(tree))
+    rebound = any(  # ``super`` named anywhere but as a plain load: no ``super()`` is trusted
+        ident == "super" and not (isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load))
+        for ident, node, _field in found
+    )
+    if _keyed_reach(tree):
+        return True
+    for ident, node, field in found:
         if len(ident) > 4 and ident.startswith("__") and ident.endswith("__"):
-            if not _dunder_allowed(ident, node, field, parents):
+            if not _dunder_allowed(ident, node, field, parents, rebound):
                 return True
         folded = ident.casefold()
         if "doctest" in folded or ident.startswith(("_pytest", "pytest_")) or ident == "pluggy":
@@ -73,13 +89,48 @@ def tree_unsafe(tree: ast.AST) -> bool:
     return False
 
 
-def _dunder_allowed(ident: str, node: ast.AST, field: str, parents: dict) -> bool:
+def _keyed_reach(tree: ast.AST) -> bool:
+    """T5: a namespace written by key, or a hook name spelled as a string key."""
+    for node in ast.walk(tree):
+        keys: list[ast.AST] = []
+        if isinstance(node, ast.Subscript):
+            if _namespace_call(node.value) and not isinstance(node.ctx, ast.Load):
+                return True  # ``globals()['x'] = ...``
+            keys.append(node.slice)
+        elif isinstance(node, ast.Call):
+            func = node.func
+            if isinstance(func, ast.Attribute) and func.attr in _KEYED:
+                if _namespace_call(func.value):
+                    return True  # ``vars().get(...)``, ``globals().__setitem__(...)``
+                keys.extend(node.args)
+            elif isinstance(func, ast.Name) and func.id in _KEY_FUNCS:
+                keys.extend(node.args[1:2])
+        for key in keys:
+            for part in ast.walk(key):
+                if isinstance(part, ast.Constant) and isinstance(part.value, str):
+                    text = unicodedata.normalize("NFKC", part.value)
+                    if text.startswith("pytest_") or "doctest" in text.casefold():
+                        return True
+    return False
+
+
+def _namespace_call(node: ast.AST) -> bool:
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id in _NAMESPACES
+    )
+
+
+def _dunder_allowed(ident: str, node: ast.AST, field: str, parents: dict, rebound: bool) -> bool:
     if isinstance(node, ast.Name):
         if isinstance(node.ctx, ast.Load):
             return ident in _LOAD_OK
         return isinstance(node.ctx, ast.Store) and _store_ok(ident, node, parents)
     if isinstance(node, ast.Attribute):
-        return isinstance(node.ctx, ast.Load) and (ident in _LOAD_OK or _on_super(node))
+        return isinstance(node.ctx, ast.Load) and (
+            ident in _LOAD_OK or (not rebound and _on_super(ident, node))
+        )
     if isinstance(node, ast.ImportFrom):
         return field == "module" and ident == "__future__"
     if isinstance(node, _FUNCS):
@@ -87,10 +138,16 @@ def _dunder_allowed(ident: str, node: ast.AST, field: str, parents: dict) -> boo
     return False
 
 
-def _on_super(node: ast.Attribute) -> bool:
+def _on_super(ident: str, node: ast.Attribute) -> bool:
+    """``super().__x__`` with no arguments, never a reach into namespaces or lookup itself."""
     call = node.value
     return (
-        isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "super"
+        ident not in _NEVER_ON_SUPER
+        and isinstance(call, ast.Call)
+        and isinstance(call.func, ast.Name)
+        and call.func.id == "super"
+        and not call.args
+        and not call.keywords
     )
 
 

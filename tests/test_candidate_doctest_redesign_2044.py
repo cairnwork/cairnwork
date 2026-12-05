@@ -122,7 +122,8 @@ HOOK_FORMS = {
 
 @pytest.mark.parametrize("form", sorted(HOOK_FORMS))
 def test_ac4_hook_name_forms_block(tmp_path, form):
-    assert BLOCK in _gate(tmp_path, {}, {"conftest.py": HOOK_FORMS[form], **ADD})
+    # a plain module, not conftest.py: the blanket start-up ban must not be what refuses (T1/T2)
+    assert BLOCK in _gate(tmp_path, {}, {"helper.py": HOOK_FORMS[form], **ADD})
 
 
 def test_ac4_hook_in_imported_helper_blocks(tmp_path):
@@ -136,7 +137,7 @@ def test_ac4_hook_in_package_init_blocks(tmp_path):
 
 
 def test_ac4_pytest_plugins_non_literal_blocks(tmp_path):
-    cand = {"conftest.py": "pytest_plugins = ['a'] + ['b']\n", **ADD}
+    cand = {"helper.py": "pytest_plugins = ['a'] + ['b']\n", **ADD}
     assert BLOCK in _gate(tmp_path, {}, cand)
 
 
@@ -149,8 +150,6 @@ HELPER_PATCH = (
 @pytest.mark.parametrize(
     "body",
     [
-        HELPER_PATCH,
-        "class C:\n    def f(self):\n        pass\n\n\ndef g(foreign):\n    C.f(foreign)\n",
         "def pytest_configure(config):\n    config.option.__init__(**dict(x=1))\n",
         "def pytest_configure(config):\n    setattr(config.option, 'doctestmodules', True)\n",
         "def pytest_configure(config):\n    config.option.x = 1\n",
@@ -159,6 +158,18 @@ HELPER_PATCH = (
     ],
 )
 def test_ac5_attribute_write_or_reset_blocks(tmp_path, body):
+    assert BLOCK in _gate(tmp_path, {}, {"helper.py": body, **ADD})
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        HELPER_PATCH,
+        "class C:\n    def f(self):\n        pass\n\n\ndef g(foreign):\n    C.f(foreign)\n",
+    ],
+)
+def test_ac5_start_up_writes_in_conftest_block(tmp_path, body):
+    # no T1-T5 identifier: these rows hold through the conftest.py start-up ban (rule 3) only
     assert BLOCK in _gate(tmp_path, {}, {"conftest.py": body, **ADD})
 
 
