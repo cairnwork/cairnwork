@@ -52,7 +52,7 @@ from cairnwork.notary_errors import (  # noqa: F401  re-exported: callers import
 )
 from cairnwork.notary_schema import SCHEMA, SCHEMA_VERSION
 from cairnwork.notary_verify import (  # readback helpers, split out for the 400-line cap
-    CORE_ERROR,
+    CORE_ERROR,  # noqa: F401  re-exported: callers import it from here
     _columns_match,
     _digest,
     _dumps,
@@ -60,6 +60,7 @@ from cairnwork.notary_verify import (  # readback helpers, split out for the 400
     _is_verified,
     _status_and_integrity,
     binding_hash,
+    call_core,
 )
 from cairnwork.receipt_binding import request_matches
 from cairnwork_protocol import (
@@ -388,13 +389,4 @@ class Notary:
         return recorded
 
     def _call_core(self, request: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-        try:
-            http_status, response = self._core_verify(request)
-        except Exception as exc:  # noqa: BLE001 - any Core failure is recorded as not verified
-            return 0, {"error": {"code": CORE_ERROR, "type": type(exc).__name__}}
-        if type(http_status) is not int or not isinstance(response, dict):
-            return 0, {"error": {"code": CORE_ERROR, "type": "MALFORMED_CORE_RESPONSE"}}
-        try:
-            return http_status, _frozen(response)
-        except (TypeError, ValueError, RecursionError):
-            return 0, {"error": {"code": CORE_ERROR, "type": "UNSERIALISABLE_CORE_RESPONSE"}}
+        return call_core(self._core_verify, request)

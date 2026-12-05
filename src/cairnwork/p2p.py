@@ -241,8 +241,8 @@ def _checked(plan, note, task, judged, result, ctx: VerifyContext, tag):
 
 
 def _run_once(spec, plan, note, task, judged, result, ctx: VerifyContext, tag) -> VerifierRun:
-    run_id = f"{result.attempt_id}-{tag}"
-    (run,) = run_verifiers(ctx, judged, (spec,), run_id, timeout=plan.timeout, note=note)
+    run_id, t = f"{result.attempt_id}-{tag}", plan.timeout
+    (run,) = run_verifiers(ctx, judged, (spec,), run_id, timeout=t, note=note, label_candidate=True)
     try:
         (Path(run.log_path).parent / "p2p-selection.json").write_text(note)
     except OSError:
