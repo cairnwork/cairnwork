@@ -11,6 +11,7 @@ import os
 import re
 
 from cairnwork import survivor_argv
+from cairnwork.notary_verify import fault_type
 from cairnwork.textclean import replace_hidden
 
 MAX_NAMES = 5
@@ -102,6 +103,10 @@ def verdict_reason(verified: bool, verdict, recorded) -> str:
     shown = recorded or verdict
     if shown.reason:
         return shown.reason
+    # #2042: label only
+    fault = fault_type(getattr(shown, "response", None), getattr(shown, "http_status", None))
+    if fault:
+        return f"CORE_FAULT: {fault} (service fault, not evidence about your change; not retried)"
     return "CORE_NOT_VERIFIED" if verdict.status == "VERIFIED" else f"CORE_{verdict.status}"
 
 
