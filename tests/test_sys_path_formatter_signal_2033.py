@@ -212,7 +212,7 @@ ONE_RULE = {  # each shape trips exactly one design-A rule (checked by single-ru
     "type_name_load": "T = type\n",
     "new_class_attribute": "import types as t\n\nnc = t.new_class\n",
     "new_class_import_alias": "from types import new_class as nc\n",
-    "metaclass_keyword_base_free": "class E(metaclass=M):\n    pass\n",
+    "metaclass_keyword_call": "E = build('E', bs, metaclass=M)\n",
 }
 
 
