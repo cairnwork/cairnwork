@@ -86,6 +86,16 @@ def test_a_test_that_catches_the_refusal_still_fails_the_run(repo, tmp_path):
     assert_refused(run)
 
 
+def test_a_plain_except_exception_does_not_swallow_the_refusal(repo, tmp_path):
+    text = (
+        "import subprocess, sys\ndef test_x():\n    try:\n"
+        f"        subprocess.run({CHILD})\n    except Exception:\n        pass\n"
+    )
+    run, _, _ = run_candidate(repo, tmp_path, SHADOW, text)
+    assert run.outcomes == {"tests/test_d.py::test_x": "failed"}, run.why  # a BaseException
+    assert_refused(run)
+
+
 def test_install_probe_fails_closed_when_the_hook_does_not_refuse(repo, tmp_path, monkeypatch):
     from cairnwork import launch_hook
 
