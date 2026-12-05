@@ -1,11 +1,9 @@
 """What the Cairnwork core needs from an OS sandbox, independent of the platform.
 
-The core (src/cairnwork) calls only this interface; each backend module holds the
-platform specifics (binary paths, policy language, host directories). A backend
-confines untrusted candidate code: default deny, reads only from the system, the
-interpreter and the given read roots, writes only to the given write roots, no
-network, credential stores denied. Callers must fail closed: when ``select()``
-returns None nothing runs, and there is never an unconfined fallback.
+The core (src/cairnwork) calls only this interface; each backend module holds the platform
+specifics. A backend confines untrusted candidate code: default deny, reads only from the system,
+the interpreter and the given read roots, writes only to the given write roots, no network,
+credential stores denied. Callers fail closed: when ``select()`` returns None nothing runs.
 """
 
 from __future__ import annotations
@@ -53,16 +51,17 @@ class Backend(Protocol):
         home: Path | None = None,
         mask_home_credentials: bool = True,
         allow_ipc: bool = True,
+        no_cache_under: tuple[Path, ...] = (),
     ) -> Policy:
         """Default-deny policy; raises SandboxError for unsafe or too-broad roots.
 
-        ``mask_home_credentials`` masks the launching user's home credentials; pass False when
-        the sandbox runs as a different account (the dedicated verifier uid), which cannot reach
-        that home and does not need to (the uid boundary denies it). See bwrap.build_policy.
+        ``mask_home_credentials`` masks the launching user's home credentials; pass False when the
+        sandbox runs as another account (the verifier uid): the uid boundary denies that home.
 
         ``allow_ipc`` False denies named IPC (POSIX semaphores and shared memory, SysV IPC) where
         the backend shares it between runs; the blackbox run passes it (#311). A backend whose every
-        run already has its own IPC namespace may ignore it (bwrap).
+        run already has its own IPC namespace may ignore it (bwrap). ``no_cache_under`` (#2051)
+        limits checkout cache writes; leftover bytecode fails verification.
         """
         ...
 

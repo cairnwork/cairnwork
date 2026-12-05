@@ -1,30 +1,26 @@
 """Linux bubblewrap (bwrap) confinement for running untrusted candidate code.
 
-The policy is a read-only bind of the whole root plus read-write binds for the write roots,
-with a fresh /dev and /proc, every namespace unshared (so no network), all capabilities
-dropped and nested user namespaces disabled. A read-only root bind does not stop connect() to a
-pathname socket, which no network namespace covers, so /run, /tmp, /var/tmp, /var/run are
-private, read-only tmpfs trees per run with only what a run needs put back (``bwrap_private``,
-#391). Named credential directories under $HOME are emptied with a tmpfs, credential files are
-replaced by /dev/null, and so are root-equivalent daemon sockets (Docker/Podman/containerd, the
-system D-Bus, LXD, Incus) at their real path, which a /run link may put outside /run. See
-docs/SECURITY.md for the full set.
+The policy is a read-only bind of the whole root plus read-write binds for the write roots, with a
+fresh /dev and /proc, every namespace unshared (so no network), all capabilities dropped and nested
+user namespaces disabled. No network namespace covers connect() to a pathname socket, so /run,
+/tmp, /var/tmp, /var/run are private read-only tmpfs trees per run (``bwrap_private``, #391).
+Credential directories under $HOME are emptied with a tmpfs, credential files and root-equivalent
+daemon sockets (Docker, Podman, containerd, system D-Bus, LXD, Incus) are replaced by /dev/null at
+their real path. See docs/SECURITY.md for the full set.
+Trade-off (docs/SECURITY.md): the whole root stays readable, so everything the running account
+(the launching one, or the dedicated verifier account) can read is readable inside; only the named
+credential list is masked. Other users' 0700 homes are protected by POSIX permissions. Not complete
+read isolation: a pathname socket outside the private trees (/var/lib, a home, /srv) stays
+connectable if that account may.
 
-Trade-off (documented in docs/SECURITY.md): the whole root stays readable, so everything the
-running account (the launching one, or the dedicated verifier account) can read is readable
-inside; only the named credential list is masked. Other users' 0700 home directories are
-protected by POSIX permissions. This is not complete read isolation, and a pathname socket
-outside the private trees (/var/lib, a home, /srv) stays connectable if that account may.
-
-On Ubuntu 24.04+ an AppArmor rule (``kernel.apparmor_restrict_unprivileged_userns``) leaves a new
-user namespace without capabilities, so mounting a fresh ``/proc`` or a bind fails; lifting it, or
-an AppArmor profile that grants ``userns``, makes confinement work.
+On Ubuntu 24.04+ ``kernel.apparmor_restrict_unprivileged_userns`` leaves a new user namespace
+without capabilities, so a fresh ``/proc`` or a bind fails; lifting it, or an AppArmor profile that
+grants ``userns``, makes confinement work.
 
 ``available()`` probes with a real run (user and pid namespace, every capability dropped, nested
-userns disabled, root bound read-only, a fresh ``/proc``, then ``true``): the same hardening as the
-real policy, and always with ``/proc``, since a probe without it passes on a host where a nested
-``/proc`` fails (a false green). When bwrap is missing or broken, callers run nothing (no unconfined
-fallback).
+userns disabled, root bound read-only, a fresh ``/proc``, then ``true``): the real policy's
+hardening, always with ``/proc`` (a probe without it passes where a nested ``/proc`` fails). When
+bwrap is missing or broken, callers run nothing (no unconfined fallback).
 """
 
 from __future__ import annotations
@@ -88,8 +84,7 @@ _CRED_FILES = (
 )
 # Root-equivalent daemon sockets: a read-only bind does not stop ``connect()`` to a pathname
 # AF_UNIX socket, so each existing one's real path gets /dev/null. Those under /run stay listed
-# though the private /run hides /run itself (#391): one may be a link to a socket outside it
-# (Rancher Desktop, Colima), and its real target is what gets masked.
+# though the private /run hides it (#391): one may link to a socket outside it (Colima).
 _RUN_SOCKETS = "docker.sock podman/podman.sock containerd/containerd.sock dbus/system_bus_socket"
 _DANGEROUS_SOCKETS = (
     *(f"{run}/{sock}" for run in ("/run", "/var/run") for sock in _RUN_SOCKETS.split()),
@@ -124,9 +119,8 @@ SHM_NOTE_PREFIX = "shm withheld: "
 def bwrap_path() -> str | None:
     """Absolute path to bwrap, or None when it is not installed (backend then unavailable).
 
-    A relative result (a relative ``PATH`` entry) is refused: ``wrap`` runs the binary with
-    ``cwd`` set to the candidate's checkout, so a relative ``bin/bwrap`` would resolve to a
-    program the candidate planted and run everything unconfined. Fail closed instead.
+    A relative result (a relative ``PATH`` entry) is refused: ``wrap`` runs with ``cwd`` set to the
+    candidate's checkout, so ``bin/bwrap`` would be a program the candidate planted.
     """
     found = shutil.which("bwrap")
     if found is None or not os.path.isabs(found):
@@ -176,11 +170,22 @@ def _require_narrow(root: str, real_home: str) -> None:
         raise SandboxError(f"root {root!r} is too broad for a sandbox policy")
 
 
+def cache_dirs(roots: tuple[Path, ...]) -> tuple[Path, ...]:
+    """#2051: existing ``__pycache__`` dirs below each root (itself too), not symlinks; policy()
+    freezes them because a mount cannot cover a dir made later. A root of '/' is refused."""
+    top = {Path(_safe(root)) for root in roots}
+    if Path("/") in top:
+        raise SandboxError("no_cache_under '/' would bind every cache dir; name the checkout")
+    found = {p for r in top for p in (r, *r.rglob("__pycache__")) if p.name == "__pycache__"}
+    return tuple(sorted(p for p in found if p.is_dir() and not p.is_symlink()))
+
+
 def build_policy(
     read_roots: tuple[Path, ...],
     write_roots: tuple[Path, ...],
     home: Path | None = None,
     mask_home_credentials: bool = True,
+    no_cache_under: tuple[Path, ...] = (),
 ) -> Policy:
     """bwrap flags, one argv element per line; later flags override earlier ones.
 
@@ -220,6 +225,10 @@ def build_policy(
     flags += private
     for root in writes:
         flags += ["--bind", root, root]
+    for cache in map(
+        _safe, no_cache_under
+    ):  # read-only over a committed cache dir; kept in a rename
+        flags += ["--ro-bind", cache, cache]
     # Mask only credential paths that exist (a bind over an absent path fails on the read-only
     # root) and, off the owner path, only those the account uid can both reach and read.
     masks, mask_notes = _credential_masks(real_home, mask_home_credentials, writes, reads)
@@ -247,7 +256,8 @@ def build_policy(
     flags += remount  # last: the private trees turn read-only once everything is mounted on them
     reason = shm_unavailable_reason(bwrap_path() or "")
     notes = ((f"{SHM_NOTE_PREFIX}{reason}",) if reason else ()) + mask_notes
-    inputs = (read_roots, write_roots, home, mask_home_credentials)
+    extra = (True, no_cache_under) if no_cache_under else ()  # rebuild args, 4 when unused
+    inputs = (read_roots, write_roots, home, mask_home_credentials, *extra)
     return Policy("\n".join(flags) + "\n", notes, inputs)
 
 
@@ -275,8 +285,7 @@ def _home_cred_masks(real_home: str, owner: bool) -> list[str]:
     can mount over any path in their own home. False (the dedicated account, a different uid):
     only the paths that uid can resolve to mount over without EPERM — which are exactly the ones
     that can leak to it. Read bits are not consulted: masking any reachable path is harmless, and
-    reasoning about them per path is error-prone (a ``0711`` directory is unreadable yet still lets
-    a known world-readable file under it leak)."""
+    reasoning about them per path is error-prone (a ``0711`` directory still leaks a known file)."""
     masks: list[str] = []
     for rel in _CRED_DIRS + _CRED_FILES:
         if not os.path.lexists(f"{real_home}/{rel}"):
@@ -293,13 +302,12 @@ def _account_can_reach(real_home: str, rel: str) -> bool:
     user than the owner — a home given group ``cairnwork`` included — or a POSIX ACL). The target
     is resolved with ``realpath``, inside or outside the home: an outside one (``.ssh ->
     /srv/creds``) is read through its own path, so the home's mode does not protect it (#358). One
-    behind a directory that rule says the account cannot enter is not masked, since binding over
-    it would EPERM and fail the run; it stays readable only if the rule is wrong for the host. The
-    target's own read bits are not consulted: a reachable path is masked whatever its mode (a
-    ``0711`` directory is unreadable yet still lets a known world-readable child leak). A selected
-    target is masked at its real path (#341), or refused by ``mask_target`` as on the owner path
-    (a system root, the home, a write root or an ancestor of either, or a dangling link: in the
-    home when the account can enter it, outside it when the account can reach its parent)."""
+    behind a directory the account cannot enter is not masked, since binding over it would EPERM
+    and fail the run. The target's own read bits are not consulted: a reachable path is masked
+    whatever its mode. A selected target is masked at its real path (#341), or refused by
+    ``mask_target`` as on the owner path (a system root, the home, a write root or an ancestor of
+    either, or a dangling link: in the home when the account can enter it, outside it when the
+    account can reach its parent)."""
     literal = f"{real_home}/{rel}"
     try:
         real = os.path.realpath(literal)
@@ -348,11 +356,13 @@ class BwrapBackend:
         home: Path | None = None,
         mask_home_credentials: bool = True,
         allow_ipc: bool = True,
+        no_cache_under: tuple[Path, ...] = (),
     ) -> Policy:
-        # allow_ipc is ignored (#311): --unshare-all gives every run its own IPC namespace (SysV,
-        # POSIX message queues) and --dev a fresh /dev, so /dev/shm (POSIX semaphores and shared
-        # memory) is a new tmpfs per run. Nothing named outlives the run or is shared with another.
-        return build_policy(read_roots, write_roots, home, mask_home_credentials)
+        # allow_ipc is ignored (#311): --unshare-all gives every run its own IPC namespace and --dev
+        # a fresh /dev, so /dev/shm (POSIX semaphores, shared memory) is new per run, never shared.
+        return build_policy(
+            read_roots, write_roots, home, mask_home_credentials, cache_dirs(no_cache_under)
+        )
 
     def wrap(self, argv: list[str], policy_path: Path) -> list[str]:
         return wrap(argv, policy_path)

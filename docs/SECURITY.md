@@ -41,10 +41,32 @@ Candidate code runs confined by an OS sandbox; when no working backend exists no
   a file stored as `X.PYC` (what opening `X.pyc` reads there) is covered too. They match that
   suffix only: a run that changes `importlib.machinery.BYTECODE_SUFFIXES` or other import
   machinery in its own process is the in-process case under "What a VERIFIED rests on" below.
-  Writing bytecode stays allowed and an honest import compiles from source; a test that reads back
+  Writing bytecode stays allowed (except under cache paths covered by the next bullet) and an
+  honest import compiles from source; a test that reads back
   a `.pyc` it wrote (py_compile output, a sourceless import from tmp) fails on macOS, and so does
   deleting or replacing a `.pyc` there (an `rmtree` of a directory holding bytecode). A `.pyc` in
   the candidate commit itself is left to the after-run scan. Linux has no such sandbox rule.
+- **Checkout cache directories** (#2051): writes to existing `__pycache__` directories inside the
+  checkout are denied. The verifier also rejects leftover checkout bytecode after the run. The
+  run's own `TMPDIR` and `HOME` and the directories beside the checkout keep every write, so
+  `tmp_path` caches still work. On macOS, Seatbelt's path rule denies writes to cache directories
+  created during the run too; it also refuses to unlink (rename away) the checkout and each of its
+  ancestors. Hard links and symlinks into a cache directory are refused. A symlink in the checkout
+  that is named `__pycache__` (any case), sits in a cache directory, points into one, or leaves the
+  checkout for a writable root (or an ancestor of one, such as `..` or `/`; only a target inside the checkout is exempt) makes every run fail as a checkout change,
+  collection included (#2077): the denial covers real cache directories in the checkout only, so
+  bytecode written through such a link would land in a writable one. Moving a subdirectory out
+  and back, or a directory built beside the checkout in, is not refused; the after-run scan marks
+  the checkout changed. On Linux, bwrap read-only-binds each `__pycache__` directory present when
+  the policy is built (a rename keeps the mount). A cache directory created later can be written,
+  but leftover bytecode causes the run to fail. Bytecode written and removed before the post-run
+  checks is outside this guarantee.
+  The denial does not cover the other shapes, which a test author must handle: a child pytest
+  writes `.pytest_cache` into its rootdir (pass `-p no:cacheprovider`, or run it in `tmp_path`);
+  a child with a fresh environment and no `TMPDIR` cannot write the system temp directory, so
+  `tempfile` falls back to the working directory, the checkout (pass `TMPDIR`, `HOME` and
+  `PATH` explicitly from the parent's values). Prerequisite for a test that starts a child Python:
+  it must not need to write anywhere under the checkout.
 - **Bytecode hook, both platforms** (`src/cairnwork/bytecode_hook.py`, #276): the verifier's pytest
   process refuses to load bytecode from files. The trusted report plugin starts with a PEP 578
   audit hook, installed before any conftest, test module or candidate code runs: it refuses opening
