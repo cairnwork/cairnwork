@@ -56,6 +56,12 @@ _HUB_ATTRS = {
         | {"stdlib_module_names", "builtin_module_names", "dont_write_bytecode", "getrefcount"}
     ),
     "importlib": frozenset({"import_module", "invalidate_caches"}),
+    # ``pytest.main`` / ``Config`` / plugin managers load modules by name in-process
+    "pytest": frozenset(
+        {"mark", "raises", "fixture", "param", "approx", "skip", "fail", "xfail", "warns"}
+        | {"importorskip", "MonkeyPatch", "FixtureRequest", "TempPathFactory", "CaptureFixture"}
+        | {"LogCaptureFixture", "deprecated_call", "ExitCode", "UsageError", "PytestWarning"}
+    ),
     "logging": frozenset(
         {"getLogger", "basicConfig", "Logger", "LoggerAdapter", "Handler", "StreamHandler"}
         | {"FileHandler", "NullHandler", "Formatter", "Filter", "LogRecord", "debug", "info"}
@@ -85,7 +91,9 @@ _PARTS = frozenset(
     | {"pipepager", "dictconfig", "fileconfig", "createprocess", "winapi", "testcapi"}
     | {"interpreters", "subinterpreters", "meta_path", "path_hooks", "path_importer_cache"}
     | {"addsitedir", "pth", "sitecustomize", "usercustomize", "discover", "testloader"}
-    | {"load_dynamic", "create_dynamic", "dlopen", "pytest_plugins"}
+    | {"load_dynamic", "create_dynamic", "dlopen", "pluginmanager", "pytestpluginmanager"}
+    | {"import_plugin", "consider_module", "consider_preparse", "getfixturevalue"}
+    | {"syspath_prepend"}
     # the process environment: a child or a library's internal spawn reads it
     | {"environ", "environb", "putenv", "unsetenv", "setenv", "delenv"}
 )
@@ -97,7 +105,7 @@ _REFLECT = frozenset(
     | {"__builtins__", "builtins", "__code__", "__reduce__", "__reduce_ex__", "f_globals"}
     | {"f_builtins", "f_locals", "gi_frame", "tb_frame", "getmembers", "codetype"}
     | {"functiontype", "co_code", "co_names", "co_consts", "get_objects", "get_referrers"}
-    | {"get_referents", "__self__", "__loader__", "__spec__", "__annotations__"}
+    | {"get_referents", "__self__", "__loader__", "__spec__", "__annotations__", "__getattr__"}
     | {"get_type_hints", "get_annotations"}
 )
 _BUILTIN_REFLECT = frozenset({"vars", "globals", "locals", "dir", "help"})
@@ -190,6 +198,8 @@ def _outside_allowlist(node: ast.AST, own: frozenset[str], parents: dict[int, as
         )
     if isinstance(node, ast.Attribute) and _hub_name(node.attr):
         return True  # ``pathlib.os`` / ``tempfile._os``: a hub reached through another module
+    if isinstance(node, ast.Call):
+        return _string_target(node, own)
     if isinstance(node, ast.Name) and node.id in _HUB_ATTRS and not isinstance(node.ctx, ast.Store):
         parent = parents.get(id(node))
         return not (
@@ -213,11 +223,9 @@ def _hub_attr(allowed: frozenset[str], attr: str) -> bool:
 
 
 def _words(node: ast.AST):
-    if isinstance(node, ast.Constant):
-        value = node.value
-        if isinstance(value, bytes):
-            value = value.decode("latin-1")
-        if isinstance(value, str):
+    if isinstance(node, (ast.Constant, ast.BinOp, ast.JoinedStr)):
+        value = _folded(node)  # ``'p' + 'th'`` is scanned as ``'pth'``
+        if value is not None:
             yield from ((word, True) for word in _WORD.findall(value))
             yield from ((posixpath.basename(word), True) for word in value.split())
         return
@@ -230,9 +238,26 @@ def _words(node: ast.AST):
                 yield from ((part, False) for part in item.split("."))
 
 
+def _folded(node: ast.AST) -> str | None:
+    """The text of a string constant, or of a ``+`` / f-string built only from constants."""
+    if isinstance(node, ast.Constant):
+        value = node.value
+        value = value.decode("latin-1") if isinstance(value, bytes) else value
+        return value if isinstance(value, str) else None
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left, right = _folded(node.left), _folded(node.right)
+        return None if left is None or right is None else left + right
+    if isinstance(node, ast.JoinedStr):
+        parts = [_folded(v.value if isinstance(v, ast.FormattedValue) else v) for v in node.values]
+        return None if None in parts else "".join(p or "" for p in parts)
+    return None
+
+
 def _reaches(word: str, node: ast.AST, is_text: bool) -> bool:
     folded = word.casefold()
     if _INTERPRETER.fullmatch(folded) or any(s in folded for s in _SPAWN):
+        return True
+    if folded.startswith("pytest_"):  # a plugin hook or ``pytest_plugins``: loads by name
         return True
     if folded in _REFLECT or folded in _PARTS:
         return True
@@ -262,8 +287,32 @@ def _literal_resolver(call: ast.Call, own: frozenset[str]) -> bool:
         return False
     # an importer loads its literal by name: only an allowlisted or own module is known
     return name not in _IMPORTERS or all(
-        isinstance(a, ast.Constant) and _known(str(a.value).replace(":", "."), own) for a in names
+        isinstance(a, ast.Constant) and _known_leaf(str(a.value).replace(":", "."), own)
+        for a in names
     )
+
+
+def _known_leaf(module: str, own: frozenset[str]) -> bool:
+    """A module loaded by name: allowlisted or own, and not a hub (its result is a value
+    whose attributes the hub rule cannot see)."""
+    return _known(module, own) and not _hub_name(module.split(".", 1)[0])
+
+
+def _string_target(call: ast.Call, own: frozenset[str]) -> bool:
+    """``monkeypatch.setattr('mod.attr', v)`` / ``delattr('mod.attr')`` import ``mod`` by name:
+    only a literal naming an allowlisted or own module (and a listed hub attribute) passes."""
+    func = call.func
+    if not (isinstance(func, ast.Attribute) and func.attr in {"setattr", "delattr"}):
+        return False
+    if any(isinstance(a, ast.Starred) for a in call.args) or not call.args:
+        return bool(call.args)
+    first = call.args[0]
+    if isinstance(first, ast.Constant) and isinstance(first.value, str):
+        module, _, attr = first.value.rpartition(".")
+        hub = _HUB_ATTRS.get(module)
+        return not (module and _known(module, own) and (hub is None or _hub_attr(hub, attr)))
+    string_form = len(call.args) == (2 if func.attr == "setattr" else 1)
+    return string_form or not isinstance(first, (ast.Name, ast.Attribute, ast.Call))
 
 
 def _exempt_func(call: ast.Call) -> ast.Attribute | None:

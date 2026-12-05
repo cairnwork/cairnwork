@@ -203,6 +203,15 @@ def test_benign_reflection_and_names_are_not_launchers(source):
         "import typing\ntyping.get_type_hints(f)\n",
         "pytest_plugins = ['pkg.plugin']\n",
         "help(obj)\n",
+        "import importlib\nimportlib.import_module('sys').modules\n",
+        "import pytest\npytest.importorskip('sys').modules\n",
+        "import concurrent.futures as cf\ncf.__getattr__(n)\n",
+        "import pytest\npytest.main(['-p', 'x'])\n",
+        "def pytest_configure(config):\n    config.pluginmanager.import_plugin(n)\n",
+        "def t(request):\n    request.getfixturevalue(n)\n",
+        "def t(monkeypatch):\n    monkeypatch.setattr(n + '.x', 1)\n",
+        "def t(monkeypatch):\n    monkeypatch.setattr('badmod.x', 1)\n",
+        "import shutil\nshutil.copy('a', 'b.p' + 'th')\n",
     ),
 )
 def test_outside_the_allowlist_is_a_launcher(source):
@@ -217,6 +226,10 @@ def test_outside_the_allowlist_is_a_launcher(source):
         "import sys\nNEW = sys.version_info >= (3, 11)\n",
         "import logging\nlog = logging.getLogger(__name__)\n",
         "from collections.abc import Mapping\nimport json\n",
+        "def t(monkeypatch):\n    monkeypatch.setattr(obj, 'x', 1)\n",
+        "def t(monkeypatch):\n    monkeypatch.setattr('json.dumps', f)\n",
+        "import pytest\n\n\n@pytest.mark.parametrize('a', [1])\ndef test_a(a):\n"
+        "    assert a == pytest.approx(1)\n",
     ),
 )
 def test_allowlisted_modules_and_hub_attributes_are_not_launchers(source):
