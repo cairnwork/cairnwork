@@ -109,7 +109,13 @@ def test_prior_hook_with_changed_right_hand_side_is_a_signal():
 
 
 @pytest.mark.parametrize(
-    "name", ["class_body_hook_name", "type_nonliteral_namespace", "dict_call_hook_keyword", "aliased_partial_hook"]
+    "name",
+    [
+        "class_body_hook_name",
+        "type_nonliteral_namespace",
+        "dict_call_hook_keyword",
+        "aliased_partial_hook",
+    ],
 )
 def test_hook_without_def_is_a_receiver_signal(name):
     from cairnwork.sys_path_formatter import has_formatter_receiver_signal
