@@ -48,6 +48,7 @@ to disk at run time and imported later.
 from __future__ import annotations
 
 import ast
+import symtable
 
 # argparse actions that only store what the command line says. Any other action (a custom class,
 # a helper's value) runs code while pytest parses addopts and may set any option.
@@ -218,6 +219,32 @@ def _rebinds(node: ast.AST, tainted: set[str]) -> bool:
     return isinstance(node, ast.MatchMapping) and node.rest in tainted
 
 
+def _scope_rebinds(func: ast.FunctionDef | ast.AsyncFunctionDef, tainted: set[str]) -> bool:
+    """Compiler scope analysis (``symtable``) of every binding the AST list above could miss.
+
+    Inside the hook's own scope an import, ``def`` / ``class``, ``global`` or ``nonlocal`` of a
+    tainted name is a rebind; in any nested scope any binding of one is. Cannot analyse: unsafe."""
+    try:
+        top = symtable.symtable(ast.unparse(func), "<hook>", "exec")
+    except (SyntaxError, ValueError, RecursionError):
+        return True
+    own = top.get_children()[0] if top.get_children() else top
+    stack = [(own, True)]
+    while stack:
+        scope, is_own = stack.pop()
+        for sym in scope.get_symbols():
+            if sym.get_name() not in tainted:
+                continue
+            if sym.is_imported() or sym.is_namespace() or sym.is_declared_global():
+                return True
+            if sym.is_nonlocal():
+                return True
+            if not is_own and (sym.is_local() or sym.is_assigned() or sym.is_parameter()):
+                return True
+        stack.extend((child, False) for child in scope.get_children())
+    return False
+
+
 def _unsafe_hook(func: ast.FunctionDef | ast.AsyncFunctionDef, parents: dict) -> bool:
     """G1 for one early hook: every use of a parameter or group alias is on the allowlist."""
     params = _param_names(func)
@@ -228,6 +255,8 @@ def _unsafe_hook(func: ast.FunctionDef | ast.AsyncFunctionDef, parents: dict) ->
     if aliases is None:
         return True
     tainted = params | aliases
+    if _scope_rebinds(func, tainted):
+        return True
     for node in body:
         if isinstance(node, ast.Name) and node.id in tainted:
             if isinstance(node.ctx, ast.Load):
@@ -261,7 +290,7 @@ def _allowed_load(node: ast.Name, params: set[str], parents: dict) -> bool:
         return _literal_ok(call, "addini")
     if name == "getgroup":
         return _literal_ok(call, "getgroup") and _group_use_ok(call, parents)
-    if name == "getoption":
+    if name in ("getoption", "getvalue", "getvalueorskip"):
         return _literal_ok(call, "getoption") and _plain_value(call, parents)
     if name in _HASPLUGIN:
         return _literal_ok(call, "hasplugin")

@@ -13,8 +13,9 @@ where the returned object goes, and allows only positions that cannot keep or ha
 * the test of ``If`` / ``While`` / ``IfExp`` / ``Assert``,
 * an operand of ``not``, or of ``and`` / ``or`` when that ``BoolOp`` is itself in one of these
   positions (``x = getoption('-o') or []`` binds the value, so the ``BoolOp`` is followed up),
-* the sole argument of ``str`` / ``bool`` / ``int`` / ``repr`` / ``len`` when the file never binds
-  that name (a ``def str(v)`` would receive the value).
+* the sole argument of ``str`` / ``bool`` / ``int`` / ``repr`` / ``len`` when no scope of the file
+  binds that name in any way (``_bound_names`` asks ``symtable``, so ``def str``, ``except E as
+  str``, ``with x as str``, a walrus, a parameter or ``from m import *`` all count).
 
 Every other use fails closed: assigned, returned, yielded, passed to any other call
 (``operator.iadd``), an attribute or subscript on it (``.append``), starred, a ``match`` subject,
@@ -34,6 +35,7 @@ objects (``config.args``, ``invocation_params``) beyond the names refused in tha
 from __future__ import annotations
 
 import ast
+import symtable
 
 GETTERS = frozenset({"getoption", "getvalue", "getvalueorskip"})
 _READERS = frozenset({"str", "bool", "int", "repr", "len"})
@@ -50,23 +52,43 @@ def _constant(node: ast.AST) -> bool:
     return isinstance(node, ast.Constant)
 
 
+def _scopes(table: symtable.SymbolTable):
+    yield table
+    for child in table.get_children():
+        yield from _scopes(child)
+
+
 def _bound_names(tree: ast.AST) -> set[str]:
-    """Every name ``tree`` binds in any form other than a plain load (def, class, argument,
-    import, store, global): a reader builtin among them is not trusted."""
+    """Every name bound or declared in any scope of ``tree``, by whatever syntax.
+
+    The compiler's own scope analysis (``symtable``) answers this, so no list of binding forms is
+    kept here: assignment, ``except ... as``, ``with ... as``, ``for``, imports, walrus, ``match``
+    captures, comprehension targets, ``def`` / ``class``, parameters, type parameters, ``global``,
+    ``nonlocal`` and ``del`` all show up as a symbol that is not a plain read. Only a name that
+    every scope merely reads is left out. A ``from m import *`` binds names nobody can list, so
+    it marks every reader as bound (the caller treats ``"*"`` as all names)."""
+    try:
+        top = symtable.symtable(ast.unparse(tree), "<candidate>", "exec")
+    except (SyntaxError, ValueError, RecursionError):
+        return {"*"}  # cannot analyse: fail closed
     found: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
-            found.add(node.id)
-        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            found.add(node.name)
-        elif isinstance(node, ast.arg):
-            found.add(node.arg)
-        elif isinstance(node, ast.alias):
-            found.add((node.asname or node.name).split(".")[0])
-        elif isinstance(node, (ast.Global, ast.Nonlocal)):
-            found.update(node.names)
-        elif isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
-            found.add(node.name)
+    for scope in _scopes(top):
+        for sym in scope.get_symbols():
+            if (
+                sym.is_local()
+                or sym.is_assigned()
+                or sym.is_imported()
+                or sym.is_parameter()
+                or sym.is_namespace()
+                or sym.is_declared_global()
+                or sym.is_nonlocal()
+            ):
+                found.add(sym.get_name())
+    if any(
+        isinstance(n, ast.ImportFrom) and any(a.name == "*" for a in n.names)
+        for n in ast.walk(tree)
+    ):
+        found.add("*")
     return found
 
 
@@ -97,7 +119,8 @@ def _read_only(node: ast.AST, parents: dict, shadowed: set[str]) -> bool:
 def getter_value_unsafe(tree: ast.Module) -> bool:
     """True when a getter or its value is used outside a read-only position: fail closed."""
     parents = _parents(tree)
-    shadowed = _bound_names(tree) & _READERS
+    bound = _bound_names(tree)
+    shadowed = set(_READERS) if "*" in bound else bound & _READERS
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute):
             name = node.attr
