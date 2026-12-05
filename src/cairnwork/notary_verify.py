@@ -185,6 +185,8 @@ def call_core(
     try:
         http_status, response = core_verify(request)
     except Exception as exc:  # noqa: BLE001 - any Core failure is recorded as not verified
+        if isinstance(exc, (RecursionError, MemoryError)):  # request-inducible resource exhaustion
+            return 0, {"error": {"code": CORE_ERROR, "type": type(exc).__name__}}
         return 0, fault_response(type(exc).__name__)
     if type(http_status) is not int:
         # #2042 r4: a non-int status (bool, float, ...) is Core's own format error, like status 0
