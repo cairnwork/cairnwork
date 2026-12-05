@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_candidate_doctest_attacks_2044_common import PATHEDIT, _c  # noqa: E402
+from candidate_doctest_attacks_2044_common import PATHEDIT, _c  # noqa: E402
 
 # --- text doctests and odd Python-like files (task attack list 5 and 6) ---
 TEXT_BLOCKS = [

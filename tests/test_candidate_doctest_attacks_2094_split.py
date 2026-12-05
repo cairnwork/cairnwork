@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_candidate_doctest_attacks_2044_common import ADD, BLOCK, _c, _gate, header  # noqa: E402
+from candidate_doctest_attacks_2044_common import ADD, BLOCK, _c, _gate, header  # noqa: E402
 
 EVIL = "import argparse\n\n\nclass W(Warning):\n    pass\n\n\nargparse.ArgumentParser.parse_known_args = None\n"
 WARN = "[pytest]\nfilterwarnings = ignore::{}\n"

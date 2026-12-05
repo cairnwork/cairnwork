@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_candidate_doctest_attacks_2044_common import _c, _conf, addon, header  # noqa: E402
+from candidate_doctest_attacks_2044_common import _c, _conf, addon, header  # noqa: E402
 
 # --- aliasing and mutation through methods (task attack list 2) ---
 NEW_ALIAS = [

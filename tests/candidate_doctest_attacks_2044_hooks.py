@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_candidate_doctest_attacks_2044_common import HELPER, PLUG, SET, _c, _conf  # noqa: E402
+from candidate_doctest_attacks_2044_common import HELPER, PLUG, SET, _c, _conf  # noqa: E402
 
 # --- hook name forms in a conftest or in a module it imports (task attack list 1 and 2) ---
 HOOK_FORMS = {

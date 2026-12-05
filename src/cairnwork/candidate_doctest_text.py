@@ -67,7 +67,15 @@ def read_blobs(repo, oids: Iterable[str]) -> dict[str, bytes]:
     return blobs
 
 
-def link_files(repo, entries: Mapping[str, tuple[str, str]]) -> dict[str, bytes]:
+_DIR = "\0dir:"
+
+
+def link_files(
+    repo,
+    entries: Mapping[str, tuple[str, str]],
+    unresolved: set[str] | None = None,
+    dir_links: dict[str, str] | None = None,
+) -> dict[str, bytes]:
     """``link path -> bytes`` of the regular file each symlink of the tree resolves to; a link to an
     in-tree directory is left out. Raises ``ValueError`` for a link that does not resolve inside
     the tree (module docstring)."""
@@ -83,15 +91,25 @@ def link_files(repo, entries: Mapping[str, tuple[str, str]]) -> dict[str, bytes]
     }
     found: dict[str, str] = {}
     for path in sorted(links):
-        oid = _resolve(path, targets, entries, dirs)
-        if oid is not None:
+        try:
+            oid = _resolve(path, targets, entries, dirs)
+        except ValueError:
+            if "." in path.rsplit("/", 1)[-1]:
+                raise
+            if unresolved is not None:
+                unresolved.add(path)
+            continue  # no suffix: no text file name, and the target is not candidate content
+        if oid is not None and oid.startswith(_DIR):
+            if dir_links is not None:
+                dir_links[path] = oid[len(_DIR) :]
+        elif oid is not None:
             found[path] = oid
     blobs = read_blobs(repo, found.values())
     return {path: blobs[oid] for path, oid in found.items()}
 
 
-def _resolve(path: str, targets: Mapping[str, str], entries: Mapping, dirs: set[str]) -> str | None:
-    """The blob oid ``path`` resolves to, None for an in-tree directory; ValueError otherwise."""
+def _resolve(path: str, targets: Mapping[str, str], entries: Mapping, dirs: set[str]) -> str:
+    """The blob oid ``path`` resolves to, ``_DIR`` + path for an in-tree directory; ValueError otherwise."""
     pending, done, hops = path.split("/"), [], 0
     while pending:
         part = pending.pop(0)
@@ -113,7 +131,7 @@ def _resolve(path: str, targets: Mapping[str, str], entries: Mapping, dirs: set[
         pending = target.split("/") + pending
     whole = "/".join(done)
     if not whole or whole in dirs:
-        return None
+        return _DIR + whole
     mode, oid = entries.get(whole, ("", ""))
     if mode not in _REGULAR:
         raise ValueError(f"{path!r}: symlink does not end at a file in the tree")

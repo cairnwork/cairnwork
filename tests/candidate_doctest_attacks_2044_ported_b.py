@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_candidate_doctest_attacks_2044_common import (
+from candidate_doctest_attacks_2044_common import (
     CONCAT,
     GLOB,
     INI,

@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_candidate_doctest_attacks_2044_common import HELPER, _c, _conf, _h, addon, header  # noqa: E402
+from candidate_doctest_attacks_2044_common import HELPER, _c, _conf, _h, addon, header  # noqa: E402
 
 # symlinked pytest inputs: (files, links) pairs, links are created after the files
 LINK_BLOCKS = [

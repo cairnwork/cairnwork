@@ -86,6 +86,7 @@ _FAILURES = (
     tomllib.TOMLDecodeError,
 )
 _SCAN_FAIL: tuple[bool, dict[str, set[str]]] = (True, {})
+_COMMENTED_HEADER = re.compile(r"(?m)^[ \t]*\[([^\[\]#;]*)\][ \t]*[#;].*$")
 _PLAIN_HEADER = re.compile(r"\[[^\[\]#;]*\]")
 _SEPARATORS = re.compile(r"[\s.:=,/\\'\"\[\]()]+")
 _NAMED_LINKS = frozenset({"120000", "160000"})  # symlinks and gitlinks
@@ -110,7 +111,9 @@ def refuse_doctest_launched_members(repo, candidate: str, entries: Iterable, own
     tree: dict[str, str] = {}
     try:
         tree = _tree_paths(repo, candidate)
-        enabled, imported = doctest_scan(repo, candidate, tree)
+        enabled, imported = doctest_scan(
+            repo, candidate, tree, frozenset(path for path, _change in named)
+        )
     except _FAILURES:
         enabled, imported = _SCAN_FAIL
     for path, change in named:
@@ -127,11 +130,14 @@ def doctest_enabled(repo, commit: str, tree: dict[str, str]) -> bool:
     return doctest_scan(repo, commit, tree)[0]
 
 
-def doctest_scan(repo, commit: str, tree: dict[str, str]) -> tuple[bool, dict[str, set[str]]]:
+def doctest_scan(
+    repo, commit: str, tree: dict[str, str], exempt: frozenset[str] = frozenset()
+) -> tuple[bool, dict[str, set[str]]]:
     """``(enabled, text_imports)``: the verdict and the import keys of each text doctest file.
-    Fails closed to ``(True, {})``."""
+    ``exempt`` are added stdlib-named compiled members: they do not count as committed bytecode
+    (a bare import of the name is refused separately). Fails closed to ``(True, {})``."""
     try:
-        return _scan(repo, commit, tree)
+        return _scan(repo, commit, tree, exempt)
     except _FAILURES:
         return _SCAN_FAIL
 
@@ -153,7 +159,9 @@ def _is_pytest_input(path: str) -> bool:
     )
 
 
-def _scan(repo, commit: str, tree: dict[str, str]) -> tuple[bool, dict[str, set[str]]]:
+def _scan(
+    repo, commit: str, tree: dict[str, str], exempt: frozenset[str] = frozenset()
+) -> tuple[bool, dict[str, set[str]]]:
     entries = tree_entries(repo, commit)
     if any(_leaf(path) == "conftest.py" for path in entries):
         return _SCAN_FAIL  # start-up code (module docstring 3)
@@ -163,10 +171,13 @@ def _scan(repo, commit: str, tree: dict[str, str]) -> tuple[bool, dict[str, set[
     regular = regular_blobs(entries)
     blobs = read_blobs(repo, regular.values())
     files = {path: blobs[oid] for path, oid in regular.items()}
-    files.update(link_files(repo, entries))  # a link is read as its target, under its own name
+    broken: set[str] = set()
+    dir_links: dict[str, str] = {}
+    files.update(link_files(repo, entries, broken, dir_links))
+    broken |= {link for link, target in dir_links.items() if _empty_tree(entries, files, target)}  # a link is read as its target, under its own name
     py = {path: raw for path, raw in files.items() if path.casefold().endswith(".py")}
     other = {path: raw for path, raw in files.items() if path not in py}
-    if _config_scan(files, _module_stems(entries)):
+    if _config_scan(files, _module_stems(entries, broken), exempt):
         return _SCAN_FAIL
     text_signal, imported = text_doctests(other)
     if text_signal:
@@ -177,12 +188,14 @@ def _scan(repo, commit: str, tree: dict[str, str]) -> tuple[bool, dict[str, set[
     return False, imported
 
 
-def _config_scan(files: Mapping[str, bytes], stems: set[str]) -> bool:
+def _config_scan(
+    files: Mapping[str, bytes], stems: set[str], exempt: frozenset[str] = frozenset()
+) -> bool:
     """True when pytest config, entry-point or metadata files, or committed bytecode or extension
     modules may switch doctests on or load start-up code (module docstring 2 and 3)."""
     for path in sorted(files):
         leaf, raw = _leaf(path), files[path]
-        if leaf.endswith(_COMPILED):
+        if leaf.endswith(_COMPILED) and path not in exempt:
             return True  # e.g. an unchecked-hash __pycache__/conftest.*.pyc
         if (
             leaf == "entry_points.txt" or leaf in _ENTRY_POINT_FILES
@@ -196,7 +209,9 @@ def _config_scan(files: Mapping[str, bytes], stems: set[str]) -> bool:
         if any(char in text for char in _OTHER_BREAKS):
             return True  # iniconfig and configparser may split these lines differently
         if not leaf.endswith(".toml") and _odd_header(text):
-            return True
+            text = _COMMENTED_HEADER.sub(lambda m: f"[{m.group(1)}]", text)
+            if _odd_header(text):
+                return True  # a header the two readers may still split differently
         parse = _toml_pytest_options if leaf.endswith(".toml") else _ini_pytest_options
         for table in parse(text):
             addopts = table.get("addopts", "")
@@ -212,7 +227,20 @@ def _config_scan(files: Mapping[str, bytes], stems: set[str]) -> bool:
     return False
 
 
-def _module_stems(entries: Mapping[str, tuple[str, str]]) -> set[str]:
+def _empty_tree(entries: Mapping[str, tuple[str, str]], files: Mapping[str, bytes], top: str) -> bool:
+    """True when the directory ``top`` holds nothing but blank regular ``.py`` files: a link to it
+    imports no code."""
+    prefix = f"{top}/" if top else ""
+    inside = [path for path in entries if path.startswith(prefix)]
+    return all(
+        path.casefold().endswith(".py")
+        and entries[path][0] in ("100644", "100755")
+        and not files.get(path, b"x").strip()
+        for path in inside
+    )
+
+
+def _module_stems(entries: Mapping[str, tuple[str, str]], broken: set[str] = frozenset()) -> set[str]:
     """Folded names an import may reach in the tree (module docstring 3)."""
     stems: set[str] = set()
     for path, (mode, _oid) in entries.items():
@@ -223,7 +251,7 @@ def _module_stems(entries: Mapping[str, tuple[str, str]]) -> set[str]:
             if stem.casefold() == "__init__":
                 stem = parts[-2] if len(parts) > 1 else ""
             stems.add(_fold(stem))
-        elif mode in _NAMED_LINKS:
+        elif mode in _NAMED_LINKS and path not in broken:  # a loop or dangling link imports nothing
             stems.add(_fold(leaf))
     stems.discard("")
     return stems
@@ -282,15 +310,33 @@ def _squash(text: str) -> str:
     return text.casefold().replace("-", "").replace("_", "")
 
 
+_DOCTEST_OPTIONS = tuple(
+    _squash(name)
+    for name in (
+        "--doctest-modules",
+        "--doctest-report",
+        "--doctest-glob",
+        "--doctest-ignore-import-errors",
+        "--doctest-continue-on-failure",
+    )
+)
+
+
 def _mentions_doctest(words: list[str]) -> bool:
     """Any addopts word that holds ``doctest`` once case and ``-``/``_`` are ignored (an option
     can be switched on by any spelling argparse accepts). Only the plugin-disable spellings
-    ``-p no:doctest`` and ``-pno:doctest`` are allowed."""
+    ``-p no:doctest`` and ``-pno:doctest`` are allowed, and a ``--`` word whose name part is no
+    prefix (abbreviation) of a doctest option, such as ``--doctest-modules-xyz``: argparse rejects
+    it, so it switches nothing on."""
     for index, word in enumerate(words):
         if "doctest" not in _squash(word):
             continue
         previous = words[index - 1] if index else ""
         if word in ("no:doctest", "-pno:doctest") and (word != "no:doctest" or previous == "-p"):
+            continue
+        if word.startswith("--") and not any(
+            name.startswith(_squash(word.split("=", 1)[0])) for name in _DOCTEST_OPTIONS
+        ):
             continue
         return True
     return False

@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_candidate_doctest_attacks_2044_common import HELPER, PLUG, _c  # noqa: E402
+from candidate_doctest_attacks_2044_common import HELPER, PLUG, _c  # noqa: E402
 
 # --- plugin loading and config text (task attack list 3 and 4) ---
 NEW_CONFIG = [
