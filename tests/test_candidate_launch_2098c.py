@@ -10,7 +10,12 @@ from cairnwork.candidate_launch_modules import launcher_in_files
 
 
 def _flag(**files: str) -> bool:
-    return launcher_in_files({n.replace("__", "/") + ".py": ast.parse(s) for n, s in files.items()})
+    return launcher_in_files(
+        {
+            n.replace("__", "/").replace("INIT", "__init__") + ".py": ast.parse(s)
+            for n, s in files.items()
+        }
+    )
 
 
 def _one(source: str) -> bool:
@@ -55,14 +60,14 @@ def test_foreign_function_loaders_are_launch_capability(source):
             "helper": "import os as o\n",
             "tests__t": "from helper import o\no.spawnv(o.P_WAIT, '/x', [])\n",
         },
-        {"pkgx__init": "import subprocess as s\n", "tests__t": "from pkgx import s\ns.run" + RUN},
+        {"pkgx__INIT": "import subprocess as s\n", "tests__t": "from pkgx import s\ns.run" + RUN},
         {
-            "pkgx__init": "from .h import *\n",
+            "pkgx__INIT": "from .h import *\n",
             "pkgx__h": "import subprocess\n__all__ = ['subprocess']\n",
             "tests__t": "from pkgx import *\nsubprocess.run" + RUN,
         },
         {
-            "pkgx__init": "from .h import *\n",
+            "pkgx__INIT": "from .h import *\n",
             "pkgx__h": "import os as o\n__all__ = names()\n",
             "tests__t": "from pkgx import *\no.system('x')\n",
         },
@@ -77,7 +82,7 @@ def test_foreign_function_loaders_are_launch_capability(source):
             "helper": "import asyncio\n",
             "t": "from helper import asyncio as a\na.create_subprocess_exec('sh')\n",
         },
-        {"pkgx__init": "import os as o\n", "t": "import pkgx\npkgx.o.system('x')\n"},
+        {"pkgx__INIT": "import os as o\n", "t": "import pkgx\npkgx.o.system('x')\n"},
     ),
 )
 def test_cross_file_module_alias_is_followed(files):
