@@ -111,13 +111,13 @@ def test_must_block_an_absolute_link_to_a_write_root_in_another_case(tmp_path):
 def test_must_block_a_case_variant_sibling_of_the_checkout_on_linux(tmp_path, monkeypatch):
     # Linux is case-sensitive: /w/CO is a sibling in the write root, not the checkout /w/co.
     monkeypatch.setattr("cairnwork.verifier_policy._fold_case", lambda: False)
-    _layout(tmp_path / "co", [("pkg", str(tmp_path / "CO"))], {})
-    assert cache_links(tmp_path / "co", (tmp_path,)) == ("cache symlink pkg",)
+    _layout(tmp_path / "co", [("lnk", str(tmp_path / "CO"))], {})
+    assert cache_links(tmp_path / "co", (tmp_path,)) == ("cache symlink lnk",)
 
 
 def test_must_pass_the_checkout_in_another_case_on_macos(tmp_path, monkeypatch):
     monkeypatch.setattr("cairnwork.verifier_policy._fold_case", lambda: True)
-    _layout(tmp_path / "co", [("pkg", str(tmp_path / "CO"))], {})
+    _layout(tmp_path / "co", [("lnk", str(tmp_path / "CO"))], {})
     assert cache_links(tmp_path / "co", ()) == ()
 
 
@@ -125,8 +125,8 @@ def test_must_pass_the_checkout_in_another_case_on_macos(tmp_path, monkeypatch):
 def test_must_block_a_link_to_any_place_outside_the_checkout_that_is_not_read_only(
     tmp_path, target
 ):
-    _layout(tmp_path / "co", [("pkg", target)], {})
-    assert cache_links(tmp_path / "co", (tmp_path,)) == ("cache symlink pkg",)
+    _layout(tmp_path / "co", [("lnk", target)], {})
+    assert cache_links(tmp_path / "co", (tmp_path,)) == ("cache symlink lnk",)
 
 
 # (links, extra committed files); checked against write roots (checkout.parent, run_dir)
