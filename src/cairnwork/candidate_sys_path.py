@@ -48,6 +48,7 @@ from cairnwork.candidate_alias import (
     frozen_search_path_change,
     runtime_shadow_added,
 )
+from cairnwork.candidate_doctest_signal import refuse_doctest_launched_members
 from cairnwork.candidate_shadow import find_shadow_file
 from cairnwork.candidate_statements import (
     SAFE_ATTRS,
@@ -206,6 +207,8 @@ def refuse_new_sys_path_mutation(
         # a new standard-library-named file needs no signal to shadow (#1829); checked last so
         # the signal rules above keep their own messages
         refuse_stdlib_named_adds(repo, candidate, changes.entries, own, import_paths, test_commit)
+        # a doctest pytest may run can import or run such a file (#2044)
+        refuse_doctest_launched_members(repo, candidate, changes.entries, own)
     except CandidateRejected:
         raise
     except (

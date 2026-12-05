@@ -11,6 +11,7 @@ import os
 import re
 
 from cairnwork import survivor_argv
+from cairnwork.doctest_lock_hook import PREFIX as LOCK_PREFIX
 from cairnwork.notary_verify import fault_type
 from cairnwork.textclean import replace_hidden
 
@@ -132,6 +133,10 @@ def why_not_passed(
         causes.append(
             f"FORGED_BYTECODE: bytecode cache holds code the run may not supply ({names(forged)})"
         )
+    locked = tuple(n for n in data_refused if n.startswith(LOCK_PREFIX))  # #2113 doctest lock
+    if locked:
+        causes.append(f"DOCTEST_LOCK_REFUSED: a doctest ran outside the gate ({names(locked)})")
+    data_refused = tuple(n for n in data_refused if not n.startswith(LOCK_PREFIX))
     if data_refused:  # #850 data_exec_hook.py: refused even when the test caught the refusal
         causes.append(f"DATA_EXEC_REFUSED: declared test data executed ({names(data_refused)})")
     if survivors:

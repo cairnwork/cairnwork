@@ -62,6 +62,7 @@ from pathlib import Path
 from cairnwork.bytecode_hook import HOOK_SOURCE
 from cairnwork.confined import MAX_REPORT_BYTES
 from cairnwork.data_exec_hook import plugin_source
+from cairnwork.doctest_lock_hook import plugin_source as lock_source
 from cairnwork.env_failure import ENV_SOURCE
 from cairnwork.report_guard_exposed import EXPOSED_SOURCE
 from cairnwork.report_guard_parts import PARTS_SOURCE
@@ -313,16 +314,19 @@ def pytest_configure(config):
 )
 
 
-def install_plugin(directory: Path, data_paths=()) -> None:
+def install_plugin(directory: Path, data_paths=(), *, doctest_lock: bool = False) -> None:
     """Write the standalone plugin into directory (which must be on the run's PYTHONPATH and a
     sandbox read root, and must not be writable by the candidate). The bytecode hook comes first
     (bytecode_hook.py): installed and probed before the plugin reads its hand-over, so a run
-    whose hook is not live has no record and fails. ``data_paths`` (#850) adds the data-exec
-    hook at the end (data_exec_hook.py); none adds nothing."""
+    whose hook is not live has no record and fails. ``doctest_lock`` (#2113) adds the doctest
+    lock after the plugin (doctest_lock_hook.py); ``data_paths`` (#850) adds the data-exec
+    hook at the end (data_exec_hook.py); neither adds nothing."""
     path = directory / f"{MODULE}.py"
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640)
     with os.fdopen(fd, "w") as handle:
-        handle.write(HOOK_SOURCE + _PLUGIN_SOURCE + plugin_source(data_paths))
+        handle.write(
+            HOOK_SOURCE + _PLUGIN_SOURCE + lock_source(doctest_lock) + plugin_source(data_paths)
+        )
     os.chmod(path, 0o640)  # not the umask-masked open() mode: the verifier account reads by group
 
 
