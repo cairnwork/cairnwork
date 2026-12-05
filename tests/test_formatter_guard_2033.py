@@ -122,7 +122,12 @@ FIXED = {  # the guard cannot be undone from pure Python
     "reload": "importlib.reload(string)\n",
     "fresh_import": "del sys.modules['string']\nimport string as s2\n",
 }
-RELOADS = {  # string's own source, reached by another spelling of its path
+RELOADS = {  # string's own source executed again: the fresh module's Formatter is used
+    "reload": "importlib.reload(string)\nGOT.append(string.Formatter().get_field(G, (f,), {}))\n",
+    "fresh_import": (
+        "del sys.modules['string']\nimport string as s2\n"
+        "GOT.append(s2.Formatter().get_field(G, (f,), {}))\n"
+    ),
     "path_variant": (
         "import importlib.util, os\n"
         "p = os.path.join(os.path.dirname(string.__file__), '.', 'string.py')\n"
@@ -186,9 +191,21 @@ def test_the_guard_cannot_be_replaced_or_reloaded(tmp_path, way):
 
 
 @pytest.mark.parametrize("way", sorted(RELOADS))
-def test_string_source_is_not_executed_again(tmp_path, way):
+def test_a_reloaded_or_reimported_string_module_is_refused(tmp_path, way):
     done = _child(tmp_path, _outcome(RELOADS[way]))
     assert done.stdout.startswith("RuntimeError cairnwork: the string module"), (way, done.stdout)
+
+
+def test_a_frame_behind_a_plain_holder_is_refused(tmp_path):
+    body = (
+        "class H:\n    pass\nh = H()\nh.fr = sys._getframe()\n"
+        "GOT.append(Base().format('{0.fr.f_lineno}', h))\n"
+    )
+    done = _child(tmp_path, _outcome(body))
+    assert done.stdout.startswith("FormatterFieldRefused cairnwork: string.Formatter"), (
+        done.stdout,
+        done.stderr,
+    )
 
 
 @pytest.mark.parametrize("way", sorted(EXTRA_ARGS))
