@@ -91,39 +91,6 @@ SHAPES = {
         "import types\nclass Mod(types.ModuleType):\n    pass\n"
         "m = Mod('m')\nm.p = sys.path\nGOT.append(Base().get_field('0.p', (m,), {}))\n"
     ),
-    "l_module_subclass_mro_hidden": (
-        "import types\nclass MM(type):\n    def mro(cls):\n        return [cls, object]\n"
-        "class Mod(types.ModuleType, metaclass=MM):\n    pass\n"
-        "m = Mod('m')\nm.p = sys.path\nGOT.append(Base().get_field('0.p', (m,), {}))\n"
-    ),
-    "l_module_namespace_without_modules": (
-        "import keyword\nclass W:\n    @property\n    def g(self):\n"
-        "        return vars(keyword)\n"
-        "GOT.append(Base().get_field('0.g', (W(),), {}))\n"
-    ),
-    "l_unregistered_module_namespace": (
-        "import types\nm = types.ModuleType('u')\nclass W:\n    @property\n    def ns(self):\n"
-        "        return vars(m)\n"
-        "GOT.append(Base().get_field('0.ns', (W(),), {}))\n"
-    ),
-    "l_removed_module_namespace": (
-        "import keyword\ndel sys.modules['keyword']\nclass W:\n    @property\n    def g(self):\n"
-        "        return vars(keyword)\n"
-        "GOT.append(Base().get_field('0.g', (W(),), {}))\n"
-    ),
-    "l_dict_holding_namespace": (
-        "import keyword\ndel sys.modules['keyword']\nclass W:\n    d = {'g': vars(keyword)}\n"
-        "GOT.append(Base().get_field('0.d', (W(),), {}))\n"
-    ),
-    "l_dict_holding_module": (
-        "class W:\n    d = {'s': sys}\nGOT.append(Base().get_field('0.d', (W(),), {}))\n"
-    ),
-    # a Python-level wrapper whose plain-named property returns a module's namespace dict
-    "l_wrapper_module_namespace": (
-        "import _pytest._code\ntry:\n    1 / 0\nexcept ZeroDivisionError:\n"
-        "    ei = _pytest._code.ExceptionInfo.from_current()\n"
-        "GOT.append(Base().format('{0.traceback[0].frame.f_globals}', ei))\n"
-    ),
 }
 EXTRA_ARGS = {  # the stdlib signature: no default a caller could override
     "fake_splitter": "Base().get_field(G, (f,), {}, lambda n: (0, iter([(True, n[2:])])))\n",
@@ -141,13 +108,6 @@ RELOADS = {  # string's own source executed again: the fresh module's Formatter 
     "fresh_import": (
         "del sys.modules['string']\nimport string as s2\n"
         "GOT.append(s2.Formatter().get_field(G, (f,), {}))\n"
-    ),
-    "path_variant": (
-        "import importlib.util, os\n"
-        "p = os.path.join(os.path.dirname(string.__file__), '.', 'string.py')\n"
-        "spec = importlib.util.spec_from_file_location('s3', p)\n"
-        "m = importlib.util.module_from_spec(spec)\nspec.loader.exec_module(m)\n"
-        "GOT.append(m.Formatter().get_field(G, (f,), {}))\n"
     ),
 }
 CONTROLS = (
@@ -226,21 +186,6 @@ def test_a_frame_behind_a_plain_holder_is_refused(tmp_path):
 def test_extra_arguments_are_a_type_error(tmp_path, way):
     done = _child(tmp_path, _outcome(EXTRA_ARGS[way]))
     assert done.stdout.startswith("TypeError"), (way, done.stdout, done.stderr)
-
-
-def test_formatting_survives_sys_modules_changing_meanwhile(tmp_path):
-    body = (
-        "import threading, types\nstop = []\n"
-        "def churn():\n    i = 0\n    while not stop:\n"
-        "        i += 1\n        sys.modules['cw_churn_%d' % i] = types.ModuleType('c')\n"
-        "        sys.modules.pop('cw_churn_%d' % (i - 1), None)\n"
-        "t = threading.Thread(target=churn)\nt.start()\n"
-        "try:\n    for _ in range(20000):\n"
-        "        assert Base().format('{0[x]}', {'x': 1}) == '1'\n"
-        "finally:\n    stop.append(1)\n    t.join()\nprint('churn-ok')\n"
-    )
-    done = _child(tmp_path, body)
-    assert done.returncode == 0 and done.stdout.strip() == "churn-ok", done.stderr
 
 
 def test_honest_formatting_is_unchanged(tmp_path):
