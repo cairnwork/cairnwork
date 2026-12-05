@@ -76,6 +76,17 @@ SHAPES = {
         "        return super().get_field('0._' + '_globals__', args, kwargs)\n"
         "S().format('{0}', f)\n"
     ),
+    # plain names that reach sys without an "_": the live-object types are refused
+    "l_module_attribute": "import os\nGOT.append(Base().get_field('0.sys.path', (os,), {}))\n",
+    "l_generator_frame": (
+        "import os\ng = os.walk('.')\n"
+        "GOT.append(Base().format('{0.gi_frame.f_globals[sys].path}', g))\n"
+    ),
+    "l_traceback_frame": (
+        "try:\n    1 / 0\nexcept ZeroDivisionError as e:\n    tb = e.__traceback__\n"
+        "GOT.append(Base().format('{0.tb_frame.f_globals}', tb))\n"
+    ),
+    "l_index_to_module": "GOT.append(Base().get_field('0[sys]', ({'sys': sys},), {}))\n",
 }
 EXTRA_ARGS = {  # the stdlib signature: no default a caller could override
     "fake_splitter": "Base().get_field(G, (f,), {}, lambda n: (0, iter([(True, n[2:])])))\n",
@@ -94,6 +105,8 @@ CONTROLS = (
     "assert Base().format('{0[a]} {0[_a]}', {'a': 3, '_a': 4}) == '3 4'\n"
     "assert Base().get_field(field_name='0.real', args=(5,), kwargs={}) == (5, 0)\n"
     "assert logging._str_formatter.format('{0:>3}', 7) == '  7'\n"
+    "class Plain:\n    def __init__(self):\n        self.name = 'n'\n"
+    "assert Base().format('{0.name} {0.name.upper}', Plain())[:2] == 'n '\n"
     "print('controls-ok')\n"
 )
 
