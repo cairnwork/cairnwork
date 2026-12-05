@@ -7,6 +7,7 @@ follows imports across files (that is #2099).
 from __future__ import annotations
 
 import ast
+from collections import Counter
 
 FORMATTER_WORDS = frozenset({"Formatter", "_string", "string"})
 _HOOK_NAMES = frozenset({"format_field", "convert_field"})
@@ -139,89 +140,134 @@ def _reaches_formatter_object(
 
 
 def has_formatter_receiver_signal(data: bytes, old: bytes | None = None) -> bool:
-    """Match hook binding or ``vformat`` use without needing to identify the receiver."""
+    """Whether a changed statement can bind a formatter hook (#2033, design A).
+
+    The signal is keyed on *where* a name gets bound, not on how: any added statement inside a
+    class with a base (A1), or any added statement that can build a class at run time (A2), plus
+    the older hook-name and ``vformat`` shapes. Statements are compared to base as a counted
+    multiset keyed on the enclosing class headers too. Failing to read the candidate fails
+    closed (True); failing to read base only drops the prior set, which is also tighter.
+    """
     try:
-        tree = ast.parse(data)
+        new = _signal_statements(ast.parse(data))
     except (SyntaxError, ValueError, RecursionError, MemoryError):
-        return False
-    prior: set[str] = set()
+        return True
+    prior: Counter[str] = Counter()
     if old is not None:
         try:
-            prior = _hook_statements(ast.parse(old))
+            prior = _signal_statements(ast.parse(old))
         except (SyntaxError, ValueError, RecursionError, MemoryError):
-            prior = set()
-    return bool(_hook_statements(tree) - prior)
+            prior = Counter()
+    return bool(new - prior)
 
 
-def _hook_statements(tree: ast.AST) -> set[str]:
-    """Dumps of the whole statements holding a hook node (not only the left-hand side)."""
-    found: set[str] = set()
+_CLASS_MAKERS = frozenset(
+    {"type", "new_class", "prepare_class", "__class__", "__build_class__", "partial",
+     "partialmethod"}
+)  # fmt: skip
 
-    def visit(node: ast.AST, stmt: ast.AST | None) -> None:
+
+def _signal_statements(tree: ast.AST) -> Counter[str]:
+    """Multiset of signalling statements, each keyed on its enclosing class headers."""
+    found: Counter[str] = Counter()
+
+    def visit(node: ast.AST, headers: str, based: bool) -> None:
         if isinstance(node, ast.stmt):
-            stmt = node
-        if _hook_node(node):
-            found.add(ast.dump(stmt if stmt is not None else node, include_attributes=False))
+            key = headers + ast.dump(node, include_attributes=False)
+            if based or _own_parts_signal(node):
+                found[key] += 1
+            if isinstance(node, ast.ClassDef):
+                headers += _header(node) + "/"
+                based = based or _based(node)
         for child in ast.iter_child_nodes(node):
-            visit(child, stmt)
+            visit(child, headers, based)
 
-    visit(tree, None)
+    visit(tree, "", False)
     return found
 
 
+def _header(node: ast.ClassDef) -> str:
+    parts = [node.name, *node.bases, *node.keywords, *node.decorator_list]
+    return "|".join(
+        p if isinstance(p, str) else ast.dump(p, include_attributes=False) for p in parts
+    )
+
+
+def _based(node: ast.ClassDef) -> bool:
+    """A1: a class whose body can reach another class's machinery (any base but ``object``,
+    any keyword such as ``metaclass=``, or any decorator, which may return a new class)."""
+    if node.keywords or node.decorator_list:
+        return True
+    return not all(isinstance(b, ast.Name) and b.id == "object" for b in node.bases)
+
+
+def _own_parts(stmt: ast.stmt) -> list[ast.AST]:
+    """stmt and every node under it that is not inside a nested statement."""
+    out: list[ast.AST] = [stmt]
+    todo = [c for c in ast.iter_child_nodes(stmt) if not isinstance(c, ast.stmt)]
+    while todo:
+        node = todo.pop()
+        out.append(node)
+        todo.extend(c for c in ast.iter_child_nodes(node) if not isinstance(c, ast.stmt))
+    return out
+
+
+def _own_parts_signal(stmt: ast.stmt) -> bool:
+    parts = _own_parts(stmt)
+    exempt = {id(p.func) for p in parts if _plain_type_of(p)}
+    return any(_hook_node(p) or (id(p) not in exempt and _makes_class(p)) for p in parts)
+
+
+def _plain_type_of(node: ast.AST) -> bool:
+    """``type(x)``: one plain positional argument, which only reads a type."""
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "type"
+        and len(node.args) == 1
+        and not isinstance(node.args[0], ast.Starred)
+        and not node.keywords
+    )
+
+
+def _makes_class(node: ast.AST) -> bool:
+    """A2: a node that can build a class at run time without a ``class`` statement."""
+    if isinstance(node, ast.Call):
+        if any(isinstance(a, ast.Starred) for a in node.args):
+            return True
+        if any(k.arg is None for k in node.keywords):
+            return True
+        if not isinstance(node.func, (ast.Name, ast.Attribute)):
+            return True  # call of a call or subscript: partial(type, ...)(ns), type(B)(...)
+        # a metaclass called by any name needs (name, bases, namespace) positionally
+        return len(node.args) >= 3
+    if isinstance(node, ast.Name):
+        return node.id in _CLASS_MAKERS
+    if isinstance(node, ast.Attribute):
+        return node.attr in _CLASS_MAKERS
+    if isinstance(node, ast.alias):
+        return node.name.rsplit(".", 1)[-1] in _CLASS_MAKERS or node.name == "*"
+    if isinstance(node, ast.keyword):
+        return node.arg == "metaclass"
+    return False
+
+
 def _hook_node(node: ast.AST) -> bool:
-    # Any binding shape without a def: class-body or plain name store, keyword, dict key or
-    # string constant naming a hook (also catches aliased partial, dict(...), computed type()).
+    """Older hook-name shapes, kept as they only tighten."""
     if isinstance(node, ast.Name) and node.id in _HOOK_NAMES:
         return isinstance(node.ctx, ast.Store)
     if isinstance(node, ast.keyword) and node.arg in _HOOK_NAMES:
         return True
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        if node.value in _HOOK_NAMES:
-            return True
-    if (
-        isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name)
-        and node.func.id == "type"
-        and len(node.args) == 3
-        and not isinstance(node.args[2], ast.Dict)
-    ):
-        return True
-    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in _HOOK_NAMES:
-        return True
+        return node.value in _HOOK_NAMES
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return node.name in _HOOK_NAMES
+    if isinstance(node, ast.alias):
+        return (node.asname or node.name) in _HOOK_NAMES
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-        if node.func.attr == "vformat":
-            return True
-    if (
-        isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name)
-        and node.func.id == "type"
-        and len(node.args) > 2
-        and isinstance(node.args[2], ast.Dict)
-        and any(
-            isinstance(key, ast.Constant) and key.value in _HOOK_NAMES for key in node.args[2].keys
-        )
-    ):
-        return True
-    if (
-        isinstance(node, ast.Call)
-        and (
-            isinstance(node.func, ast.Name)
-            and node.func.id == "partial"
-            or isinstance(node.func, ast.Attribute)
-            and node.func.attr == "partial"
-        )
-        and any(keyword.arg in _HOOK_NAMES for keyword in node.keywords)
-    ):
-        return True
-    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "setattr":
-        if len(node.args) > 1 and isinstance(node.args[1], ast.Constant):
-            if node.args[1].value in _HOOK_NAMES:
-                return True
-    if (
+        return node.func.attr == "vformat"
+    return (
         isinstance(node, ast.Attribute)
         and isinstance(node.ctx, ast.Store)
         and node.attr in _HOOK_NAMES
-    ):
-        return True
-    return False
+    )

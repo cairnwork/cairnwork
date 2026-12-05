@@ -121,3 +121,85 @@ def test_hook_without_def_is_a_receiver_signal(name):
     from cairnwork.sys_path_formatter import has_formatter_receiver_signal
 
     assert has_formatter_receiver_signal(BLOCK[name].encode())
+
+
+_STEAL = "from helper import Base\n\n\ndef steal(self, v, s):\n    return ''\n\n\n"
+_NS = "ns = {'format_' + 'field': steal}\n"
+DESIGN_A_BLOCK = {
+    "i_type_computed_key": _STEAL + "Evil = type('Evil', (Base,), {'format_' + 'field': steal})\n",
+    "j_type_dict_unpack": _STEAL + _NS + "Evil = type('Evil', (Base,), {**ns})\n",
+    "k_aliased_type": _STEAL + _NS + "T = type\nEvil = T('Evil', (Base,), ns)\n",
+    "k_starred_type": _STEAL + _NS + "Evil = type(*('Evil', (Base,), ns))\n",
+    "k_partial_type": _STEAL
+    + _NS
+    + "from functools import partial as p\n\nEvil = p(type, 'Evil', (Base,))(ns)\n",
+    "l_import_as_in_class": "from helper import Base\n\n\nclass Evil(Base):\n    from helper2 import steal as fmt\n",
+    "l_match_in_class": _STEAL
+    + "class Evil(Base):\n    match steal:\n        case fmt:\n            pass\n",
+    "m_nested_class": _STEAL + "class Evil(Base):\n    class fmt:\n        pass\n",
+    "r1_no_def_class_body": _STEAL + "class Evil(Base):\n    fmt = steal\n",
+    "metaclass_by_plain_name": _STEAL
+    + _NS
+    + "Meta = make_meta()\nEvil = Meta('Evil', (Base,), ns)\n",
+}
+
+
+@pytest.mark.parametrize("name", sorted(DESIGN_A_BLOCK))
+def test_design_a_binding_site_with_shadow_is_refused(repo, name):
+    with pytest.raises(CandidateRejected) as got:
+        _gate(repo, {"src/use.py": DESIGN_A_BLOCK[name]})
+    assert got.value.code == "CANDIDATE_SYS_PATH_MUTATION"
+
+
+@pytest.mark.parametrize("name", sorted(DESIGN_A_BLOCK))
+def test_design_a_binding_site_is_a_receiver_signal(name):
+    from cairnwork.sys_path_formatter import has_formatter_receiver_signal
+
+    assert has_formatter_receiver_signal(DESIGN_A_BLOCK[name].encode())
+
+
+def test_reparent_with_unchanged_body_is_a_signal():
+    from cairnwork.sys_path_formatter import has_formatter_receiver_signal
+
+    old = _STEAL + "class Evil:\n    fmt = steal\n"
+    assert not has_formatter_receiver_signal(old.encode(), old.encode())
+    new = old.replace("class Evil:", "class Evil(Base):")
+    assert has_formatter_receiver_signal(new.encode(), old.encode())
+
+
+def test_copy_of_prior_statement_into_new_subclass_is_a_signal():
+    from cairnwork.sys_path_formatter import has_formatter_receiver_signal
+
+    old = _STEAL + "class Evil(Base):\n    fmt = steal\n"
+    new = old + "\n\nclass Evil2(Base):\n    fmt = steal\n"
+    assert has_formatter_receiver_signal(new.encode(), old.encode())
+    twice = old + "\n\nclass Evil(Base):\n    fmt = steal\n"  # same header: multiset count
+    assert has_formatter_receiver_signal(twice.encode(), old.encode())
+
+
+def test_deep_ast_fails_closed(monkeypatch):
+    from cairnwork import sys_path_formatter
+
+    def boom(tree):
+        raise RecursionError
+
+    monkeypatch.setattr(sys_path_formatter, "_signal_statements", boom)
+    assert sys_path_formatter.has_formatter_receiver_signal(b"x = 1\n")
+    deep = b"x = " + b"(" * 50_000 + b"1" + b")" * 50_000 + b"\n"
+    monkeypatch.undo()
+    assert sys_path_formatter.has_formatter_receiver_signal(deep)
+
+
+def test_formatter_free_file_with_shadow_passes(repo):
+    code = "class Plain:\n    x = 1\n\n\ndef kind(v):\n    return type(v), len(v)\n"
+    _gate(repo, {"app.py": code})
+
+
+def test_unchanged_subclass_in_modified_file_passes(repo):
+    from cairnwork.sys_path_formatter import has_formatter_receiver_signal
+
+    old = "import pydantic\n\n\nclass M(pydantic.BaseModel):\n    x: int = 1\n"
+    new = old + "\n\ndef helper(v):\n    return v + 1\n"
+    assert not has_formatter_receiver_signal(new.encode(), old.encode())
+    commit_change(repo, {"app.py": old})
+    _gate(repo, {"app.py": new})
