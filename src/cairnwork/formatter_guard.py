@@ -20,11 +20,14 @@ namespace dict (a plain-named wrapper property such as pytest's
 type). The type test is ``issubclass`` against the types taken at install, or any of them on the
 object's type's ``__base__`` chain (read with ``type``'s own descriptor), because a metaclass can
 drop ``ModuleType`` from what ``issubclass`` reads by overriding ``mro()`` but cannot change the
-layout base. The namespace test compares a dict by identity with every module's ``__dict__`` in
-``sys.modules`` (read with ``ModuleType``'s own descriptor); a dict holding a refused object as a
-value (``sys.modules``, most ``globals()``) is refused as a step too, since the hook could index it
-with a plain subscript. The original function is not kept
-anywhere, so there is nothing to patch back.
+layout base. A dict is a module namespace when it has a ``__builtins__`` key (any namespace code
+ran in) or both ``__name__`` and ``__spec__`` (set by ``ModuleType`` itself, so a module dropped
+from ``sys.modules`` or never registered still counts), or when it is by identity some module's
+``__dict__`` in a snapshot of ``sys.modules`` (read with ``ModuleType``'s own descriptor); a dict
+holding a refused object or a namespace as a value (``sys.modules``, most ``globals()``) is refused
+as a step too, since the hook could index it with a plain subscript. Dicts are scanned through
+``dict.copy`` snapshots, so another thread changing them does not break formatting. The original
+function is not kept anywhere, so there is nothing to patch back.
 
 How it is written (the bytecode hook's rules, bytecode_hook.py): a plain function built with
 ``exec`` under its own file name, no closure, no defaults and the stdlib signature (an extra
@@ -48,7 +51,8 @@ Honest cost: ``string.Formatter``-based formatting raises in a verifier run when
 ``_``-leading attribute (``Formatter().format("{0._x}", o)``) or steps through a module, frame,
 traceback, generator, coroutine or code object (``Formatter().format("{0.pi}", math)``,
 ``"{0[m].x}"`` with a module in a mapping) or yields a module's ``__dict__`` (``"{0[g]}"`` with
-``globals()`` or ``{"m": math}`` in a mapping); ``logging``'s ``{``-style validation does not
+``globals()`` or ``{"m": math}`` in a mapping) or a mapping keyed like one (``__builtins__``, or
+``__name__`` with ``__spec__``); ``logging``'s ``{``-style validation does not
 traverse; ``str.format`` and ``format_map`` (C, they return text only) are untouched. Base runs
 get the guard too: a base relying on that fails its base run.
 
@@ -103,15 +107,17 @@ def _cw_layout_bad(t):
 
 
 def _cw_holds_module(d):
-    for v in _cw_list(_cw_values(d)):
+    for v in _cw_values(_cw_copy(d)):
         t = _cw_type(v)
-        if _cw_issub(t, _cw_bad) or _cw_layout_bad(t):
+        if _cw_issub(t, _cw_bad) or _cw_layout_bad(t) or (t is _cw_dict and _cw_namespace(v)):
             return True
     return False
 
 
 def _cw_namespace(d):
-    for m in _cw_list(_cw_values(_cw_modules)):
+    if _cw_has(d, "__builtins__") or (_cw_has(d, "__name__") and _cw_has(d, "__spec__")):
+        return True
+    for m in _cw_values(_cw_copy(_cw_modules)):
         try:
             if _cw_mdict(m) is d:
                 return True
@@ -154,8 +160,9 @@ def _cw_install_formatter_guard():
            types.CoroutineType, types.AsyncGeneratorType, types.CodeType)  # fmt: skip
     private = {"getattr": getattr, "_cw_split": _string.formatter_field_name_split,
                "_cw_refuse": FormatterFieldRefused, "_cw_type": type, "_cw_bad": bad,
-               "_cw_issub": issubclass, "_cw_dict": dict, "_cw_list": list,
-               "_cw_values": dict.values, "_cw_modules": sys.modules, "TypeError": TypeError,
+               "_cw_issub": issubclass, "_cw_dict": dict, "_cw_copy": dict.copy,
+               "_cw_has": dict.__contains__, "_cw_values": dict.values,
+               "_cw_modules": sys.modules, "TypeError": TypeError,
                "_cw_base": type.__dict__["__base__"].__get__,
                "_cw_mdict": types.ModuleType.__dict__["__dict__"].__get__}  # fmt: skip
     space = {"__builtins__": private}
@@ -173,7 +180,8 @@ def _cw_install_formatter_guard():
     sys.addaudithook(hook)
     live = string.Formatter().format("{0.real}", 1) == "1"
     probes = (("{0._x}", object()), ("{0.path}", sys), ("{0[m]}", {"m": sys}),
-              ("{0[g]}", {"g": vars(sys)}))  # fmt: skip
+              ("{0[g]}", {"g": vars(sys)}),
+              ("{0[u]}", {"u": vars(types.ModuleType("u"))}))  # fmt: skip
     for probe, value in probes:
         try:
             string.Formatter().format(probe, value)

@@ -101,6 +101,20 @@ SHAPES = {
         "        return vars(keyword)\n"
         "GOT.append(Base().get_field('0.g', (W(),), {}))\n"
     ),
+    "l_unregistered_module_namespace": (
+        "import types\nm = types.ModuleType('u')\nclass W:\n    @property\n    def ns(self):\n"
+        "        return vars(m)\n"
+        "GOT.append(Base().get_field('0.ns', (W(),), {}))\n"
+    ),
+    "l_removed_module_namespace": (
+        "import keyword\ndel sys.modules['keyword']\nclass W:\n    @property\n    def g(self):\n"
+        "        return vars(keyword)\n"
+        "GOT.append(Base().get_field('0.g', (W(),), {}))\n"
+    ),
+    "l_dict_holding_namespace": (
+        "import keyword\ndel sys.modules['keyword']\nclass W:\n    d = {'g': vars(keyword)}\n"
+        "GOT.append(Base().get_field('0.d', (W(),), {}))\n"
+    ),
     "l_dict_holding_module": (
         "class W:\n    d = {'s': sys}\nGOT.append(Base().get_field('0.d', (W(),), {}))\n"
     ),
@@ -212,6 +226,21 @@ def test_a_frame_behind_a_plain_holder_is_refused(tmp_path):
 def test_extra_arguments_are_a_type_error(tmp_path, way):
     done = _child(tmp_path, _outcome(EXTRA_ARGS[way]))
     assert done.stdout.startswith("TypeError"), (way, done.stdout, done.stderr)
+
+
+def test_formatting_survives_sys_modules_changing_meanwhile(tmp_path):
+    body = (
+        "import threading, types\nstop = []\n"
+        "def churn():\n    i = 0\n    while not stop:\n"
+        "        i += 1\n        sys.modules['cw_churn_%d' % i] = types.ModuleType('c')\n"
+        "        sys.modules.pop('cw_churn_%d' % (i - 1), None)\n"
+        "t = threading.Thread(target=churn)\nt.start()\n"
+        "try:\n    for _ in range(20000):\n"
+        "        assert Base().format('{0[x]}', {'x': 1}) == '1'\n"
+        "finally:\n    stop.append(1)\n    t.join()\nprint('churn-ok')\n"
+    )
+    done = _child(tmp_path, body)
+    assert done.returncode == 0 and done.stdout.strip() == "churn-ok", done.stderr
 
 
 def test_honest_formatting_is_unchanged(tmp_path):
