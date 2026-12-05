@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import ast
 
-
 FORMATTER_WORDS = frozenset({"Formatter", "_string", "string"})
 _HOOK_NAMES = frozenset({"format_field", "convert_field"})
 
@@ -46,7 +45,9 @@ def uses_string_formatter(nodes: list[ast.AST]) -> bool:
     return _reaches_formatter_object(nodes, string_names, logging_names, logging_star)
 
 
-_FORMATTER_METHODS = frozenset({"get_field", "get_value", "vformat", "format_field", "convert_field"})
+_FORMATTER_METHODS = frozenset(
+    {"get_field", "get_value", "vformat", "format_field", "convert_field"}
+)
 
 
 def _operator_reach(node: ast.AST) -> bool:

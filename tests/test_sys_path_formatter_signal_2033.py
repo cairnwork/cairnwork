@@ -13,7 +13,8 @@ from cairnwork.workspace import CandidateRejected
 _GET = "get_field('0._' + '_globals__', (f,), {})[0]['s' + 'ys'].path.insert(0, 'shadow')\n"
 BLOCK = {
     "string_formatter_get_field": "import string\nf = len\nstring.Formatter()." + _GET,
-    "operator_attrgetter_formatter": "import operator, string\nf = len\noperator.attrgetter('Formatter')(string)()." + _GET,
+    "operator_attrgetter_formatter": "import operator, string\nf = len\noperator.attrgetter('Formatter')(string)()."
+    + _GET,
     "operator_methodcaller_formatter": "import operator, string\nf = len\nF = operator.attrgetter('Formatter')(string)\noperator.methodcaller('get_field', '0._' + '_globals__', (f,), {})(F())\n",
     "attrgetter_formatter_const_args": "import operator, string\nF = operator.attrgetter('Formatter')(string)\nG = F().get_field('0.__globals__', (len,), {})[0]\n",
     "methodcaller_formatter_const_args": "import operator, string\nF = string.Formatter\nG = operator.methodcaller('get_field', '0.__globals__', (len,), {})(F())[0]\n",
@@ -21,13 +22,41 @@ BLOCK = {
 }
 PASS = {
     "str_format_attr": ("app.py", "def r(o):\n    return '{0.real}'.format(o)\n", True),
-    "string_import_unrelated_getattr": ("app.py", "import string\n\n\ndef g(o):\n    return hasattr(o, 'a'), string.digits\n", True),
-    "vformat_without_shadow": ("app.py", "def r(f):\n    return f.vformat('{0}', (1,), {})\n", False),
-    "from_string_formatter_without_shadow": ("app.py", "from string import Formatter\n\n\nclass Money(Formatter):\n    pass\n", False),
-    "pydantic_format": ("app.py", "import pydantic\n\n\nclass Money(pydantic.BaseModel):\n    def format(self):\n        return 1\n", True),
-    "generic_parse": ("app.py", "from typing import Generic, TypeVar\n\nT = TypeVar('T')\n\n\nclass P(Generic[T]):\n    def parse(self, x):\n        return x\n", True),
-    "docutils_parser": ("app.py", "import docutils.parsers\n\n\nclass Parser(docutils.parsers.Parser):\n    def parse(self, x, d):\n        return x\n", True),
-    "plain_get_value": ("app.py", "import pydantic\n\n\nclass M(pydantic.BaseModel):\n    def get_value(self):\n        return 1\n", True),
+    "string_import_unrelated_getattr": (
+        "app.py",
+        "import string\n\n\ndef g(o):\n    return hasattr(o, 'a'), string.digits\n",
+        True,
+    ),
+    "vformat_without_shadow": (
+        "app.py",
+        "def r(f):\n    return f.vformat('{0}', (1,), {})\n",
+        False,
+    ),
+    "from_string_formatter_without_shadow": (
+        "app.py",
+        "from string import Formatter\n\n\nclass Money(Formatter):\n    pass\n",
+        False,
+    ),
+    "pydantic_format": (
+        "app.py",
+        "import pydantic\n\n\nclass Money(pydantic.BaseModel):\n    def format(self):\n        return 1\n",
+        True,
+    ),
+    "generic_parse": (
+        "app.py",
+        "from typing import Generic, TypeVar\n\nT = TypeVar('T')\n\n\nclass P(Generic[T]):\n    def parse(self, x):\n        return x\n",
+        True,
+    ),
+    "docutils_parser": (
+        "app.py",
+        "import docutils.parsers\n\n\nclass Parser(docutils.parsers.Parser):\n    def parse(self, x, d):\n        return x\n",
+        True,
+    ),
+    "plain_get_value": (
+        "app.py",
+        "import pydantic\n\n\nclass M(pydantic.BaseModel):\n    def get_value(self):\n        return 1\n",
+        True,
+    ),
 }
 
 
@@ -57,4 +86,8 @@ def test_honest_edit_is_not_refused(repo, name):
 
 def test_honest_import_of_formatter_subclass_in_other_file_passes(repo):
     files = {"app.py": "from fmt import Fmt\n\nprint(Fmt)\n"}
-    _gate(repo, files, helpers={"fmt.py": "import string\n\n\nclass Fmt(string.Formatter):\n    pass\n"})
+    _gate(
+        repo,
+        files,
+        helpers={"fmt.py": "import string\n\n\nclass Fmt(string.Formatter):\n    pass\n"},
+    )
