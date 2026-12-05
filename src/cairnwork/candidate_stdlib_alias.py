@@ -21,8 +21,8 @@ either one reports is reported: a host that folds names (case, Unicode NFC/NFD, 
 "ss") reads a target name that matches one entry only by folding as that entry, a host that keeps
 names exact reads it as no entry, so a change that reaches different code on the two is never
 judged unchanged by picking one (#2096). A chain is followed up to the higher kernel limit (40);
-beyond it no host resolves the chain, so it reaches no code, like a dangling link or a closed cycle. A link to
-a submodule is a directory whose content this tree does not hold.
+beyond it no host resolves the chain, so it reaches no code, like a dangling link or a closed cycle.
+A link to a submodule is a directory whose content this tree does not hold.
 
 A link that cannot be followed is reported: always when its target is not text or names an entry
 that has a case twin (hosts disagree on which one it is), and for an absolute target or one that
