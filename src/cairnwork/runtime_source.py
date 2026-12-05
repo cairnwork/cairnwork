@@ -13,7 +13,8 @@ collectstart (after plugins and conftests) and at collection finish. Two checks 
 
 Limits: owner runs only (the record is not taken for a verifier account, as for #986 and #1769).
 The plain run alone supplies the verdict; a second, recorded run can only refuse a passing one.
-A missing, incomplete or void record refuses; an unreadable git diff leaves the verdict as it was.
+A missing, incomplete or void record refuses; so does an unreadable git diff
+(RUNTIME_RECORD_UNAVAILABLE).
 Only imports made by collection time are seen. A loaded source over 2 MiB is UNREADABLE and
 refused if changed and unreached while a standard-library-named module is loaded. Honest edits to
 conftest fixtures, -p plugins or pytest_plugins modules may also be refused in that case.
@@ -209,9 +210,23 @@ def judge(record: CollectedRecord | None, changed, seeds) -> Finding:
     if record is None or not record.root or record.loaded_finish is None:
         return Finding()
     root = record.root
+    changed_set = set(changed)
+    changed_index: dict[str, list[str]] = {}
+    for path in changed_set:
+        changed_index.setdefault(path.casefold(), []).append(path)
 
     def rel(file: str) -> str:
-        return os.path.relpath(file, root).replace(os.sep, "/")
+        path = os.path.relpath(file, root).replace(os.sep, "/")
+        if path in changed_set:
+            return path
+        for candidate in changed_index.get(path.casefold(), ()):
+            if candidate != path:
+                try:
+                    if os.path.samefile(os.path.join(root, path), os.path.join(root, candidate)):
+                        return candidate
+                except OSError:
+                    pass
+        return path
 
     files = dict(record.loaded_finish)
     mods = {**_modules(root, changed), **files}
@@ -219,7 +234,6 @@ def judge(record: CollectedRecord | None, changed, seeds) -> Finding:
     dynamic = [i for imps in imports.values() for i in imps if i[0] in "@~"]
     unreadable = {rel(f) for f, imps in record.imports if UNREADABLE in imps}
     refs = {t for i in dynamic for t in _targets(i, mods, root)}
-    changed_set = set(changed)
     loaded = [*files.values(), *refs]
     changed_loaded = {f for f in {rel(x) for x in loaded} | unreadable if f in changed_set}
     if not changed_loaded:
@@ -264,8 +278,8 @@ def refusal(prior: str, runs, task, judged: str, test_files, result) -> str:
             )
     try:
         changed = _changed(task, judged)
-    except Exception:  # noqa: BLE001 - no diff, no check: the verdict stands (a stated limit)
-        return ""
+    except Exception:  # noqa: BLE001 - a diff failure cannot establish the candidate source
+        return log_safe("RUNTIME_RECORD_UNAVAILABLE: git diff failed, the changed files are unknown")
     for run in runs:
         record = run.collect_record
         seeds = [*map(str, test_files), *(file_part(t) for t in run.spec.targets)]
