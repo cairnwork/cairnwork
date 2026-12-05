@@ -24,6 +24,7 @@ import posixpath
 import re
 import shlex
 
+_IMPORTERS = frozenset({"importlib.import_module", "builtins.__import__"})
 _SUBPROCESS = frozenset({"run", "call", "check_call", "check_output", "Popen"})
 _SHELL_APIS = frozenset(
     {"os.system", "os.popen", "subprocess.getoutput", "subprocess.getstatusoutput"}
@@ -65,7 +66,7 @@ _LAUNCH_MODULES = frozenset(
     | {"distutils.spawn", "setuptools._distutils.spawn", "http.server"}
 )
 # modules that may not be taken as a value (``s = subprocess``, ``f(os)``, ``vars(os)``)
-_VALUE_MODULES = _LAUNCH_MODULES - {"pydoc", "compileall", "socketserver", "http.server"}
+_VALUE_MODULES = _LAUNCH_MODULES
 # importing any of these is itself a launch capability (foreign-function loaders)
 _CAPABILITY_MODULES = frozenset({"ctypes", "_ctypes", "cffi", "_cffi_backend", "_posixsubprocess"})
 _MODULE_NAMES = frozenset(m for m in _VALUE_MODULES if "." not in m) | _CAPABILITY_MODULES
@@ -144,6 +145,11 @@ def scan_tree(tree: ast.AST, names: Names, ctx: Ctx) -> bool:
             return True
         if isinstance(node, ast.Subscript) and _modules_lookup(node.value, node.slice, names, ctx):
             return True
+        if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and node.value is not None:
+            if any(q == "sys.modules" for q in _qualified(node.value, names, ctx)):
+                return True  # ``m = sys.modules``: an alias the lookup rule cannot follow
+        if isinstance(node, ast.Name) and node.id == "__import__" and id(node) not in calls:
+            return True  # ``imp = __import__``
         if isinstance(node, ast.Attribute) and node.attr in _DUNDER_REACH:
             if any(q in _VALUE_MODULES for q in _qualified(node.value, names, ctx)):
                 return True  # ``subprocess.__dict__``
@@ -152,10 +158,13 @@ def scan_tree(tree: ast.AST, names: Names, ctx: Ctx) -> bool:
         if isinstance(getattr(node, "ctx", None), (ast.Store, ast.Del)):
             continue
         for q in _qualified(node, names, ctx):
-            if id(node) not in calls and (q in _LAUNCH_FUNCS or q in _COMPILE):
+            if id(node) not in calls and (q in _LAUNCH_FUNCS or q in _COMPILE or q in _IMPORTERS):
                 return True  # a launch function taken as a value
             if _process_reach(q) or _spawn_reach(q):
                 return True  # ``mp.Pool``, ``venv.create``, a process module as a value
+            if q.startswith("@") and id(node) not in exempt and id(node) not in calls:
+                if _binds_launcher(q, ctx):
+                    return True  # ``h = helper``: a launcher-binding candidate module as a value
             if q in _VALUE_MODULES and id(node) not in exempt and id(node) not in calls:
                 return True  # a launcher module as a value: ``s = subprocess``, ``f(os)``
     return False
@@ -173,6 +182,7 @@ def _qualified(node: ast.AST, names: Names, ctx: Ctx) -> set[str]:
             out |= ctx.attr_of(base, node.attr)
         else:
             out.add(f"{base}.{node.attr}")
+    out |= {"@" + p for b in bases if not b.startswith("@") for p in ctx.index.get(f"{b}.{node.attr}", ())}
     if bases and node.attr in _MODULE_NAMES:
         out.add(node.attr)  # ``subprocess.os``, ``os.path.os``: a module imported by a module
     if not bases:  # ``C.s``, ``self.os``: an attribute named like a launcher alias bound anywhere
@@ -196,12 +206,21 @@ def _exempt_values(nodes: list[ast.AST], names: Names, ctx: Ctx) -> set[int]:
     """Module arguments of ``getattr(os, 'getcwd')`` / ``monkeypatch.setattr(os, 'getcwd', f)``
     where the literal name is not a launch name; the call rule judges the launch names."""
     out: set[int] = set()
+    defined = _defined_names(nodes)
     for n in nodes:
         if not (isinstance(n, ast.Call) and len(n.args) >= 2):
             continue
         func = n.func
-        label = func.id if isinstance(func, ast.Name) else getattr(func, "attr", "")
-        if label not in {"getattr", "hasattr", "setattr", "delattr", "object"}:
+        if isinstance(func, ast.Name):
+            ok = func.id in _BUILTIN_ATTR and func.id not in defined
+        else:  # only ``*.patch.object`` and ``monkeypatch.setattr`` / ``delattr``
+            val = getattr(func, "value", None)
+            attr = getattr(func, "attr", "")
+            ok = (attr == "object" and isinstance(val, ast.Attribute) and val.attr == "patch") or (
+                attr in {"setattr", "delattr"} and isinstance(val, ast.Name)
+                and val.id == "monkeypatch" and val.id not in defined
+            )
+        if not ok:
             continue
         key = n.args[1]
         if not (isinstance(key, ast.Constant) and isinstance(key.value, str)):
@@ -210,11 +229,48 @@ def _exempt_values(nodes: list[ast.AST], names: Names, ctx: Ctx) -> set[int]:
             f"{q}.{key.value}" in _LAUNCH_FUNCS
             or _process_reach(f"{q}.{key.value}")
             or _spawn_reach(f"{q}.{key.value}")
+            or _reach_key(q, key.value)
             for q in _qualified(n.args[0], names, ctx)
         ):
             continue
         out.add(id(n.args[0]))
     return out
+
+
+_BUILTIN_ATTR = frozenset({"getattr", "hasattr", "setattr", "delattr"})
+
+
+def _defined_names(nodes: list[ast.AST]) -> set[str]:
+    """Names the file itself defines or assigns (a user ``def getattr`` is not the builtin)."""
+    out: set[str] = set()
+    for n in nodes:
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            out.add(n.name)
+        elif isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store):
+            out.add(n.id)
+        elif isinstance(n, ast.arg):
+            out.add(n.arg)
+    return out
+
+
+def _reach_key(module: str, key: str) -> bool:
+    """A literal ``getattr`` key that reaches a module, a dunder table or a launch name."""
+    return (
+        key in _DUNDER_REACH
+        or key in _MODULE_NAMES
+        or f"{module}.{key}" in _LAUNCH_MODULES
+        or f"{module}.{key}" in _COMPILE
+    )
+
+
+def _binds_launcher(marker: str, ctx: Ctx) -> bool:
+    """A candidate module (``@path``) whose alias table holds a launcher."""
+    return any(
+        v in _VALUE_MODULES or v in _LAUNCH_FUNCS or v in _COMPILE or _process_reach(v)
+        or _spawn_reach(v)
+        for vals in ctx.files.get(marker[1:], {}).values()
+        for v in vals
+    )
 
 
 def _modules_lookup(base: ast.expr, key: ast.AST, names: Names, ctx: Ctx) -> bool:
@@ -260,17 +316,32 @@ def _launch_call(call: ast.Call, names: Names, ctx: Ctx) -> bool:
             return True
         if target in _COMPILE and _workers(call):
             return True
-    by_name = any(t in {"importlib.import_module", "builtins.__import__"} for t in targets) or (
+    if isinstance(func, ast.Attribute) and func.attr in {"get", "pop", "__getitem__", "setdefault"}:
+        if any(q == "sys.modules" for q in _qualified(func.value, names, ctx)):
+            key = call.args[:1] or [k.value for k in call.keywords if k.arg == "key"]
+            if key and _literal_module(key[0], _MODULES_BY_NAME):
+                return True  # ``sys.modules.get('os')``
+    by_name = any(t in _IMPORTERS for t in targets) or (
         isinstance(func, ast.Name) and func.id == "__import__"
     )
-    if by_name and call.args:
-        return _literal_module(call.args[0], _MODULES_BY_NAME)
+    if by_name:
+        named = call.args[:1] or [k.value for k in call.keywords if k.arg == "name"]
+        if named and _literal_module(named[0], _MODULES_BY_NAME):
+            return True
+        return False
     if isinstance(func, ast.Name) and func.id == "getattr" and len(call.args) >= 2:
         name = call.args[1]
-        for module in _qualified(call.args[0], names, ctx) & _LAUNCH_MODULES:
+        for module in _qualified(call.args[0], names, ctx):
+            if module.startswith("@") and _binds_launcher(module, ctx):
+                return True  # ``getattr(helper, 's')``
+            if module not in _LAUNCH_MODULES:
+                continue
             if not (isinstance(name, ast.Constant) and isinstance(name.value, str)):
                 return True  # ``getattr(subprocess, n)``: a launch reached by name
-            if f"{module}.{name.value}" in _LAUNCH_FUNCS:
+            full = f"{module}.{name.value}"
+            if full in _LAUNCH_FUNCS or _spawn_reach(full) or full in _COMPILE:
+                return True
+            if _reach_key(module, name.value):
                 return True
     return False
 

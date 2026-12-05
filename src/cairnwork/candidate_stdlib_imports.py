@@ -38,12 +38,15 @@ def imports_and_launchers(repo, commits: Iterable[str | None]) -> tuple[dict[str
     imported: dict[str, set[str]] = {}
     launchers = False
     trees: dict[str, ast.AST] = {}
+    links: dict[str, bytes] = {}
     unique = list(dict.fromkeys(oid for oid, _, _ in sources.values()))
     for batch in _source_batches(repo, unique):
         for oid, raw in _read_source_blobs(repo, batch).items():
             for path, (source_oid, is_test, is_link) in sources.items():
                 if source_oid != oid:
                     continue
+                if is_link:
+                    links[path] = raw
                 if is_link and not _link_to_source(path, raw, sources):
                     launchers = True  # a ``.py`` link to unreadable content is unscanned code
                 try:
@@ -60,11 +63,25 @@ def imports_and_launchers(repo, commits: Iterable[str | None]) -> tuple[dict[str
                         launchers |= writes_import_path(raw)
                 except (SyntaxError, ValueError, UnicodeError, MemoryError, RecursionError):
                     return {"*": {"*"}}, True
+    for path, raw in links.items():
+        if path in trees:  # a readable link is its target's source, not its text
+            target = _link_target(path, raw, sources)
+            if target in trees:
+                trees[path] = trees[target]
+                imported[path] = imported.get(path, set()) | imported.get(target, set())
     try:
         launchers = launchers or launcher_in_files(trees)
     except (RecursionError, MemoryError):
         launchers = True  # a tree too deep to follow is unsafe
     return imported, launchers
+
+
+def _link_target(path: str, target: bytes, sources: dict) -> str | None:
+    text = target.decode("utf-8", "surrogateescape")
+    if text.startswith("/"):
+        return None
+    resolved = posixpath.normpath(posixpath.join(posixpath.dirname(path), text))
+    return resolved if resolved in sources and not resolved.startswith("..") else None
 
 
 def _link_to_source(path: str, target: bytes, sources: dict) -> bool:

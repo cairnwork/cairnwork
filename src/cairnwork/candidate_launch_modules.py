@@ -56,6 +56,11 @@ def _exports(tree: ast.AST) -> list[str] | None:
     """Literal ``__all__`` (None when absent or not a literal list/tuple of strings)."""
     found: list[str] | None = None
     for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+            if node.value.id == "__all__":
+                return None  # ``__all__.append(...)``: not a fixed list
+        if isinstance(node, ast.Delete) and any(ast.dump(t).count("__all__") for t in node.targets):
+            return None
         targets = []
         if isinstance(node, ast.Assign):
             targets, value = node.targets, node.value
