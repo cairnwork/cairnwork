@@ -45,7 +45,15 @@ _MODULE_STORE = frozenset("__all__ __version__ __author__ __tracebackhide__ __te
 _FUNCS = (ast.FunctionDef, ast.AsyncFunctionDef)
 _SCOPES = (*_FUNCS, ast.ClassDef, ast.Lambda)
 _ASSIGNS = (ast.Assign, ast.AnnAssign, ast.AugAssign)
-_NEVER_ON_SUPER = frozenset("__getattribute__ __getattr__ __dict__ __globals__ __setattr__".split())
+# The only dunders a zero-argument ``super()`` may reach: ordinary methods a subclass extends. An
+# allowlist, not a denylist (#2113 review: ``__import__``, ``__subclasses__``, ``__builtins__``,
+# ``__delattr__``, ``__code__``, ``__closure__``, ``__loader__`` and ``__spec__`` were missing).
+_OK_ON_SUPER = frozenset(
+    "__init__ __new__ __init_subclass__ __repr__ __str__ __eq__ __ne__ __hash__ __bool__ __len__ "
+    "__iter__ __next__ __contains__ __enter__ __exit__ __call__ __lt__ __le__ __gt__ __ge__ "
+    "__format__ __reduce__ __reduce_ex__ __getstate__ __setstate__ __copy__ __deepcopy__ "
+    "__getitem__ __setitem__ __delitem__ __post_init__".split()
+)
 _NAMESPACES = frozenset({"globals", "vars", "locals"})
 _KEYED = frozenset("get setdefault pop update __setitem__ __getitem__ __delitem__".split())
 _KEY_FUNCS = frozenset({"getattr", "setattr", "delattr", "hasattr"})
@@ -139,10 +147,10 @@ def _dunder_allowed(ident: str, node: ast.AST, field: str, parents: dict, reboun
 
 
 def _on_super(ident: str, node: ast.Attribute) -> bool:
-    """``super().__x__`` with no arguments, never a reach into namespaces or lookup itself."""
+    """``super().__x__`` with no arguments, for a dunder on the ordinary-method allowlist."""
     call = node.value
     return (
-        ident not in _NEVER_ON_SUPER
+        ident in _OK_ON_SUPER
         and isinstance(call, ast.Call)
         and isinstance(call.func, ast.Name)
         and call.func.id == "super"

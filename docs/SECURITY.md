@@ -89,6 +89,21 @@ Candidate code runs confined by an OS sandbox; when no working backend exists no
   gives no new power: the test commit is trusted, and candidate code already runs in-process and
   can change test outcomes or exec the file's text under another name. Honest code it refuses with
   data declared: an argv entry that is a path object rather than text.
+- **Doctest launches are locked at run time when the static doctest gate is in scope**
+  (`src/cairnwork/doctest_lock_hook.py`, #2113). A candidate run whose change adds or modifies a
+  file named like a standard-library module (`doctest_lock_armed`) carries a PEP 578 audit hook and
+  three pytest hooks written like the data-exec hook (exec-built functions reading only their
+  defaults, a latch list, `BaseException` refusals, the latch stamped into the record at
+  `_Reporter.pytest_sessionfinish`). E1: a `compile` of a `<doctest ...>` name outside the call
+  phase of an approved item (an in-tree, non-`.py` `DoctestTextfile` item) refuses. E2: collecting
+  a `DoctestModule`, or a `DoctestTextfile` that is a `.py` file or resolves outside the root,
+  latches. E3: from `pytest_collection` on, any plugin registration latches. A latched run is
+  never a pass (`Verdict.data_refused` events with prefix `doctest-lock: `, reason
+  `DOCTEST_LOCK_REFUSED`). Known limits: F1, code that reaches the block's defaults or latch
+  through `gc` or traceback frames can tamper (same residual as the bytecode and data-exec
+  hooks); F2, runtime code that rewrites doctest internals before running examples is the
+  generic "test code runs candidate code" class; F3, base runs and collect-only runs are not
+  armed.
 - **Linux bubblewrap** (`src/cairnwork_sandbox/bwrap.py`): a read-only bind of the whole root,
   read-write binds for the write roots only, every namespace unshared (no network), all
   capabilities dropped, nested user namespaces disabled. `/run`, `/tmp`, `/var/tmp` (and `/var/run` where

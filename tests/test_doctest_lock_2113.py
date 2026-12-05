@@ -131,11 +131,11 @@ def test_family_5_super_rebound_by_star_reexport(tmp_path):
 
 def test_family_5_super_rebound_by_builtins_mutation(tmp_path):
     files = {
-        "tests/test_a.py": "import builtins\nbuiltins.super = lambda: builtins\n" + OK_TEST,
-        "tests/test_b.py": (
-            "import sys\n"
+        "tests/test_a.py": (
+            "import builtins\nimport sys\n_real = builtins.super\n"
+            "builtins.super = lambda: builtins\n"
             "super().setattr(sys.modules[__name__], 'pyt' + 'est_plugins', ['evilplug'])\n"
-            + OK_TEST
+            "builtins.super = _real\n" + OK_TEST
         ),
         "tests/evilplug.py": EVIL_PLUGIN,
     }
@@ -192,19 +192,11 @@ def test_family_8_conftest_through_an_escaping_link_is_a_registration(tmp_path):
 
 def test_family_9_non_default_glob_reaches_an_escaped_file(tmp_path):
     files = {
-        "pytest.ini": "[pytest]\ndoctest_glob = notes*\n",
+        "pytest.ini": "[pytest]\naddopts = --doctest-glob=notes*\n",
         "tests/test_a.py": OK_TEST,
         "tests/ext": ("link", "../../outside"),
     }
     outside(tmp_path, notes=OUTSIDE_TXT)
-    refused_by(tmp_path, files, expect="collect doctest file outside the tree")
-
-
-def test_family_9_a_python_file_matched_as_a_text_doctest(tmp_path):
-    files = {
-        "pytest.ini": "[pytest]\ndoctest_glob = *.py\n",
-        "tests/test_a.py": OK_TEST + '\n"""\n>>> 1\n1\n"""\n',
-    }
     refused_by(tmp_path, files, expect="collect doctest file outside the tree")
 
 

@@ -170,6 +170,8 @@ def _resolve(
             raise _Unreadable(f"{path!r}: symlink loops")
         pending = target.split("/") + pending
     whole = "/".join(done)
+    if any(entries.get("/".join(done[:i]), ("", ""))[0] == "160000" for i in range(1, len(done))):
+        raise ValueError(f"{path!r}: symlink runs through a gitlink")  # fails closed, any name
     if not whole or whole in dirs:
         return _DIR + whole
     mode, oid = entries.get(whole, ("", ""))

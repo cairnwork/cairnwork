@@ -68,6 +68,7 @@ from cairnwork.candidate_stdlib_imports import (
     _toml_pytest_options,
 )
 from cairnwork.candidate_stdlib_root import _import_dir, _is_new, _name_is_imported, _tree_paths
+from cairnwork.changeset import read_change_set
 from cairnwork.gitcmd import GitCommandError
 from cairnwork.workspace import CandidateRejected
 
@@ -125,6 +126,20 @@ def refuse_doctest_launched_members(repo, candidate: str, entries: Iterable, own
             )
 
 
+def doctest_lock_armed(repo, base: str | None, candidate: str) -> bool:
+    """True when the candidate adds or changes a file named like a standard-library module: the
+    case ``refuse_doctest_launched_members`` judges statically, so the run also carries the
+    runtime doctest lock (doctest_lock_hook.py, #2113). A superset of that gate's scope (it does
+    not know ``own``); any error while deciding arms the lock."""
+    if base is None:
+        return True  # no base to diff against: fail closed
+    try:
+        entries = read_change_set(repo, base, candidate).entries
+        return any(_is_new(e) and _import_dir(e.path) is not None for e in entries)
+    except Exception:  # noqa: BLE001  # fail closed: an unreadable change set arms the lock
+        return True
+
+
 def doctest_enabled(repo, commit: str, tree: dict[str, str]) -> bool:
     """True when the tree may run doctests this gate cannot prove harmless. Fails closed."""
     return doctest_scan(repo, commit, tree)[0]
@@ -174,7 +189,7 @@ def _scan(
     broken: set[str] = set()
     dir_links: dict[str, str] = {}
     files.update(link_files(repo, entries, broken, dir_links))
-    broken |= {link for link, target in dir_links.items() if _empty_tree(entries, files, target)}  # a link is read as its target, under its own name
+    broken |= {link for link, target in dir_links.items() if _empty_tree(entries, files, target)}  # a link is read as its target, under it
     py = {path: raw for path, raw in files.items() if path.casefold().endswith(".py")}
     other = {path: raw for path, raw in files.items() if path not in py}
     if _config_scan(files, _module_stems(entries, broken), exempt):

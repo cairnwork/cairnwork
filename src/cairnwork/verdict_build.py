@@ -6,6 +6,8 @@ from __future__ import annotations
 
 from cairnwork.collect_import import import_hints
 from cairnwork.data_exec_hook import refused
+from cairnwork.doctest_lock_hook import PREFIX
+from cairnwork.doctest_lock_hook import refused as lock_refused
 from cairnwork.pytest_config import PLUGINS
 from cairnwork.report_guard_exposed import exposed_values
 from cairnwork.skip_hint import module_names as _module_names
@@ -38,8 +40,10 @@ def build_verdict(data: dict) -> Verdict:
     if any(node not in outcomes for node in skips):
         return Verdict(False, {})
     shape, data_refused = well_formed(data, collected, outcomes, PLUGIN_KINDS), refused(data)
-    if shape is None or data_refused is None:
+    locked = lock_refused(data)  # #2113: a doctest launched outside the static gate's promise
+    if shape is None or data_refused is None or locked is None:
         return Verdict(False, {})
+    data_refused = data_refused + tuple(PREFIX + name for name in locked)
     errors, skipped, renamed, teardown, files, kind, file_of, status = shape
     ran = (
         not data_refused  # #850: a declared data file was executed, refused or not
