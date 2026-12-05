@@ -58,12 +58,23 @@ def test_tampered_observer_refuses():
     assert "OBSERVER_TAMPERED" in row["reasons"]
 
 
-SPAWN = {"k": "spawn", "exe": "/usr/bin/python3", "argv": ["python3", "-c", "x"], "cwd": None}
+SPAWN = {
+    "k": "spawn",
+    "exe": "/usr/bin/python3",
+    "argv": ["python3", "-c", "x"],
+    "cwd": None,
+    "py": True,
+}
 
 
 def test_python_child_without_record_refuses():
     row = _decide(_lines(10, [{**SPAWN, "pp": None, "env": True}]))
     assert "CHILD_RECORD_MISSING" in row["reasons"]
+
+
+def test_non_python_child_needs_no_record():
+    git = {**SPAWN, "exe": "/usr/bin/git", "argv": ["git", "status"], "py": False}
+    assert _decide(_lines(10, [{**git, "pp": None, "env": False}]))["verdict"] == "PASS"
 
 
 def test_python_child_with_record_passes():
