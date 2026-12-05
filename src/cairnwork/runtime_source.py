@@ -13,7 +13,8 @@ collectstart (after plugins and conftests) and at collection finish. Two checks 
 
 Limits: owner runs only (the record is not taken for a verifier account, as for #986 and #1769).
 The plain run alone supplies the verdict; a second, recorded run can only refuse a passing one.
-A missing, incomplete or void record refuses; an unreadable git diff leaves the verdict as it was.
+A missing, incomplete or void record refuses; so does an unreadable git diff
+(RUNTIME_RECORD_UNAVAILABLE).
 Only imports made by collection time are seen. A loaded source over 2 MiB is UNREADABLE and
 refused if changed and unreached while a standard-library-named module is loaded. Honest edits to
 conftest fixtures, -p plugins or pytest_plugins modules may also be refused in that case.
@@ -264,8 +265,10 @@ def refusal(prior: str, runs, task, judged: str, test_files, result) -> str:
             )
     try:
         changed = _changed(task, judged)
-    except Exception:  # noqa: BLE001 - no diff, no check: the verdict stands (a stated limit)
-        return ""
+    except Exception:  # noqa: BLE001 - a diff failure cannot establish the candidate source
+        return log_safe(
+            "RUNTIME_RECORD_UNAVAILABLE: git diff failed, the changed files are unknown"
+        )
     for run in runs:
         record = run.collect_record
         seeds = [*map(str, test_files), *(file_part(t) for t in run.spec.targets)]
