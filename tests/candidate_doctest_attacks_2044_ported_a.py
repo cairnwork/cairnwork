@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_candidate_doctest_attacks_2044_common import HELPER, PLUG, SET, _c, _conf, header  # noqa: E402
+from candidate_doctest_attacks_2044_common import HELPER, PLUG, SET, _c, _conf, header  # noqa: E402
 
 # --- ported from #2048 rounds 2-6, #2044 launcher and shapes (conftest and config shapes) ---
 HOOK = "def {}(config):\n    pass\n"

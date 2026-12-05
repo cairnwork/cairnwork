@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_candidate_doctest_attacks_2044_common import _c, addon  # noqa: E402
+from candidate_doctest_attacks_2044_common import _c, addon  # noqa: E402
 
 # Ceiling (not asserted): setup.py/setup.cfg entry points built at run time (concat/format); files
 # written at run time (open/pathlib writing pytest.ini); sys.argv mutation; addoption(type=callable);

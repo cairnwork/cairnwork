@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_candidate_doctest_attacks_2044_common import ADD, BLOCK, _gate  # noqa: E402
+from candidate_doctest_attacks_2044_common import ADD, BLOCK, _gate  # noqa: E402
 
 NOTES_PY = '"""\n>>> import json\n"""\n'
 EDIT_PY = '"""\n>>> import sys\n>>> getattr(sys, "pa" + "th").insert(0, "pkg")\n"""\n'
