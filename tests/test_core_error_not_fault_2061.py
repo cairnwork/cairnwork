@@ -17,7 +17,15 @@ def _raiser(exc):
     return core
 
 
-@pytest.mark.parametrize("exc", [RecursionError("x"), MemoryError()])
+class _DeepRec(RecursionError):
+    pass
+
+
+class _BigMem(MemoryError):
+    pass
+
+
+@pytest.mark.parametrize("exc", [RecursionError("x"), MemoryError(), _DeepRec("x"), _BigMem()])
 def test_request_inducible_raise_is_not_core_fault(exc):
     status, response = call_core(_raiser(exc), {})
     assert status == 0
