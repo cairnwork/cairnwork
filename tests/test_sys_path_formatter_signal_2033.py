@@ -229,3 +229,32 @@ def test_moving_a_statement_to_another_subclass_is_a_signal():
     old = _STEAL + "class A(Base):\n    x = 1\n    fmt = steal\n"
     new = _STEAL + "class A(Base):\n    x = 1\n\n\nclass B(Other):\n    fmt = steal\n"
     assert has_formatter_receiver_signal(new.encode(), old.encode())
+
+
+S1_REBOUND = {  # S1: a builtin the file rebinds is not trusted as the builtin
+    "object_import_alias": "from helper import Base as object\nclass E(object):\n    x = 1\n",
+    "object_assignment": "from helper import Base\nobject = Base\nclass E(object):\n    x = 1\n",
+    "type_assignment": "from helper import make_meta, B\ntype = make_meta\nM = type(B)\n",
+    "object_match_capture": "match v:\n    case object:\n        pass\nclass E(object):\n    x = 1\n",
+    "type_argument": "def g(type):\n    return type(B)\n",
+}
+
+
+@pytest.mark.parametrize("name", sorted(S1_REBOUND))
+def test_s1_rebound_builtin_is_a_receiver_signal(name):
+    from cairnwork.sys_path_formatter import has_formatter_receiver_signal
+
+    assert has_formatter_receiver_signal(S1_REBOUND[name].encode())
+
+
+def test_s1_builtin_object_and_type_stay_quiet():
+    from cairnwork.sys_path_formatter import has_formatter_receiver_signal
+
+    assert not has_formatter_receiver_signal(b"class E(object):\n    x = 1\n")
+    assert not has_formatter_receiver_signal(b"def kind(v):\n    return type(v)\n")
+
+
+def test_s2_logging_words_reach_the_formatter_parse():
+    from cairnwork.sys_path_formatter import FORMATTER_WORDS
+
+    assert {"logging", "_str_formatter"} <= FORMATTER_WORDS

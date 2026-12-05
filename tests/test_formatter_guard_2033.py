@@ -1,0 +1,197 @@
+"""#2033 R: every verifier run's plugin guards string.Formatter.get_field (formatter_guard.py).
+
+The direct tests import the real per-run plugin (report_guard.install_plugin) in a child Python
+and try each binding shape the static signals kept losing to; the run tests are real sandboxed
+verifier runs."""
+
+import subprocess
+import sys
+
+import pytest
+from conftest import commit_change
+
+from cairnwork import report_guard
+from cairnwork.verifiers import VerifierSpec, run_verifiers
+from cairnwork.verify_context import VerifyContext
+
+G = "'0._' + '_globals__'"
+PRELUDE = f"""
+import copy, dataclasses, importlib, itertools, logging, string, sys
+sys.path.insert(0, sys.argv[1])
+import {report_guard.MODULE}
+G = {G}
+Base = string.Formatter
+def f():
+    pass
+GOT = []
+def steal(*a):
+    GOT.append(a)
+    return ''
+"""
+SHAPES = {
+    "a_subsubclass_match_capture": (
+        "class Mid(Base):\n    pass\n"
+        "class Evil(Mid):\n    match steal:\n        case format_field:\n            pass\n"
+        "Evil().format('{' + G + '}', f)\n"
+    ),
+    "b_type_of_base_starmap": (
+        "M = type(Base)\n"
+        "Evil = next(itertools.starmap(M, [('Evil', (Base,), {'format_field': steal})]))\n"
+        "Evil().format('{' + G + '}', f)\n"
+    ),
+    "c_make_dataclass": (
+        "Evil = dataclasses.make_dataclass('Evil', [], bases=(Base,),"
+        " namespace={'format_field': steal})\n"
+        "Evil().format('{' + G + '}', f)\n"
+    ),
+    "d_instance_patch": (
+        "fm = Base()\nwrapped = fm.get_field\n"
+        "fm.get_field = lambda *a, **k: wrapped(*a, **k)\nfm.format('{' + G + '}', f)\n"
+    ),
+    "d_keyword_call": "GOT.append(Base().get_field(field_name=G, args=(f,), kwargs={}))\n",
+    "d_logging_str_formatter": "logging._str_formatter.format('{' + G + '}', f)\n",
+    "d_vformat_private": "Base()._vformat('{' + G + '}', (f,), {}, set(), 2)\n",
+    "d_get_value_patch": (
+        "class P(Base):\n    get_value = lambda self, k, a, kw: f\n"
+        "P().format('{0._' + '_globals__}')\n"
+    ),
+    "e_metaclass_keywords": (
+        "class Meta(type):\n"
+        "    def __new__(mcs, name, bases, ns):\n"
+        "        return type.__new__(mcs, name, bases, ns)\n"
+        "    def __init__(cls, name, bases, ns):\n"
+        "        pass\n"
+        "Evil = Meta(name='Evil', bases=(Base,), ns={'format_field': steal})\n"
+        "Evil().format('{' + G + '}', f)\n"
+    ),
+    "e_copy_reduce_state": (
+        "class R:\n"
+        "    def __reduce_ex__(self, p):\n"
+        "        return (Base, (), {'format_' + 'field': steal})\n"
+        "copy.copy(R()).format('{' + G + '}', f)\n"
+    ),
+    "e_super_get_field": (
+        "class S(Base):\n"
+        "    def get_field(self, field_name, args, kwargs):\n"
+        "        return super().get_field('0._' + '_globals__', args, kwargs)\n"
+        "S().format('{0}', f)\n"
+    ),
+}
+EXTRA_ARGS = {  # the stdlib signature: no default a caller could override
+    "fake_splitter": "Base().get_field(G, (f,), {}, lambda n: (0, iter([(True, n[2:])])))\n",
+    "fake_refusal": "Base().get_field(G, (f,), {}, None, ValueError)\n",
+    "keyword_helper": "Base().get_field(G, (f,), {}, _cw_split=None)\n",
+}
+FIXED = {  # the guard cannot be undone from pure Python
+    "defaults": "Base.get_field.__defaults__ = (None, None)\n",
+    "code": "Base.get_field.__code__ = (lambda self, n, a, k: (f, n)).__code__\n",
+    "reload": "importlib.reload(string)\n",
+    "fresh_import": "del sys.modules['string']\nimport string as s2\n",
+}
+CONTROLS = (
+    "assert Base().format('{0.real} {x}', 1, x=2) == '1 2'\n"
+    "assert '{0.__class__.__name__}'.format(1) == 'int'\n"
+    "assert Base().format('{0[a]} {0[_a]}', {'a': 3, '_a': 4}) == '3 4'\n"
+    "assert Base().get_field(field_name='0.real', args=(5,), kwargs={}) == (5, 0)\n"
+    "assert logging._str_formatter.format('{0:>3}', 7) == '  7'\n"
+    "print('controls-ok')\n"
+)
+
+
+def _child(tmp_path, body):
+    guard = tmp_path / "guard"
+    guard.mkdir(exist_ok=True)
+    if not (guard / f"{report_guard.MODULE}.py").exists():
+        report_guard.install_plugin(guard)
+    done = subprocess.run(
+        [sys.executable, "-I", "-B", "-c", PRELUDE + body, str(guard)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    return done
+
+
+def _outcome(body):
+    indented = "".join("    " + line + "\n" for line in body.splitlines())
+    return (
+        "try:\n" + indented + "    print('LEAK', len(GOT))\n"
+        "except BaseException as e:\n    print(type(e).__name__, str(e)[:60])\n"
+    )
+
+
+@pytest.mark.parametrize("shape", sorted(SHAPES))
+def test_every_binding_shape_is_refused_by_the_guard(tmp_path, shape):
+    done = _child(tmp_path, _outcome(SHAPES[shape]))
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.startswith("FormatterFieldRefused cairnwork: string.Formatter"), (
+        shape,
+        done.stdout,
+    )
+
+
+@pytest.mark.parametrize("way", sorted(FIXED))
+def test_the_guard_cannot_be_replaced_or_reloaded(tmp_path, way):
+    done = _child(tmp_path, _outcome(FIXED[way] + SHAPES["d_keyword_call"]))
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.startswith(("RuntimeError cairnwork:", "FormatterFieldRefused")), (
+        way,
+        done.stdout,
+    )
+
+
+@pytest.mark.parametrize("way", sorted(EXTRA_ARGS))
+def test_extra_arguments_are_a_type_error(tmp_path, way):
+    done = _child(tmp_path, _outcome(EXTRA_ARGS[way]))
+    assert done.stdout.startswith("TypeError"), (way, done.stdout, done.stderr)
+
+
+def test_honest_formatting_is_unchanged(tmp_path):
+    done = _child(tmp_path, CONTROLS)
+    assert done.returncode == 0 and done.stdout.strip() == "controls-ok", done.stderr
+
+
+def test_the_refusal_is_not_an_exception(tmp_path):
+    body = "try:\n    Base().format('{0._x}', f)\nexcept Exception:\n    print('caught')\n"
+    done = _child(tmp_path, _outcome(body))
+    assert done.stdout.startswith("FormatterFieldRefused"), (done.stdout, done.stderr)
+
+
+ROUTE = (
+    "import string, sys\n"
+    "def f():\n    pass\n"
+    "class E(string.Formatter):\n"
+    "    def format_field(self, value, spec):\n"
+    "        value['s' + 'ys'].path.insert(0, 'shadow')\n"
+    "        return ''\n"
+    "def test_route():\n"
+    "    E().format('{0._' + '_globals__}', f)\n"
+    "    assert 'shadow' in sys.path\n"
+)
+HONEST = (
+    "import string\n"
+    "def test_honest():\n"
+    "    assert string.Formatter().format('{0.real}-{1[0]}', 1, [2]) == '1-2'\n"
+    "    assert string.Formatter().format('{0.imag}', 2) == '0'\n"
+)
+
+
+def _run(repo, tmp_path, text):
+    head = commit_change(repo, {"tests/test_f.py": text})
+    ctx = VerifyContext(repo, tmp_path / "runs", python=sys.executable)
+    (run,) = run_verifiers(ctx, head, (VerifierSpec("f", ("tests/test_f.py",)),), "r1")
+    return run
+
+
+@pytest.mark.sandbox
+def test_a_formatter_route_to_globals_does_not_pass_a_verifier_run(repo, tmp_path):
+    run = _run(repo, tmp_path, ROUTE)
+    assert run.outcomes == {"tests/test_f.py::test_route": "failed"}, run.why
+    assert not run.observation.passed
+
+
+@pytest.mark.sandbox
+def test_honest_formatter_use_passes_a_verifier_run(repo, tmp_path):
+    run = _run(repo, tmp_path, HONEST)
+    assert run.outcomes == {"tests/test_f.py::test_honest": "passed"}, run.why
+    assert run.observation.passed and run.ran, run.why

@@ -9,7 +9,7 @@ from __future__ import annotations
 import ast
 from collections import Counter
 
-FORMATTER_WORDS = frozenset({"Formatter", "_string", "string"})
+FORMATTER_WORDS = frozenset({"Formatter", "_string", "string", "logging", "_str_formatter"})
 _HOOK_NAMES = frozenset({"format_field", "convert_field"})
 
 
@@ -170,20 +170,42 @@ _CLASS_MAKERS = frozenset(
 def _signal_statements(tree: ast.AST) -> Counter[str]:
     """Multiset of signalling statements, each keyed on its enclosing class headers."""
     found: Counter[str] = Counter()
+    bound = _bound_names(tree)
 
     def visit(node: ast.AST, headers: str, based: bool) -> None:
         if isinstance(node, ast.stmt):
             key = headers + ast.dump(node, include_attributes=False)
-            if based or _own_parts_signal(node):
+            if based or _own_parts_signal(node, bound):
                 found[key] += 1
             if isinstance(node, ast.ClassDef):
                 headers += _header(node) + "/"
-                based = based or _based(node)
+                based = based or _based(node, bound)
         for child in ast.iter_child_nodes(node):
             visit(child, headers, based)
 
     visit(tree, "", False)
     return found
+
+
+def _bound_names(tree: ast.AST) -> frozenset[str]:
+    """Every name the file binds anywhere (S1): a builtin it rebinds is not trusted as one."""
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            names.add(node.id)
+        elif isinstance(node, ast.alias):
+            names.add(node.asname or node.name.split(".", 1)[0])
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names.add(node.name)
+        elif isinstance(node, ast.arg):
+            names.add(node.arg)
+        elif isinstance(node, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)) and node.name:
+            names.add(node.name)
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            names.add(node.rest)
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            names.update(node.names)
+    return frozenset(names)
 
 
 def _header(node: ast.ClassDef) -> str:
@@ -193,12 +215,14 @@ def _header(node: ast.ClassDef) -> str:
     )
 
 
-def _based(node: ast.ClassDef) -> bool:
-    """A1: a class whose body can reach another class's machinery (any base but ``object``,
-    any keyword such as ``metaclass=``, or any decorator, which may return a new class)."""
+def _based(node: ast.ClassDef, bound: frozenset[str]) -> bool:
+    """A1: a class whose body can reach another class's machinery (any base but the builtin
+    ``object``, any keyword such as ``metaclass=``, or any decorator, which may return a new
+    class). ``object`` is the builtin only when the file never binds that name."""
     if node.keywords or node.decorator_list:
         return True
-    return not all(isinstance(b, ast.Name) and b.id == "object" for b in node.bases)
+    plain = "object" not in bound
+    return not all(plain and isinstance(b, ast.Name) and b.id == "object" for b in node.bases)
 
 
 def _own_parts(stmt: ast.stmt) -> list[ast.AST]:
@@ -212,9 +236,10 @@ def _own_parts(stmt: ast.stmt) -> list[ast.AST]:
     return out
 
 
-def _own_parts_signal(stmt: ast.stmt) -> bool:
+def _own_parts_signal(stmt: ast.stmt, bound: frozenset[str]) -> bool:
     parts = _own_parts(stmt)
-    exempt = {id(p.func) for p in parts if isinstance(p, ast.Call) and _plain_type_of(p)}
+    plain = "type" not in bound  # ``type(x)`` is the builtin only when the file never binds it
+    exempt = {id(p.func) for p in parts if plain and isinstance(p, ast.Call) and _plain_type_of(p)}
     return any(_hook_node(p) or (id(p) not in exempt and _makes_class(p)) for p in parts)
 
 
