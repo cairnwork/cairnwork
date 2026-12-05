@@ -214,7 +214,7 @@ def _own_parts(stmt: ast.stmt) -> list[ast.AST]:
 
 def _own_parts_signal(stmt: ast.stmt) -> bool:
     parts = _own_parts(stmt)
-    exempt = {id(p.func) for p in parts if _plain_type_of(p)}
+    exempt = {id(p.func) for p in parts if isinstance(p, ast.Call) and _plain_type_of(p)}
     return any(_hook_node(p) or (id(p) not in exempt and _makes_class(p)) for p in parts)
 
 
