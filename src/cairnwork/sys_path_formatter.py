@@ -147,21 +147,46 @@ def has_formatter_receiver_signal(data: bytes, old: bytes | None = None) -> bool
     prior: set[str] = set()
     if old is not None:
         try:
-            old_tree = ast.parse(old)
-            prior = {
-                ast.dump(node, include_attributes=False)
-                for node in ast.walk(old_tree)
-                if _hook_node(node)
-            }
+            prior = _hook_statements(ast.parse(old))
         except (SyntaxError, ValueError, RecursionError, MemoryError):
             prior = set()
-    for node in ast.walk(tree):
-        if _hook_node(node) and ast.dump(node, include_attributes=False) not in prior:
-            return True
-    return False
+    return bool(_hook_statements(tree) - prior)
+
+
+def _hook_statements(tree: ast.AST) -> set[str]:
+    """Dumps of the whole statements holding a hook node (not only the left-hand side)."""
+    found: set[str] = set()
+
+    def visit(node: ast.AST, stmt: ast.AST | None) -> None:
+        if isinstance(node, ast.stmt):
+            stmt = node
+        if _hook_node(node):
+            found.add(ast.dump(stmt if stmt is not None else node, include_attributes=False))
+        for child in ast.iter_child_nodes(node):
+            visit(child, stmt)
+
+    visit(tree, None)
+    return found
 
 
 def _hook_node(node: ast.AST) -> bool:
+    # Any binding shape without a def: class-body or plain name store, keyword, dict key or
+    # string constant naming a hook (also catches aliased partial, dict(...), computed type()).
+    if isinstance(node, ast.Name) and node.id in _HOOK_NAMES:
+        return isinstance(node.ctx, ast.Store)
+    if isinstance(node, ast.keyword) and node.arg in _HOOK_NAMES:
+        return True
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        if node.value in _HOOK_NAMES:
+            return True
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "type"
+        and len(node.args) == 3
+        and not isinstance(node.args[2], ast.Dict)
+    ):
+        return True
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in _HOOK_NAMES:
         return True
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
