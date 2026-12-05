@@ -58,11 +58,7 @@ from cairnwork.candidate_stdlib_root import refuse_stdlib_named_adds
 from cairnwork.changeset import ChangeSetError, read_change_set
 from cairnwork.git_read_cap import read_git_bytes
 from cairnwork.gitcmd import GitCommandError
-from cairnwork.sys_path_formatter import (
-    has_formatter_receiver_signal,
-    repo_formatter_reference,
-    untraceable_hook_class,
-)
+from cairnwork.sys_path_formatter import has_formatter_receiver_signal
 from cairnwork.sys_path_names import DYNAMIC_ATTRS, DYNAMIC_NAMES
 from cairnwork.sys_path_scan import scan_sys_path_blob
 from cairnwork.workspace import CandidateRejected
@@ -269,12 +265,7 @@ def _blob_signal(
         raise ValueError(f"{commit}:{path} could not be parsed or decoded")
     added = changed[path] == "ADD"
     old = None if added else read_git_bytes(repo, "cat-file", "blob", f"{base}:{path}")
-    if repo_formatter_reference(repo, commit, path, data):
-        return _MACHINERY
-    if has_formatter_receiver_signal(data, old) or untraceable_hook_class(
-        repo, commit, path, data, old
-    ):
-        return _MACHINERY
+    signal = signal or has_formatter_receiver_signal(data, old)  # a plain signal: needs a shadow
     try:
         alias = alias_machinery_changed(old, data)
     except ValueError:
