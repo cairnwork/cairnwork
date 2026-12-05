@@ -72,7 +72,8 @@ def test_case_sensitive_fs_does_not_misrefuse(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _tree(tmp_path)
-    monkeypatch.setattr(os.path, "samefile", lambda a, b: False)  # distinct inodes, as on Linux
+    monkeypatch.setattr(rs, "_case_insensitive", lambda root: False)  # a Linux checkout
+    assert not (tmp_path / "SRC").exists() or _insensitive(tmp_path)
     found = rs.judge(_record(tmp_path, "SRC/helper.py"), {"src/helper.py"}, ["tests/x.py"])
     assert found.refuse == ()
 
@@ -101,6 +102,7 @@ def _raise_oserror(a, b):
 
 def test_samefile_oserror_is_fail_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _tree(tmp_path)
+    monkeypatch.setattr(rs, "_case_insensitive", lambda root: True)
     monkeypatch.setattr(os.path, "samefile", _raise_oserror)
     found = rs.judge(_record(tmp_path, "SRC/helper.py"), {"src/helper.py"}, ["tests/x.py"])
     assert found.refuse == ("src/helper.py",)
@@ -123,3 +125,18 @@ def test_loaded_file_deleted_after_load_is_refused(tmp_path: Path) -> None:
     hidden = {"tests/test_regression.py": "def test_r():\n    pass\n"}
     found = judged(tmp_path / "w", base, {"src/helper.py": "X=2\n"}, hidden)
     assert found.refuse == ("src/helper.py",)
+
+
+def test_missing_mixed_case_path_is_refused_when_fs_is_insensitive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _tree(tmp_path)
+    monkeypatch.setattr(rs, "_case_insensitive", lambda root: True)
+    monkeypatch.setattr(os.path, "samefile", _raise_oserror)  # SRC/helper.py is missing
+    found = rs.judge(_record(tmp_path, "SRC/helper.py"), {"src/helper.py"}, ["tests/x.py"])
+    assert found.refuse == ("src/helper.py",)
+
+
+def test_detector_swaps_case_of_the_root(tmp_path: Path) -> None:
+    assert rs._case_insensitive(str(tmp_path)) is _insensitive(tmp_path)
+    assert rs._case_insensitive(str(tmp_path / "nonexistent-dir")) is False

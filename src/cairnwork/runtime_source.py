@@ -203,6 +203,19 @@ def _closure(seeds, root: str, mods: dict[str, str], imports, skip_std: bool):
     return seen
 
 
+def _case_insensitive(root: str) -> bool:
+    """Whether the checkout's filesystem ignores case: the root and its case-swapped spelling are
+    one inode. Any error other than "no such file" counts as insensitive (refuse, not allow)."""
+    try:
+        a = os.lstat(root)
+        b = os.lstat(root.swapcase())
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino)
+
+
 def judge(record: CollectedRecord | None, changed, seeds) -> Finding:
     """The two checks on one run's record. ``changed``: repository paths the candidate (with the
     test commit) changes; ``seeds``: test files and verifier targets (a directory covers
@@ -212,7 +225,7 @@ def judge(record: CollectedRecord | None, changed, seeds) -> Finding:
     root = record.root
     changed_set = set(changed)
     changed_index: dict[str, list[str]] = {}
-    for path in changed_set:
+    for path in changed_set if _case_insensitive(root) else ():
         changed_index.setdefault(path.casefold(), []).append(path)
 
     def rel(file: str) -> str:
