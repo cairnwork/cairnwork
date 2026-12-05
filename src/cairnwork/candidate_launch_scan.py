@@ -58,62 +58,126 @@ _NO_SPAWN = frozenset(
     + ("AuthenticationError", "BufferTooShort")
 )
 # modules a ``getattr`` / star import / ``import_module`` must not reach by name
-_LAUNCH_MODULES = frozenset({"subprocess", "os", "posix", "nt", "pty", "runpy", "multiprocessing"})
+_LAUNCH_MODULES = frozenset(
+    {"subprocess", "os", "posix", "nt", "pty", "runpy", "multiprocessing", "asyncio"}
+    | {"asyncio.subprocess", "concurrent.futures", "concurrent.futures.process"}
+    | {"_posixsubprocess", "venv", "ensurepip", "pydoc", "compileall", "socketserver"}
+    | {"distutils.spawn", "setuptools._distutils.spawn", "http.server"}
+)
+# modules that may not be taken as a value (``s = subprocess``, ``f(os)``, ``vars(os)``)
+_VALUE_MODULES = _LAUNCH_MODULES - {"pydoc", "compileall", "socketserver", "http.server"}
+# importing any of these is itself a launch capability (foreign-function loaders)
+_CAPABILITY_MODULES = frozenset({"ctypes", "_ctypes", "cffi", "_cffi_backend", "_posixsubprocess"})
+_MODULE_NAMES = frozenset(m for m in _VALUE_MODULES if "." not in m) | _CAPABILITY_MODULES
+_SPAWN_NAMES = frozenset(
+    {"venv.create", "venv.EnvBuilder", "venv.main", "ensurepip.bootstrap", "ensurepip._main"}
+    | {"http.server.CGIHTTPRequestHandler", "pydoc.pipepager", "pydoc.pager", "pydoc.getpager"}
+    | {"pydoc.tempfilepager", "pydoc.ttypager"}
+)
+_SPAWN_PREFIXES = ("socketserver.Forking", "distutils.spawn", "setuptools._distutils.spawn")
+_COMPILE = frozenset({"compileall.compile_dir", "compileall.compile_path"})
+_DUNDER_REACH = frozenset({"__dict__", "__getattribute__", "__getattr__", "__builtins__"})
 # event-loop methods (the loop object cannot be resolved statically)
 _LOOP_METHODS = frozenset({"subprocess_exec", "subprocess_shell"})
 _SAFE_KEYWORDS = frozenset(
     {"check", "capture_output", "text", "cwd", "stdout", "stderr", "stdin", "timeout"}
     | {"encoding", "errors", "universal_newlines", "input", "bufsize", "close_fds"}
 )
-_INTERPRETER = re.compile(r"(?:python|pypy|jython|ipython|py)[\d.]*[a-z]?(?:\.exe)?")
+_INTERPRETER = re.compile(
+    r"(?:(?:python|pypy|jython|ipython)[\d.]*[a-z_-]*|py[\d.]*)(?:\.exe)?", re.IGNORECASE
+)
+_PIECES = re.compile(r"[\s=!:,;|&()\"'`$]+")
 # argv[0] programs that run another command or Python (#2095's shell / env / wrapper list)
 _WRAPPERS = frozenset(
     {"sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "cmd", "cmd.exe", "powershell"}
     | {"pwsh", "env", "xargs", "nohup", "nice", "timeout", "time", "stdbuf", "sudo", "exec"}
     | {"uv", "uvx", "pytest", "py.test", "tox", "nox", "coverage", "pip", "pip3", "pipx"}
-    | {"poetry", "hatch", "pdm", "rye", "conda", "pipenv", "make"}
+    | {"poetry", "hatch", "pdm", "rye", "conda", "pipenv", "make", "arch", "caffeinate", "pyenv"}
+    | {"jupyter", "nbconvert", "ipython", "script"}
 )
+# wrapper words that count anywhere in an argv, not only as the program
+_INNER_WRAPPERS = frozenset(
+    {"sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "env", "xargs", "exec", "sudo"}
+    | {"nohup", "nice", "timeout", "arch", "caffeinate", "pyenv", "uv", "uvx", "pytest", "tox"}
+    | {"nox", "coverage", "-exec", "-execdir", "--execute", "nbconvert"}
+)
+
+
+Names = dict[str, set[str]]
+
+
+class Ctx:
+    """Cross-file view: per-path alias tables and a dotted-suffix index of candidate modules."""
+
+    def __init__(self, files: dict[str, Names] | None = None, index=None) -> None:
+        self.files = files or {}
+        self.index: dict[str, set[str]] = index or {}
+
+    def attr_of(self, marker: str, attr: str) -> set[str]:
+        path = marker[1:]
+        out = set(self.files.get(path, {}).get(attr, ()))
+        out |= {"@" + p for p in self.index.get(f"{dotted(path)}.{attr}", ())}
+        return out
+
+
+def dotted(path: str) -> str:
+    parts = path[:-3].split("/")
+    return ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
 
 
 def has_launcher(tree: ast.AST) -> bool:
     """True when ``tree`` holds one of the launch shapes in the module docstring."""
-    names = _aliases(tree)
-    calls = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
-    bases = {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
-    for node in ast.walk(tree):
+    from cairnwork.candidate_launch_modules import file_names
+
+    return scan_tree(tree, file_names(tree, "", {}), Ctx())
+
+
+def scan_tree(tree: ast.AST, names: Names, ctx: Ctx) -> bool:
+    nodes = list(ast.walk(tree))
+    calls = {id(n.func) for n in nodes if isinstance(n, ast.Call)}
+    bases = {id(n.value) for n in nodes if isinstance(n, ast.Attribute)}
+    exempt = _exempt_values(nodes, names, ctx)
+    for node in nodes:
         if isinstance(node, (ast.Import, ast.ImportFrom)) and _launch_import(node):
             return True
-        if isinstance(node, ast.Call) and _launch_call(node, names):
+        if isinstance(node, ast.Call) and _launch_call(node, names, ctx):
             return True
-        if isinstance(node, (ast.Name, ast.Attribute)) and id(node) not in calls:
-            if _qualified(node, names) in _LAUNCH_FUNCS:
+        if isinstance(node, ast.Subscript) and _modules_lookup(node.value, node.slice, names, ctx):
+            return True
+        if isinstance(node, ast.Attribute) and node.attr in _DUNDER_REACH:
+            if any(q in _VALUE_MODULES for q in _qualified(node.value, names, ctx)):
+                return True  # ``subprocess.__dict__``
+        if not isinstance(node, (ast.Name, ast.Attribute)) or id(node) in bases:
+            continue
+        if isinstance(getattr(node, "ctx", None), (ast.Store, ast.Del)):
+            continue
+        for q in _qualified(node, names, ctx):
+            if id(node) not in calls and (q in _LAUNCH_FUNCS or q in _COMPILE):
                 return True  # a launch function taken as a value
-        if isinstance(node, (ast.Name, ast.Attribute)) and id(node) not in bases:
-            if _process_reach(_qualified(node, names)):
-                return True  # ``mp.Pool``, ``process.mp``, a process module taken as a value
+            if _process_reach(q) or _spawn_reach(q):
+                return True  # ``mp.Pool``, ``venv.create``, a process module as a value
+            if q in _VALUE_MODULES and id(node) not in exempt and id(node) not in calls:
+                return True  # a launcher module as a value: ``s = subprocess``, ``f(os)``
     return False
 
 
-def _aliases(tree: ast.AST) -> dict[str, str]:
-    out: dict[str, str] = {}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for a in node.names:
-                top = a.name.split(".", 1)[0]
-                out[a.asname or top] = a.name if a.asname else top
-        elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
-            for a in node.names:
-                out[a.asname or a.name] = f"{node.module}.{a.name}"
-    return out
-
-
-def _qualified(node: ast.AST, names: dict[str, str]) -> str | None:
+def _qualified(node: ast.AST, names: Names, ctx: Ctx) -> set[str]:
     if isinstance(node, ast.Name):
-        return names.get(node.id)
-    if isinstance(node, ast.Attribute):
-        base = _qualified(node.value, names)
-        return None if base is None else f"{base}.{node.attr}"
-    return None
+        return set(names.get(node.id, ()))
+    if not isinstance(node, ast.Attribute):
+        return set()
+    bases = _qualified(node.value, names, ctx)
+    out: set[str] = set()
+    for base in bases:
+        if base.startswith("@"):
+            out |= ctx.attr_of(base, node.attr)
+        else:
+            out.add(f"{base}.{node.attr}")
+    if bases and node.attr in _MODULE_NAMES:
+        out.add(node.attr)  # ``subprocess.os``, ``os.path.os``: a module imported by a module
+    if not bases:  # ``C.s``, ``self.os``: an attribute named like a launcher alias bound anywhere
+        out |= {q for q in names.get(node.attr, ()) if q in _VALUE_MODULES or q.startswith("@")}
+    return out
 
 
 def _under(name: str | None, modules: tuple[str, ...]) -> bool:
@@ -124,45 +188,106 @@ def _process_reach(name: str | None) -> bool:
     return _under(name, _PROCESS_MODULES) and name not in _NO_SPAWN
 
 
-def _launch_import(node: ast.Import | ast.ImportFrom) -> bool:
-    """``from multiprocessing import Pool`` / ``from subprocess import *``; a plain ``import``
-    binds a name whose uses are judged where they occur."""
-    if isinstance(node, ast.Import) or node.level or not node.module:
+def _spawn_reach(name: str | None) -> bool:
+    return name is not None and (name in _SPAWN_NAMES or name.startswith(_SPAWN_PREFIXES))
+
+
+def _exempt_values(nodes: list[ast.AST], names: Names, ctx: Ctx) -> set[int]:
+    """Module arguments of ``getattr(os, 'getcwd')`` / ``monkeypatch.setattr(os, 'getcwd', f)``
+    where the literal name is not a launch name; the call rule judges the launch names."""
+    out: set[int] = set()
+    for n in nodes:
+        if not (isinstance(n, ast.Call) and len(n.args) >= 2):
+            continue
+        func = n.func
+        label = func.id if isinstance(func, ast.Name) else getattr(func, "attr", "")
+        if label not in {"getattr", "hasattr", "setattr", "delattr", "object"}:
+            continue
+        key = n.args[1]
+        if not (isinstance(key, ast.Constant) and isinstance(key.value, str)):
+            continue
+        if any(
+            f"{q}.{key.value}" in _LAUNCH_FUNCS
+            or _process_reach(f"{q}.{key.value}")
+            or _spawn_reach(f"{q}.{key.value}")
+            for q in _qualified(n.args[0], names, ctx)
+        ):
+            continue
+        out.add(id(n.args[0]))
+    return out
+
+
+def _modules_lookup(base: ast.expr, key: ast.AST, names: Names, ctx: Ctx) -> bool:
+    """``sys.modules['subprocess']``: a launcher module reached by its literal name."""
+    if not any(q == "sys.modules" for q in _qualified(base, names, ctx)):
         return False
+    return isinstance(key, ast.Constant) and _literal_module(key, _MODULES_BY_NAME)
+
+
+_MODULES_BY_NAME = _LAUNCH_MODULES | set(_PROCESS_MODULES) | _CAPABILITY_MODULES
+
+
+def _launch_import(node: ast.Import | ast.ImportFrom) -> bool:
+    """A capability import (``ctypes``), a star import from a launcher module, or a spawning
+    name; a plain ``import os`` binds a name whose uses are judged where they occur."""
+    if isinstance(node, ast.Import):
+        return any(a.name.split(".", 1)[0] in _CAPABILITY_MODULES for a in node.names)
+    if node.level or not node.module:
+        return False
+    if node.module.split(".", 1)[0] in _CAPABILITY_MODULES:
+        return True
     if any(a.name == "*" for a in node.names):
         return node.module in _LAUNCH_MODULES or _under(node.module, _PROCESS_MODULES)
     return any(
-        _process_reach(f"{node.module}.{a.name}") or f"{node.module}.{a.name}" in _LAUNCH_FUNCS
+        _process_reach(f"{node.module}.{a.name}")
+        or _spawn_reach(f"{node.module}.{a.name}")
+        or f"{node.module}.{a.name}" in _LAUNCH_FUNCS
         for a in node.names
     )
 
 
-def _launch_call(call: ast.Call, names: dict[str, str]) -> bool:
+def _launch_call(call: ast.Call, names: Names, ctx: Ctx) -> bool:
     if any(k.arg == "shell" and not _is_false(k.value) for k in call.keywords):
         return True
     func = call.func
     if isinstance(func, ast.Attribute) and func.attr in _LOOP_METHODS:
         return True
-    target = _qualified(func, names)
-    if target in _ALWAYS:
+    targets = _qualified(func, names, ctx)
+    if any(t in _ALWAYS for t in targets):
         return True
-    if target in _ARGV_APIS:
-        return _unsafe_keywords(call) or _unsafe_argv(call, target)
-    by_name = target in {"importlib.import_module", "builtins.__import__"} or (
+    for target in targets:
+        if target in _ARGV_APIS and (_unsafe_keywords(call) or _unsafe_argv(call, target)):
+            return True
+        if target in _COMPILE and _workers(call):
+            return True
+    by_name = any(t in {"importlib.import_module", "builtins.__import__"} for t in targets) or (
         isinstance(func, ast.Name) and func.id == "__import__"
     )
     if by_name and call.args:
-        return _literal_module(call.args[0], _LAUNCH_MODULES | set(_PROCESS_MODULES))
+        return _literal_module(call.args[0], _MODULES_BY_NAME)
     if isinstance(func, ast.Name) and func.id == "getattr" and len(call.args) >= 2:
-        module, name = _qualified(call.args[0], names), call.args[1]
-        if module in _LAUNCH_MODULES:  # ``getattr(subprocess, n)``: a launch reached by name
+        name = call.args[1]
+        for module in _qualified(call.args[0], names, ctx) & _LAUNCH_MODULES:
             if not (isinstance(name, ast.Constant) and isinstance(name.value, str)):
+                return True  # ``getattr(subprocess, n)``: a launch reached by name
+            if f"{module}.{name.value}" in _LAUNCH_FUNCS:
                 return True
-            return f"{module}.{name.value}" in _LAUNCH_FUNCS
     return False
 
 
-def _literal_module(arg: ast.expr, modules: frozenset[str] | set[str]) -> bool:
+def _workers(call: ast.Call) -> bool:
+    """``compileall`` spawns a pool unless ``workers`` is literally 1 (default)."""
+    if len(call.args) >= 9 or any(isinstance(a, ast.Starred) for a in call.args):
+        return True
+    for k in call.keywords:
+        if k.arg is None:
+            return True
+        if k.arg == "workers":
+            return not (isinstance(k.value, ast.Constant) and k.value.value == 1)
+    return False
+
+
+def _literal_module(arg: ast.AST, modules: frozenset[str] | set[str]) -> bool:
     if not (isinstance(arg, ast.Constant) and isinstance(arg.value, str)):
         return False  # a computed import is not a launch shape by itself
     return any(arg.value == m or arg.value.startswith(m + ".") for m in modules)
@@ -193,9 +318,14 @@ def _unsafe_argv(call: ast.Call, target: str) -> bool:
             if not (isinstance(item, ast.Constant) and isinstance(item.value, str)):
                 return True
             words.append(item.value)
-    tokens = [posixpath.basename(t).casefold() for w in words for t in _split(w)]
-    # every token, so ``['git', 'submodule', 'foreach', 'python x.py']`` names Python too
-    return not tokens or tokens[0] in _WRAPPERS or any(_INTERPRETER.fullmatch(t) for t in tokens)
+    tokens = [t for w in words for t in _split(w)]
+    pieces = [posixpath.basename(p).casefold() for t in tokens for p in _PIECES.split(t) if p]
+    first = posixpath.basename(tokens[0]).casefold() if tokens else ""
+    return (
+        not tokens
+        or first in _WRAPPERS
+        or any(_INTERPRETER.fullmatch(p) or p in _INNER_WRAPPERS for p in pieces)
+    )
 
 
 def _split(text: str) -> list[str]:

@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import ast
 import configparser
+import posixpath
 import re
 import tomllib
 from collections.abc import Iterable
 
-from cairnwork.candidate_launch_scan import has_launcher
+from cairnwork.candidate_launch_modules import launcher_in_files
 from cairnwork.candidate_path_write import writes_import_path
 from cairnwork.candidate_shadow import _read_source_blobs, _source_batches
 from cairnwork.git_read_cap import read_git_bytes
@@ -21,7 +22,7 @@ _CONFIGS = frozenset(name for name, _, _ in _CANDIDATES)
 
 def imports_and_launchers(repo, commits: Iterable[str | None]) -> tuple[dict[str, set[str]], bool]:
     """Read imports and process-launch calls from candidate and test trees; unreadable is unsafe."""
-    sources: dict[str, tuple[str, bool]] = {}
+    sources: dict[str, tuple[str, bool, bool]] = {}
     commit_list = list(dict.fromkeys(filter(None, commits)))
     for index, commit in enumerate(commit_list):
         raw = read_git_bytes(repo, "ls-tree", "-r", "-z", commit)
@@ -33,14 +34,18 @@ def imports_and_launchers(repo, commits: Iterable[str | None]) -> tuple[dict[str
                 if name.casefold().endswith(".py"):
                     oid = header.split(b" ")[2].decode("ascii")
                     if not is_test_commit or name not in sources or sources[name][0] != oid:
-                        sources[name] = (oid, is_test_commit)
+                        sources[name] = (oid, is_test_commit, header.startswith(b"120000"))
     imported: dict[str, set[str]] = {}
     launchers = False
-    for batch in _source_batches(repo, list(dict.fromkeys(oid for oid, _ in sources.values()))):
+    trees: dict[str, ast.AST] = {}
+    unique = list(dict.fromkeys(oid for oid, _, _ in sources.values()))
+    for batch in _source_batches(repo, unique):
         for oid, raw in _read_source_blobs(repo, batch).items():
-            for path, (source_oid, is_test) in sources.items():
+            for path, (source_oid, is_test, is_link) in sources.items():
                 if source_oid != oid:
                     continue
+                if is_link and not _link_to_source(path, raw, sources):
+                    launchers = True  # a ``.py`` link to unreadable content is unscanned code
                 try:
                     tree = ast.parse(raw, filename=path)
                     names = set()
@@ -50,12 +55,24 @@ def imports_and_launchers(repo, commits: Iterable[str | None]) -> tuple[dict[str
                         elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
                             names.add(node.module.split(".", 1)[0])
                     imported[path] = {key for name in names for key in _keys(name)}
-                    launchers |= has_launcher(tree)
+                    trees[path] = tree
                     if is_test:
                         launchers |= writes_import_path(raw)
                 except (SyntaxError, ValueError, UnicodeError, MemoryError, RecursionError):
                     return {"*": {"*"}}, True
-    return imported, launchers
+    return imported, launchers or launcher_in_files(trees)
+
+
+def _link_to_source(path: str, target: bytes, sources: dict) -> bool:
+    """A ``.py`` symlink is scanned through its target only when that is another scanned file."""
+    try:
+        text = target.decode("utf-8", "surrogateescape")
+    except UnicodeError:
+        return False
+    if text.startswith("/"):
+        return False
+    resolved = posixpath.normpath(posixpath.join(posixpath.dirname(path), text))
+    return resolved in sources and not resolved.startswith("..")
 
 
 def pytest_unknown_launcher(repo, commit: str, paths: dict[str, str]) -> bool:
@@ -130,4 +147,4 @@ def _ini_pytest_options(text: str) -> list[dict]:
 
 
 def _has_program_launcher(tree: ast.AST) -> bool:
-    return has_launcher(tree)
+    return launcher_in_files({"<source>.py": tree})
