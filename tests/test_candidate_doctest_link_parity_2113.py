@@ -3,101 +3,16 @@
 Differential: a grid of target shapes (chains of 1-3 hops, suffixed and suffix-less names, at the
 root and in a subdirectory) is resolved by main's ``candidate_stdlib_alias._Tree.reach`` under both
 host semantics; when either reports the link (``bad``), ``link_files`` must raise ``ValueError``.
-The oracle is main's own class when this tree has it, otherwise a verbatim copy pinned to main at
-865e295b (the PR branch predates that module).
+The oracle is main's own class (no copy).
 """
 
 import os
 import subprocess
-import unicodedata
 
 import pytest
 
 from cairnwork.candidate_doctest_text import link_files, tree_entries
-
-try:
-    from cairnwork.candidate_stdlib_alias import _Tree
-except ImportError:  # verbatim copy of main 865e295b src/cairnwork/candidate_stdlib_alias.py
-    _NONE = ("none", "")
-    _OUTSIDE = "outside the repository"
-
-    class _Unresolved(Exception):
-        pass
-
-    def _fold(name):
-        return unicodedata.normalize("NFC", name).casefold()
-
-    class _Tree:
-        def __init__(self, entries, targets, folding=True):
-            self.folding = folding
-            self.files, self.links, self.kids = {}, {}, {"": set()}
-            for path, (mode, oid) in entries.items():
-                parts = path.split("/")
-                for depth in range(len(parts)):
-                    self.kids.setdefault("/".join(parts[:depth]), set()).add(parts[depth])
-                if mode == "120000":
-                    self.links[path] = targets[oid]
-                elif mode in ("100644", "100755"):
-                    self.files[path] = oid
-                else:
-                    self.kids.setdefault(path, set())
-            self.folds = {}
-            for directory, kids in self.kids.items():
-                for kid in sorted(kids):
-                    self.folds.setdefault(directory, {}).setdefault(_fold(kid), []).append(kid)
-
-        def reach(self, start, name):
-            try:
-                return self._follow(start.split("/") if start else [], [name])
-            except _Unresolved as exc:
-                return ("bad", exc.args), True
-
-        def _follow(self, out, pending):
-            hops, seen = 0, set()
-            while pending:
-                seg = pending.pop()
-                if seg in ("", "."):
-                    continue
-                if seg == "..":
-                    if not out:
-                        raise _Unresolved("", _OUTSIDE, b"", tuple(pending))
-                    out.pop()
-                    continue
-                parent = "/".join(out)
-                out.append(seg)
-                path = "/".join(out)
-                if hops and self.folding:
-                    same = self.folds.get(parent, {}).get(_fold(seg), [])
-                    if len(same) > 1:
-                        raise _Unresolved(path, "names differ only by case", b"", tuple(pending))
-                    if same and same[0] != seg:
-                        out[-1] = same[0]
-                        path = "/".join(out)
-                if path in self.files:
-                    return (_NONE if pending else ("file", self.files[path])), hops > 0
-                if path in self.kids:
-                    continue
-                if path not in self.links:
-                    return _NONE, hops > 0
-                hops += 1
-                mark = (path, tuple(pending))
-                if mark in seen:
-                    return _NONE, True
-                seen.add(mark)
-                target = self.links[path]
-                out.pop()
-                if target.startswith(b"/"):
-                    raise _Unresolved(path, _OUTSIDE, target, tuple(pending))
-                try:
-                    if not target or b"\0" in target:
-                        raise ValueError
-                    pending.extend(reversed(target.decode("utf-8").split("/")))
-                except ValueError:
-                    raise _Unresolved(path, "not text", target, tuple(pending)) from None
-                if hops > 40:
-                    return _NONE, True
-            return ("dir", "/".join(out)), hops > 0
-
+from cairnwork.candidate_stdlib_alias import _Tree
 
 SHAPES = {
     "empty": b"",
