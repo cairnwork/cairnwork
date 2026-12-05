@@ -40,6 +40,7 @@ class Verdict:
     collected: tuple[str, ...] = ()  # #793: every node id pytest collected, as recorded
     collection_finished: bool = False  # #793: the guard's pytest_collection wrapper returned
     data_refused: tuple[str, ...] = ()  # #850: declared data the data-exec hook refused to run
+    launch_refused: tuple[str, ...] = ()  # #2095: process launches the launch hook refused
     uncollected_exposed: tuple[str, ...] | None = None
 
     @property

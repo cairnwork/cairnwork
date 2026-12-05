@@ -63,6 +63,7 @@ def failure_reason(
         testsfailed=verdict.testsfailed,
         fail_kind=verdict.fail_kind,
         data_refused=verdict.data_refused,
+        launch_refused=verdict.launch_refused,
         hidden_tests=hidden,
         denied_path=denied,
         all_skipped=all_skipped(verdict.collected, verdict.outcomes),

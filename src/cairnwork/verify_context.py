@@ -15,6 +15,7 @@ import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from cairnwork.launch_hook import armed
 from cairnwork.verifier_account import VerifierAccount
 
 
@@ -41,6 +42,10 @@ class VerifyContext:
             task.repo, run_root, attempt_id, account, python, task.base_commit, task.import_paths,
             test_commit=getattr(task, "test_commit", None),
         )  # fmt: skip
+
+    def launch_lock(self, commit: str) -> bool:
+        """#2095: True when a run of ``commit`` must launch no process (launch_hook.armed)."""
+        return armed(self.repo, self.base_commit, commit)
 
     def started(self, attempt_id: str) -> VerifyContext:
         """This context for a new attempt: a fresh hash seed that every run of the attempt (base,
