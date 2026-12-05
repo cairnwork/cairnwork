@@ -1,19 +1,74 @@
 """Fail-closed launcher scan for the stdlib-root gate (#2095).
 
-A tree "launches" when any source spells a way to start a process or run code it cannot see:
-a spawn API, a Python interpreter name, an executor or loader, an import-system hook, the process
-environment (which redirects whatever a library spawns internally), or reflection with a computed
-name. The scan matches names wherever they occur (imports, aliases, attributes, arguments, string
-constants), so aliasing, callables taken as values and literal string resolvers are covered without
-listing call shapes. The one exemption is a direct ``subprocess.<call>`` whose argv is all literals
-naming a plain program that runs no configured or user code (``git`` is not one: hooks, filters
-and config run arbitrary commands)."""
+A tree "launches" unless every source stays inside an allowlist. Two rules, both fail closed:
+
+1. Imports: a module outside ``_SAFE_MODULES`` and not one of the tree's own modules counts
+   (third-party code, unlisted stdlib and wrappers may spawn internally). The hub modules
+   ``os``/``sys``/``importlib``/``logging`` pass only as ``hub.<listed attribute>``: an alias,
+   an unlisted member (``sys.modules``, ``importlib.util``) or the bare module as a value counts.
+2. Words: any source that spells a way to start a process or run code it cannot see counts: a
+   spawn API, an interpreter name, an executor, loader or import hook, the process environment
+   beyond a read, ``eval``/``exec``/``compile``, or reflection with a computed name. Names match
+   wherever they occur (imports, aliases, attributes, arguments, string constants), so aliasing
+   and callables taken as values are covered without listing call shapes.
+
+The one exemption is a direct ``subprocess.<call>`` whose argv is all literals naming a plain
+program that runs no configured or user code (``git`` is not one: hooks, filters and config run
+arbitrary commands)."""
 
 from __future__ import annotations
 
 import ast
 import posixpath
 import re
+from collections.abc import Iterable
+
+# stdlib modules that neither start processes nor load code by name (beyond what rule 2 sees)
+_SAFE_MODULES = frozenset(
+    {"__future__", "abc", "argparse", "array", "ast", "asyncio", "base64", "binascii", "bisect"}
+    | {"bz2", "calendar", "cmath", "codecs", "collections", "collections.abc", "concurrent"}
+    | {"concurrent.futures", "contextlib", "contextvars", "copy", "csv", "dataclasses"}
+    | {"datetime", "decimal", "difflib", "enum", "errno", "fnmatch", "fractions", "functools"}
+    | {"gc", "glob", "gzip", "hashlib", "heapq", "hmac", "html", "importlib", "io", "ipaddress"}
+    | {"itertools", "json", "keyword", "logging", "lzma", "math", "numbers", "operator", "os"}
+    | {"os.path", "pathlib", "pprint", "pytest", "queue", "random", "re", "reprlib", "secrets"}
+    | {"shutil", "signal", "stat", "statistics", "string", "struct", "subprocess", "sys"}
+    | {"tempfile", "textwrap", "threading", "time", "token", "tokenize", "traceback", "types"}
+    | {"typing", "unicodedata", "urllib.parse", "warnings", "weakref", "zlib"}
+)
+# hub modules and the only attributes a tree may use from them (ALL_CAPS constants also pass)
+_HUB_ATTRS = {
+    "os": frozenset(
+        {"path", "sep", "altsep", "extsep", "linesep", "pathsep", "curdir", "pardir", "devnull"}
+        | {"name", "getcwd", "chdir", "listdir", "scandir", "walk", "makedirs", "mkdir"}
+        | {"remove", "unlink", "removedirs", "rename", "replace", "rmdir", "stat", "lstat"}
+        | {"fstat", "chmod", "utime", "access", "symlink", "readlink", "link", "fspath"}
+        | {"fsencode", "fsdecode", "PathLike", "DirEntry", "getpid", "cpu_count", "urandom"}
+        | {"environ", "environb", "getenv", "open", "close", "read", "write", "fdopen", "pipe"}
+        | {"getuid", "geteuid", "umask", "truncate", "fsync", "isatty", "get_terminal_size"}
+        | {"error", "strerror", "stat_result", "uname", "times"}
+    ),
+    "sys": frozenset(
+        {"argv", "path", "version", "version_info", "platform", "stdout", "stderr", "stdin"}
+        | {"exit", "maxsize", "byteorder", "getrecursionlimit", "setrecursionlimit"}
+        | {"getsizeof", "implementation", "exc_info", "exception", "float_info", "intern"}
+        | {"hexversion", "getdefaultencoding", "getfilesystemencoding", "flags"}
+        | {"stdlib_module_names", "builtin_module_names", "dont_write_bytecode", "getrefcount"}
+    ),
+    "importlib": frozenset({"import_module", "invalidate_caches"}),
+    "logging": frozenset(
+        {"getLogger", "basicConfig", "Logger", "LoggerAdapter", "Handler", "StreamHandler"}
+        | {"FileHandler", "NullHandler", "Formatter", "Filter", "LogRecord", "debug", "info"}
+        | {"warning", "error", "exception", "critical", "log", "disable", "captureWarnings"}
+        | {"getLevelName", "root", "shutdown"}
+    ),
+}
+# literal-name resolvers that import their argument: trusted only for an allowlisted module
+_IMPORTERS = frozenset(
+    {"import_module", "import_string", "locate", "resolve_name", "_importer", "importorskip"}
+)
+# runs source text as code under any spelling (``re.compile`` alone is trusted)
+_CODE_RUNNERS = frozenset({"eval", "exec", "compile", "breakpoint"})
 
 # any word containing one of these reaches process creation
 _SPAWN = ("subprocess", "popen", "spawn", "fork")
@@ -30,7 +85,7 @@ _PARTS = frozenset(
     | {"pipepager", "dictconfig", "fileconfig", "createprocess", "winapi", "testcapi"}
     | {"interpreters", "subinterpreters", "meta_path", "path_hooks", "path_importer_cache"}
     | {"addsitedir", "pth", "sitecustomize", "usercustomize", "discover", "testloader"}
-    | {"load_dynamic", "create_dynamic", "dlopen"}
+    | {"load_dynamic", "create_dynamic", "dlopen", "pytest_plugins"}
     # the process environment: a child or a library's internal spawn reads it
     | {"environ", "environb", "putenv", "unsetenv", "setenv", "delenv"}
 )
@@ -42,14 +97,16 @@ _REFLECT = frozenset(
     | {"__builtins__", "builtins", "__code__", "__reduce__", "__reduce_ex__", "f_globals"}
     | {"f_builtins", "f_locals", "gi_frame", "tb_frame", "getmembers", "codetype"}
     | {"functiontype", "co_code", "co_names", "co_consts", "get_objects", "get_referrers"}
-    | {"get_referents"}
+    | {"get_referents", "__self__", "__loader__", "__spec__", "__annotations__"}
+    | {"get_type_hints", "get_annotations"}
 )
-_BUILTIN_REFLECT = frozenset({"eval", "compile", "vars", "globals", "locals", "dir", "breakpoint"})
+_BUILTIN_REFLECT = frozenset({"vars", "globals", "locals", "dir", "help"})
 # resolvers that are safe only with literal names (the literal is then scanned like any string)
 _LITERAL_ONLY = frozenset(
     {"getattr", "getattr_static", "import_module", "attrgetter", "methodcaller", "locate"}
     | {"get_field", "import_string", "find_class", "resolve", "resolve_name", "ForwardRef"}
-    | {"evaluate_forward_ref", "_evaluate", "_importer"}
+    | {"evaluate_forward_ref", "_evaluate"}
+    | _IMPORTERS
 )
 _SUBPROCESS_CALLS = frozenset({"run", "call", "check_call", "check_output", "Popen"})
 _SAFE_KEYWORDS = frozenset(
@@ -64,8 +121,34 @@ _ENV_READ_METHODS = frozenset({"get", "keys", "items", "values", "copy"})
 _WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
-def has_launcher(tree: ast.AST) -> bool:
-    """True when any unexempted node of ``tree`` spells a launch or code-execution reach."""
+def has_launcher(tree: ast.AST, own: frozenset[str] = frozenset()) -> bool:
+    """True when ``tree`` imports a module outside the allowlist (``own`` names the tree's
+    own top-level modules), reaches a hub module beyond its listed attributes, or any
+    unexempted node spells a launch or code-execution reach."""
+    trusted = _trusted(tree, own)
+    parents = {id(child): node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+    return any(
+        _outside_allowlist(node, own, parents)
+        or (id(node) not in trusted and any(_reaches(w, node, t) for w, t in _words(node)))
+        for node in ast.walk(tree)
+    )
+
+
+def own_modules(paths: Iterable[str]) -> frozenset[str]:
+    """Top-level names the tree's own files define: ``x.py`` or ``x/__init__.py``, at the root
+    or under ``src/``. A namespace directory is not one (an installed package wins over it)."""
+    out: set[str] = set()
+    for path in paths:
+        parts = path.split("/")
+        parts = parts[1:] if parts[0] == "src" else parts
+        if len(parts) == 1 and parts[0].endswith(".py"):
+            out.add(parts[0][:-3])
+        elif len(parts) == 2 and parts[1] == "__init__.py":
+            out.add(parts[0])
+    return frozenset(out)
+
+
+def _trusted(tree: ast.AST, own: frozenset[str]) -> set[int]:
     trusted: set[int] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -79,15 +162,54 @@ def has_launcher(tree: ast.AST) -> bool:
                 for k in node.keywords:
                     if isinstance(k.value, ast.Attribute) and _stream_constant(k.value):
                         trusted.update((id(k.value), id(k.value.value)))
-            elif _literal_resolver(node):
+            elif _literal_resolver(node, own):
                 trusted.add(id(node.func))
+        elif isinstance(node, ast.Attribute) and node.attr == "compile":
+            if isinstance(node.value, ast.Name) and node.value.id == "re":
+                trusted.add(id(node))  # a regular expression, not code
         trusted.update(id(n) for n in _env_reads(node))
-    return any(
-        _reaches(word, node, is_text)
-        for node in ast.walk(tree)
-        if id(node) not in trusted
-        for word, is_text in _words(node)
-    )
+    return trusted
+
+
+def _outside_allowlist(node: ast.AST, own: frozenset[str], parents: dict[int, ast.AST]) -> bool:
+    """An import of an unlisted module, a hub imported under another name or by an unlisted
+    member, or a hub name used other than as ``hub.<listed attribute>``."""
+    if isinstance(node, ast.Import):
+        return any(
+            not _known(a.name, own) or (a.asname is not None and a.name in _HUB_ATTRS)
+            for a in node.names
+        )
+    if isinstance(node, ast.ImportFrom):
+        if any(_hub_name(a.name) for a in node.names):
+            return True  # ``from pathlib import os``: a hub reached sideways
+        if node.level:
+            return False  # an own module, scanned as its own file
+        hub = _HUB_ATTRS.get(node.module or "")
+        return not _known(node.module or "", own) or (
+            hub is not None and any(not _hub_attr(hub, a.name) for a in node.names)
+        )
+    if isinstance(node, ast.Attribute) and _hub_name(node.attr):
+        return True  # ``pathlib.os`` / ``tempfile._os``: a hub reached through another module
+    if isinstance(node, ast.Name) and node.id in _HUB_ATTRS and not isinstance(node.ctx, ast.Store):
+        parent = parents.get(id(node))
+        return not (
+            isinstance(parent, ast.Attribute)
+            and parent.value is node
+            and _hub_attr(_HUB_ATTRS[node.id], parent.attr)
+        )
+    return False
+
+
+def _known(module: str, own: frozenset[str]) -> bool:
+    return module in _SAFE_MODULES or module.split(".", 1)[0] in own
+
+
+def _hub_name(name: str) -> bool:
+    return name.lstrip("_") in _HUB_ATTRS
+
+
+def _hub_attr(allowed: frozenset[str], attr: str) -> bool:
+    return attr in allowed or attr.isupper()  # constants such as os.O_RDONLY
 
 
 def _words(node: ast.AST):
@@ -118,12 +240,14 @@ def _reaches(word: str, node: ast.AST, is_text: bool) -> bool:
         return True
     if is_text:
         return folded == "eval"
+    if word in _CODE_RUNNERS:  # as a name, an attribute (``tcl.eval``) or an imported member
+        return True
     if isinstance(node, ast.Name) and word in _BUILTIN_REFLECT:
         return True
     return word in _LITERAL_ONLY  # trusted literal-name calls were skipped above
 
 
-def _literal_resolver(call: ast.Call) -> bool:
+def _literal_resolver(call: ast.Call, own: frozenset[str]) -> bool:
     func = call.func
     name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
     if name not in _LITERAL_ONLY or any(k.arg is None for k in call.keywords):
@@ -134,7 +258,12 @@ def _literal_resolver(call: ast.Call) -> bool:
         names = list(call.args)
     else:
         names = list(call.args[:1])
-    return all(isinstance(a, ast.Constant) and isinstance(a.value, str) for a in names)
+    if not all(isinstance(a, ast.Constant) and isinstance(a.value, str) for a in names):
+        return False
+    # an importer loads its literal by name: only an allowlisted or own module is known
+    return name not in _IMPORTERS or all(
+        isinstance(a, ast.Constant) and _known(str(a.value).replace(":", "."), own) for a in names
+    )
 
 
 def _exempt_func(call: ast.Call) -> ast.Attribute | None:

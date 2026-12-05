@@ -7,6 +7,7 @@ import ast
 
 import pytest
 
+from cairnwork.candidate_launch_scan import has_launcher, own_modules
 from cairnwork.candidate_stdlib_imports import _has_program_launcher
 from tests.test_candidate_stdlib_root_1829 import BODY, _gate
 
@@ -179,6 +180,65 @@ def test_benign_reflection_and_names_are_not_launchers(source):
     assert not _flag(source)
 
 
+# Family F: the allowlist. Unlisted imports, hub modules beyond their listed attributes and code
+# runners under any spelling count, without naming each library or call.
+@pytest.mark.parametrize(
+    "source",
+    (
+        "import anyio\n",
+        "import tkinter\ntkinter.Tcl().eval(cmd)\n",
+        "import imp\n",
+        "from unittest import mock\n",
+        "import logging.config\n",
+        "import sys\nm = sys.modules\n",
+        "import sys as s\n",
+        "from sys import *\n",
+        "import os\nf(os)\n",
+        "import importlib\nimportlib.util.spec_from_file_location('a', p)\n",
+        "import importlib\nimportlib.import_module('requests')\n",
+        "import pathlib\npathlib.os\n",
+        "from pathlib import os\n",
+        "x = print.__self__\n",
+        "x.eval(code)\n",
+        "import typing\ntyping.get_type_hints(f)\n",
+        "pytest_plugins = ['pkg.plugin']\n",
+        "help(obj)\n",
+    ),
+)
+def test_outside_the_allowlist_is_a_launcher(source):
+    assert _flag(source)
+
+
+@pytest.mark.parametrize(
+    "source",
+    (
+        "import os\nfd = os.open('x', os.O_RDONLY)\n",
+        "import re\nP = re.compile('a+')\n",
+        "import sys\nNEW = sys.version_info >= (3, 11)\n",
+        "import logging\nlog = logging.getLogger(__name__)\n",
+        "from collections.abc import Mapping\nimport json\n",
+    ),
+)
+def test_allowlisted_modules_and_hub_attributes_are_not_launchers(source):
+    assert not _flag(source)
+
+
+def test_own_modules_pass_and_namespace_dirs_do_not():
+    own = own_modules(["src/pkg/__init__.py", "tool.py", "ns/x.py", "tests/helper.py"])
+    assert own == {"pkg", "tool"}
+    for source in (
+        "import pkg.mod\nfrom pkg import x\n",
+        "import importlib\nimportlib.import_module('tool')\n",
+    ):
+        assert not has_launcher(ast.parse(source), own)
+    for source in (
+        "import ns.x\n",
+        "from helper import go\n",
+        "import pkg as p\np.go()\nimport anyio\n",
+    ):
+        assert has_launcher(ast.parse(source), own)
+
+
 # Family E: tampering with the exempt call itself.
 @pytest.mark.parametrize(
     "source",
@@ -264,6 +324,8 @@ BASE = {"pkg/__init__.py": "", "pkg/json.py": "BASE = 0\n"}
             "tests/test_x.py": f"{SP}subprocess.run(['echo', 'x'])\n",
         },
         {"tests/test_x.py": f"{SP}subprocess.run(['git', 'status'])\n"},
+        {"tests/test_x.py": "import anyio\n"},
+        {"tests/test_x.py": "import sys\nsys.modules['json']\n"},
     ),
 )
 def test_modified_package_stdlib_member_is_refused_under_any_launcher(tmp_path, files):
@@ -276,6 +338,7 @@ def test_modified_package_stdlib_member_is_refused_under_any_launcher(tmp_path, 
         {},
         {"tests/test_x.py": f"{SP}subprocess.run(['ls'], check=True)\n"},
         {"tests/test_x.py": "import os\nos.path.join('a', 'b')\n"},
+        {"tests/test_x.py": "import pkg\nimport pytest\n"},
     ),
 )
 def test_modified_package_stdlib_member_passes_without_launcher(tmp_path, files):
