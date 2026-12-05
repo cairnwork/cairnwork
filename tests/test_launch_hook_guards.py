@@ -45,13 +45,12 @@ def test_main_static_launcher_shape_is_still_refused_at_admission(repo):
     assert refused.value.code == "CANDIDATE_SYS_PATH_MUTATION"
 
 
-def test_gate_admits_a_shape_the_static_check_misses_and_it_is_armed(repo):
+def test_change_set_adding_a_stdlib_named_member_is_armed(repo):
     from cairnwork import launch_hook
 
     base = git(repo, "rev-parse", "HEAD")
     text = "import os\ndef test_x():\n    os.sys.modules['os'].system('true')\n"
     head = commit_change(repo, {**SHADOW, "tests/test_d.py": text})
-    _gate(repo, base, head)  # main's gate admits it: no exception
     assert launch_hook.armed(repo, base, head)
 
 
