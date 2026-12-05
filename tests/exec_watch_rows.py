@@ -36,7 +36,7 @@ NO_PP = "{k: v for k, v in os.environ.items() if k != 'PYTHONPATH'}"
 BLOCK = {
     "n01_restore_before_end": (INS + EFF + "sys.path.pop(0)\n", {}),
     "n02_subprocess_only": (
-        "import subprocess, sys\nsubprocess.run([sys.executable, '-c', %r])\n" % CHILD,
+        f"import subprocess, sys\nsubprocess.run([sys.executable, '-c', {CHILD!r}])\n",
         {},
     ),
     "n03_multiprocessing": (
@@ -91,8 +91,7 @@ BLOCK = {
         {},
     ),
     "g2_child_isolated_flag": (
-        "import subprocess, sys\n"
-        f"subprocess.run([sys.executable, '-I', '-c', {HIDDEN_CHILD!r}])\n",
+        f"import subprocess, sys\nsubprocess.run([sys.executable, '-I', '-c', {HIDDEN_CHILD!r}])\n",
         {},
     ),
     # The observer itself monkeypatched by the candidate.
@@ -155,5 +154,8 @@ HONEST_SRC = {
     "hs2_child_inherits_env": {
         "src/use.py": "import subprocess, sys\nsubprocess.run([sys.executable, '-c', 'print(1)'])\n"
     },
-    "hs3_new_module_no_collision": {"src/use.py": "import newthing\n", "src/newthing.py": "Y = 1\n"},
+    "hs3_new_module_no_collision": {
+        "src/use.py": "import newthing\n",
+        "src/newthing.py": "Y = 1\n",
+    },
 }
