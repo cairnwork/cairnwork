@@ -10,6 +10,9 @@ import json
 import os
 import sys
 
+# multiprocessing swaps the child's main module in on purpose; that is not a candidate signal.
+MAINS = ("__main__", "__mp_main__")
+
 
 def _recorder(fd, state):
     write, dumps = os.write, json.dumps
@@ -98,9 +101,9 @@ def _ender(rec, state, prefix, tampered):
                 origin = getattr(module, "__file__", None)
                 if isinstance(origin, str) and origin.startswith(prefix):
                     rec({"k": "mod", "n": name, "f": origin})
-                if getattr(module, "__spec__", 1) is None and name not in ("__main__", "builtins"):
+                if getattr(module, "__spec__", 1) is None and name not in (*MAINS, "builtins"):
                     specless.append(name)
-                if name in start and start[name] is not module:
+                if name in start and start[name] is not module and name not in MAINS:
                     replaced.append(name)
             except Exception:  # noqa: BLE001 - a hostile module object is itself a signal
                 specless.append(name)
