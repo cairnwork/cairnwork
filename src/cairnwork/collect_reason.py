@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import re
+import uuid
 from pathlib import Path
 
 OTHER = "collect-other"
@@ -23,6 +25,8 @@ REASON_WORDS = frozenset({
 _RC = re.compile(r"collect-rc--?[0-9]+")
 _SURVIVORS = "collect-survivors"
 RECORD_NAME = "collect-reasons.jsonl"
+_MAX_FILES = 999_999  # keeps a line short whatever count is passed
+_FLAGS = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW
 
 
 def reason_word(why: str) -> str:
@@ -41,6 +45,14 @@ def record(ctx, why: str, files: int) -> str:
     root = getattr(ctx, "run_root", None)
     if root is not None:
         with contextlib.suppress(Exception):  # a lost record leaves the verdict alone
-            with (Path(root).parent / RECORD_NAME).open("a", encoding="utf-8") as out:
-                out.write(json.dumps({"word": word, "files": int(files)}) + "\n")
+            row = {
+                "word": word,
+                "files": min(int(files), _MAX_FILES),
+                "attempt": uuid.uuid4().hex[:12],
+            }
+            fd = os.open(Path(root).parent / RECORD_NAME, _FLAGS, 0o600)  # never follows a symlink
+            try:
+                os.write(fd, (json.dumps(row) + "\n").encode())
+            finally:
+                os.close(fd)
     return word
