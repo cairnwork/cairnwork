@@ -52,6 +52,10 @@ worker. In the **real** Issue flow (below) the worker fixes the bug against **de
 never sees** (only with `test_source: "bundle"`; the default `auto` makes no such claim) — the
 governance Cairnwork adds — and only a Core VERIFIED verdict marks the task done. The demo shows that verification machinery, not the test-hiding, which the real flow adds.
 
+For a step-by-step run you can reproduce from this repository alone (fixed version, example
+target, signed receipt, offline check, known limits), see
+[QUICKSTART-SELF-SERVICE.md](QUICKSTART-SELF-SERVICE.md).
+
 ## 3. Point it at a real repository
 
 Create a state directory (one per target repository) and run the Issue intake:
