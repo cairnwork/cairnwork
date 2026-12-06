@@ -10,8 +10,10 @@ a verified fix in a couple of minutes.
 The main path is one command — no `curl | sh`:
 
 ```sh
-uv tool install --from git+https://github.com/cairnwork/cairnwork.git cairnwork
+uv tool install --from git+https://github.com/cairnwork/cairnwork.git@e9694bf700ebd0423b87cc1112148798870bfc3f cairnwork
 ```
+
+This pins a tested commit (there is no formal release). For the full self-service walkthrough see [QUICKSTART-SELF-SERVICE.md](QUICKSTART-SELF-SERVICE.md).
 
 That puts `cairnwork`, `cairnwork-route`, `cairnwork-issues` and `cairnwork-verify` on your
 `PATH`. ([uv](https://docs.astral.sh/uv/) is a single static binary; install it first if you do

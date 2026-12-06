@@ -32,6 +32,9 @@ offline check of that receipt, using only this public repository. It complements
    (`export PATH=/opt/homebrew/bin:$PATH`). If you see `requires Git supporting global
    --no-lazy-fetch`, your Git is too old; `import-tests` reports it as `INTERNAL` and `run` as
    `BAD_IMPORT_PATH`, which looks like a path problem but is not.
+   On macOS, `uv`, the newer Git and `python3.14` are often not on the default PATH. Run
+   `export PATH=/opt/homebrew/bin:$PATH` (again in every new terminal), then check that
+   `git --version` (2.44 or newer), `uv --version` and `python3.14 --version` all print a version.
 2. **[uv](https://docs.astral.sh/uv/)** and **Python 3.14** (the version the lockfile targets).
    Python 3.11 to 3.13 satisfy `requires-python` and one passing case was checked on them; use
    the same `--python` value in step 1.
@@ -62,9 +65,13 @@ files and commits; it executes no candidate code.
 
 ```sh
 W=$PWD
-curl -fsSLO https://raw.githubusercontent.com/cairnwork/cairnwork/main/docs/examples/build_target.sh
-sh build_target.sh "$W/tgt"   # not in the pinned commit above; taken from main
+git -C cw fetch -q origin main
+git -C cw show origin/main:docs/examples/build_target.sh > build_target.sh
+sh build_target.sh "$W/tgt"
 ```
+
+The script is not in the pinned commit `e9694bf7`, so it is taken from `main` in your own clone
+(available once this page is merged).
 
 Use these outputs:
 
@@ -86,6 +93,10 @@ git -C repo cat-file -t <test sha>      # must FAIL (exit 128); if it prints "co
 ```
 
 ## 3. Verify a candidate
+
+Run sections 3 to 5 in the same shell, in order; in a new shell set the variables again.
+`W` is set in section 2; `C`, `BASE` and `CAND` in section 3; `S`, `R`, `KEYID`, `TASK` and `ATT`
+in section 4; `RCW` and `TC` in section 5 (and `PATH` as in section 0).
 
 ```sh
 export PATH=/opt/homebrew/bin:$PATH; C=G1
