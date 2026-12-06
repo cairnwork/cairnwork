@@ -35,6 +35,8 @@ cairnwork demo        # 五分鐘示範：隔離 clone、範圍檢查、驗證�
 
 目前沒有正式 release；自助試用請照 [docs/QUICKSTART-SELF-SERVICE.md](docs/QUICKSTART-SELF-SERVICE.md) 釘版本 `e9694bf7`。
 
+不釘版本、裝 main 最新版（內容會隨 main 變動）：`uv tool install --from git+https://github.com/cairnwork/cairnwork.git cairnwork`。
+
 完整安裝、`cairnwork init` 接真實 repo、平台註記見 [docs/QUICKSTART.md](docs/QUICKSTART.md)。
 
 ## 狀態
