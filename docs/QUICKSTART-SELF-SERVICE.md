@@ -17,6 +17,11 @@ offline check of that receipt, using only this public repository. It complements
   this page.** They need the dedicated verifier account and a declared black-box check, which
   this walkthrough does not set up. Asking for them without that setup is refused
   (`UNPROTECTED`, below).
+- **Status: experimental self-help material, not a product recommendation.** A retrospective on 116
+  candidates found Cairnwork blocked 32 of 54 bad patches and also 33 of 62 good ones, and attaching
+  receipts did not improve reviewer accuracy (80.0% to 78.3%). Cairnwork has not been shown to catch
+  any false completion that protected GitHub Actions with an independent pytest misses, and it is not
+  a replacement for them. Do not use its result as a release or merge decision.
 - **When a run FAILS you cannot see why** from Cairnwork's output (no failing test names, no
   traceback, no missing-package name). Run the same tests yourself in a clean environment.
 - **Patches that change dependencies are not supported.** A candidate that imports a package the

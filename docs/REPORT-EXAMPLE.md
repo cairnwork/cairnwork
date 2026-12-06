@@ -1,5 +1,11 @@
 # Verification report example (case G1, same_process_only)
 
+> **Status: experimental self-help material, not a product recommendation.** A retrospective on 116
+> candidates found Cairnwork blocked 32 of 54 bad patches and also 33 of 62 good ones, and attaching
+> receipts did not improve reviewer accuracy (80.0% to 78.3%). Cairnwork has not been shown to catch
+> any false completion that protected GitHub Actions with an independent pytest misses, and it is not
+> a replacement for them. Do not use its result as a release or merge decision.
+
 A report built from `run.json` and `cairnwork-attest verify --json`. Values in angle brackets
 come from your own run.
 
