@@ -62,7 +62,8 @@ files and commits; it executes no candidate code.
 
 ```sh
 W=$PWD
-sh cw/docs/examples/build_target.sh "$W/tgt"
+curl -fsSLO https://raw.githubusercontent.com/cairnwork/cairnwork/main/docs/examples/build_target.sh
+sh build_target.sh "$W/tgt"   # not in the pinned commit above; taken from main
 ```
 
 Use these outputs:
