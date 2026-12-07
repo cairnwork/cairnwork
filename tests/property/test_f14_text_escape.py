@@ -5,15 +5,39 @@
 """
 # ruff: noqa: E501  (來源 commit 清單與長斷言說明)
 
+import importlib
 import os
 import unicodedata
+from typing import Any
 
+import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from cairnwork.refusal_types import CandidateRejected, TaskRejected
-from cairnwork.tamper_scan import Finding
-from cairnwork.textclean import log_safe, shown
+
+def _need(module: str, attr: str | None = None) -> Any:
+    """Import ``module`` (or its ``attr``); only a target absent from this revision may be skipped.
+
+    Any other ImportError (a real import regression, even inside an existing module) propagates.
+    Strict by default: an absent target fails, so CI cannot go green by skipping. Only
+    PROP_PARENT_MODE=1 (the gate replaying an old parent commit) turns "absent" into a skip.
+    Looked up inside each test, so a symbol missing on a parent only disables the tests using it.
+    """
+    absent = f"{module}{'.' + attr if attr else ''} not present in this revision"
+    try:
+        loaded = importlib.import_module(module)
+    except ModuleNotFoundError as exc:
+        if not exc.name or not (module == exc.name or module.startswith(exc.name + ".")):
+            raise
+    else:
+        if attr is None:
+            return loaded
+        if hasattr(loaded, attr):
+            return getattr(loaded, attr)
+    if os.environ.get("PROP_PARENT_MODE") == "1":
+        pytest.skip(absent)
+    pytest.fail(absent + " (set PROP_PARENT_MODE=1 only to replay an old parent)")
+
 
 # Independent oracle: listed by hand from the Unicode categories, not by cairnwork.textclean.
 _LINE_BREAKS = frozenset("\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029")
@@ -84,6 +108,7 @@ def ci_commands(draw):
 @PROP_SETTINGS
 @given(st.text(), hidden_chars(), st.text())
 def test_shown_never_emits_hidden_input_raw(prefix, hidden, suffix):
+    shown = _need("cairnwork.textclean", "shown")
     output = shown(prefix + hidden + suffix)
     assert_visible_text_preserved(prefix + hidden + suffix, output)
     assert hidden not in output
@@ -93,8 +118,10 @@ def test_shown_never_emits_hidden_input_raw(prefix, hidden, suffix):
 @PROP_SETTINGS
 @given(st.text(), hidden_chars())
 def test_typed_refusal_details_are_log_safe(prefix, hidden):
+    task_rejected = _need("cairnwork.refusal_types", "TaskRejected")
+    candidate_rejected = _need("cairnwork.refusal_types", "CandidateRejected")
     detail = prefix + hidden
-    for error in (TaskRejected("TASK", detail), CandidateRejected("CANDIDATE", detail)):
+    for error in (task_rejected("TASK", detail), candidate_rejected("CANDIDATE", detail)):
         assert_visible_text_preserved(detail, str(error))
         assert hidden not in str(error)
         assert not any(raw_hidden(char) for char in str(error))
@@ -103,7 +130,8 @@ def test_typed_refusal_details_are_log_safe(prefix, hidden):
 @PROP_SETTINGS
 @given(st.text(), hidden_chars(), st.integers(min_value=0, max_value=10000))
 def test_finding_string_escapes_hidden_paths(path_prefix, hidden, line):
-    finding = str(Finding(path_prefix + hidden, line, "rule"))
+    finding_cls = _need("cairnwork.tamper_scan", "Finding")
+    finding = str(finding_cls(path_prefix + hidden, line, "rule"))
     assert_visible_text_preserved(path_prefix + hidden, finding)
     assert hidden not in finding
     assert not any(raw_hidden(char) for char in finding)
@@ -113,6 +141,7 @@ def test_finding_string_escapes_hidden_paths(path_prefix, hidden, line):
 @given(st.text(alphabet=st.characters(blacklist_categories=("Cs",))), ci_commands(), st.text())
 def test_log_safe_breaks_ci_command_markers_wherever_they_sit(prefix, marker, suffix):
     """``::`` and ``##[`` never survive in refusal text a CI log prints, at any position."""
+    log_safe = _need("cairnwork.textclean", "log_safe")
     output = log_safe(prefix + marker + suffix)
     assert_visible_text_preserved(prefix + marker + suffix, output)
     assert "::" not in output
@@ -124,6 +153,7 @@ def test_log_safe_breaks_ci_command_markers_wherever_they_sit(prefix, marker, su
 @given(ci_commands(), hidden_chars())
 def test_a_hidden_char_cannot_smuggle_a_command_to_a_line_start(marker, hidden):
     """A newline-like char before a marker is escaped, so no output line starts a command."""
+    log_safe = _need("cairnwork.textclean", "log_safe")
     output = log_safe(f"head{hidden}{marker}")
     assert_visible_text_preserved(f"head{hidden}{marker}", output)
     assert not any(raw_hidden(char) for char in output)
