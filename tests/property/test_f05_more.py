@@ -291,7 +291,9 @@ def test_identifier_characters_never_blind_the_lexical_views(char, stem) -> None
     if old is None or sys.version_info[:2] == (3, 11):
         assert file_views(source.encode()) is not None
         return
-    package_root = str(Path(sys.modules["cairnwork"].__file__).resolve().parent.parent)
+    cairnwork_file = sys.modules["cairnwork"].__file__
+    assert cairnwork_file is not None
+    package_root = str(Path(cairnwork_file).resolve().parent.parent)
     done = subprocess.run(
         [old, "-c", _PROBE_311, package_root, source],
         capture_output=True,

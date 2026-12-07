@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 from hypothesis import given, settings
@@ -43,7 +44,7 @@ def _run(code: int) -> tuple[tuple, list]:
             mock.patch.object(confined, "_kill_group", kill),
             mock.patch.object(confined, "_sweep_survivors", lambda *_args: 0),
         ):
-            extra = (
+            extra: dict[str, Any] = (
                 {"scope_roots": (tmp,)}
                 if "scope_roots" in inspect.signature(confined.execute).parameters
                 else {}
