@@ -36,7 +36,7 @@ import os
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, TypeVar
 from unittest import mock
 
 import pytest
@@ -62,7 +62,10 @@ def _symbol(module: Any, name: str) -> Any:
         raise
 
 
-def _raised(call: Any, expected: type[BaseException]) -> BaseException:
+_E = TypeVar("_E", bound=BaseException)
+
+
+def _raised(call: Any, expected: type[_E]) -> _E:
     """The ``expected`` refusal ``call`` raises; any other outcome is an assertion failure (so a
     parent that lets a raw OSError/ValueError escape, or returns, is red by assertion)."""
     try:
