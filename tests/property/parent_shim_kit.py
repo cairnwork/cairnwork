@@ -35,9 +35,7 @@ def new_repo(path: Path) -> Path:
     return path
 
 
-def commit(
-    repo: Path, files: Mapping[str, str], links: Mapping[str, str] | None = None
-) -> str:
+def commit(repo: Path, files: Mapping[str, str], links: Mapping[str, str] | None = None) -> str:
     """Write ``files`` (and symlinks ``links``: path -> target), commit, return the commit id."""
     for name, text in files.items():
         (repo / name).parent.mkdir(parents=True, exist_ok=True)
@@ -57,19 +55,14 @@ def call_named(fn: Callable[..., Any], **avail: Any) -> Any:
     for name, param in inspect.signature(fn).parameters.items():
         if name in avail:
             kwargs[name] = avail[name]
-        elif (
-            param.default is inspect.Parameter.empty
-            and param.kind is param.POSITIONAL_OR_KEYWORD
-        ):
-            raise TypeError(
-                f"shim cannot supply {name!r} to {getattr(fn, '__name__', fn)}"
-            )
+        elif param.default is inspect.Parameter.empty and param.kind is param.POSITIONAL_OR_KEYWORD:
+            raise TypeError(f"shim cannot supply {name!r} to {getattr(fn, '__name__', fn)}")
     return fn(**kwargs)
 
 
 def run_record(log_path: str = "", **over: Any) -> SimpleNamespace:
     """A VerifierRun stand-in carrying every field the p2p probe reads, over clean defaults."""
-    base: dict[str, Any] = dict(  # noqa: C408 
+    base: dict[str, Any] = dict(  # noqa: C408
         forged=False, timed_out=False, survivors=0, mutated=(), report_too_big=False,
         log_too_big=False, recorded=True, collection_finished=True, outcomes={}, collect_errors=(),
         collect_skipped=(), teardown_errors=(), returncode=0, collected=(), log_path=log_path,

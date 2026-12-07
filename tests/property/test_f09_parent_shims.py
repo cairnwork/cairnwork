@@ -1,7 +1,8 @@
 """F09 parent-shim properties: bug-fix commits that earlier rounds marked UNPORTABLE.
 
-Each property is written against entries the bug-fix commit's *parent* already had (check_roots_on_base,
-test_paths, hidden_tests, DeferredStore.import_bundle) and is RED on C^ by assertion, green on main.
+Each property is written against entries the bug-fix commit's *parent* already had
+(check_roots_on_base, test_paths, hidden_tests, DeferredStore.import_bundle)
+and is RED on C^ by assertion, green on main.
 The one adaptation is a signature shim: hidden_tests gained a ``local`` argument in 18db7758d2.
 
   8c355aec9a  case-variant parent of a symlinked test root is refused (found spelling is descended)
@@ -26,17 +27,15 @@ from importlib import import_module
 from pathlib import Path
 
 import pytest
+from hypothesis import assume, given, settings
+from hypothesis import strategies as st
+from parent_shim_kit import commit, git, new_repo
+
 from cairnwork.deferred_store import DeferredStore
 from cairnwork.deferred_tests import TestCommitRejected, check_roots_on_base
 from cairnwork.deferred_tests import test_paths as paths_of_commit
-from hypothesis import assume, given, settings
-from hypothesis import strategies as st
 
-from parent_shim_kit import commit, git, new_repo
-
-PROP = settings(
-    max_examples=int(os.environ.get("PROP_MAX_EXAMPLES", "25")), deadline=None
-)
+PROP = settings(max_examples=int(os.environ.get("PROP_MAX_EXAMPLES", "25")), deadline=None)
 _WORD = st.from_regex(r"[a-z][a-z0-9_]{0,7}", fullmatch=True)
 _FLIPS = st.lists(st.booleans(), min_size=3, max_size=5)
 
@@ -48,9 +47,7 @@ def _paths(repo: Path, base: str, test_commit: str) -> tuple[str, ...]:
 
 
 def _spell(name: str, flips: list[bool]) -> str:
-    return "".join(
-        c.upper() if flips[i % len(flips)] else c for i, c in enumerate(name)
-    )
+    return "".join(c.upper() if flips[i % len(flips)] else c for i, c in enumerate(name))
 
 
 @PROP
@@ -110,9 +107,7 @@ def test_90fdb7df5a_python_test_path_no_target_can_name_is_refused(
 @PROP
 @given(size=st.integers(min_value=400, max_value=560))
 def test_90fdb7df5a_path_over_core_text_limit_is_refused(size: int) -> None:
-    head = (
-        "tests/" + ("d" * 100 + "/") * 3
-    )  # every part a target name: only the length counts
+    head = "tests/" + ("d" * 100 + "/") * 3  # every part a target name: only the length counts
     path = head + "test_" + "x" * (size - len(head) - 8) + ".py"
     assert len(path.encode()) == size
     with tempfile.TemporaryDirectory() as tmp:
@@ -152,9 +147,7 @@ def test_18db7758d2_imported_testcase_the_tree_can_supply_is_hidden(
     source = f"from {prefix}{module} import {name}\n\n\nclass TestA({'TestCase'}):\n    pass\n"
     local = frozenset() if relative else frozenset({top})
     assert _hidden(source, local), "a TestCase the tree can supply may hold tests"
-    if (
-        not relative
-    ):  # a framework's TestCase (top-level name absent from the tree) holds none
+    if not relative:  # a framework's TestCase (top-level name absent from the tree) holds none
         assert not _hidden(source, frozenset({top + "x"}))
 
 
@@ -178,11 +171,7 @@ def test_08bba8f10c_bundle_import_from_a_linked_worktree(stem: str, body: str) -
         store_dir.mkdir(parents=True, mode=0o700)
         store = DeferredStore(store_dir)
         try:
-            got = store.import_bundle(
-                linked, bundle, root / "state" / "verify-used-tests"
-            )
+            got = store.import_bundle(linked, bundle, root / "state" / "verify-used-tests")
         except TestCommitRejected as exc:
-            raise AssertionError(
-                f"a linked worktree must import, got {exc.code}"
-            ) from exc
+            raise AssertionError(f"a linked worktree must import, got {exc.code}") from exc
         assert got == sha and store.has(sha)

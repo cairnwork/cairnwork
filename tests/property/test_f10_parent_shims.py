@@ -30,20 +30,15 @@ from unittest.mock import patch
 import pytest
 from hypothesis import assume, example, given, settings
 from hypothesis import strategies as st
-
 from parent_shim_kit import call_named, commit, new_repo, run_record
 
-PROP = settings(
-    max_examples=int(os.environ.get("PROP_MAX_EXAMPLES", "25")), deadline=None
-)
+PROP = settings(max_examples=int(os.environ.get("PROP_MAX_EXAMPLES", "25")), deadline=None)
 _WORD = st.from_regex(r"[a-z][a-z0-9_]{0,7}", fullmatch=True)
 
 
 def _uncomparable() -> type[Exception]:
     """The base-uncomparable exception; commits before it was named raised another type."""
-    return getattr(
-        import_module("cairnwork.deferred_tests"), "BaseUncomparable", Exception
-    )
+    return getattr(import_module("cairnwork.deferred_tests"), "BaseUncomparable", Exception)
 
 
 def _p2p() -> Any:
@@ -55,9 +50,7 @@ def _base_task(repo: Path, base: str, **extra: Any) -> SimpleNamespace:
 
 
 def _probe(p2p: Any, record: Any, tmp: Path) -> tuple[Any, str]:
-    task = SimpleNamespace(
-        repo=Path("."), base_commit="b", test_commit="", attempt_id="a"
-    )
+    task = SimpleNamespace(repo=Path("."), base_commit="b", test_commit="", attempt_id="a")
     result = SimpleNamespace(attempt_id="a", logs=[])
     ctx = SimpleNamespace(run_root=tmp, python=None, account=None)
     with patch.object(p2p, "run_verifiers", lambda *a, **k: (record,)):
@@ -69,9 +62,7 @@ def _probe(p2p: Any, record: Any, tmp: Path) -> tuple[Any, str]:
 
 @PROP
 @given(word=_WORD.filter(lambda w: w != "test"), stem=_WORD)
-def test_b0a89c0253_base_tests_follow_configured_python_files(
-    word: str, stem: str
-) -> None:
+def test_b0a89c0253_base_tests_follow_configured_python_files(word: str, stem: str) -> None:
     p2p = _p2p()
     with tempfile.TemporaryDirectory() as tmp:
         repo = new_repo(Path(tmp) / "r")
@@ -83,9 +74,7 @@ def test_b0a89c0253_base_tests_follow_configured_python_files(
                 f"tests/test_{stem}.py": "def test_b(): pass\n",
             },
         )
-        assert p2p._base_tests(_base_task(repo, base), frozenset()) == (
-            f"tests/{word}_{stem}.py",
-        )
+        assert p2p._base_tests(_base_task(repo, base), frozenset()) == (f"tests/{word}_{stem}.py",)
 
 
 @PROP
@@ -94,18 +83,14 @@ def test_b0a89c0253_base_tests_follow_configured_python_files(
     unclean=st.sampled_from(["survivors", "mutated"]),
 )
 @example(names=["b", "a"], unclean="survivors")
-def test_eae2b8a1cc_unclean_probe_and_probe_order(
-    names: list[str], unclean: str
-) -> None:
+def test_eae2b8a1cc_unclean_probe_and_probe_order(names: list[str], unclean: str) -> None:
     p2p = _p2p()
     assume(names != sorted(names))
     outcomes = {f"tests/test_{name}.py::test_ok": "passed" for name in names}
     fn = getattr(p2p, "passing_targets", None) or p2p._passing_targets
     found = fn(outcomes)
     targets = found[0] if found and isinstance(found[0], tuple) else found
-    assert tuple(targets) == tuple(
-        f"tests/test_{name}.py" for name in names
-    )  # probe order
+    assert tuple(targets) == tuple(f"tests/test_{name}.py" for name in names)  # probe order
     with tempfile.TemporaryDirectory() as tmp:
         log = Path(tmp) / "run.log"
         log.write_text("probe\n")
@@ -132,9 +117,7 @@ def test_7842746e5c_early_stopped_probe_is_unusable(
     with tempfile.TemporaryDirectory() as tmp:
         log = Path(tmp) / "run.log"
         log.write_text("probe\n")
-        stopped = run_record(
-            str(log), collected=collected, outcomes=ran, collection_finished=done
-        )
+        stopped = run_record(str(log), collected=collected, outcomes=ran, collection_finished=done)
         got, why = _probe(p2p, stopped, Path(tmp))
         assert got is None and why == "base-probe-incomplete"
         whole = run_record(str(log), collected=tuple(ran), outcomes=ran)
@@ -151,9 +134,7 @@ def _untargetable_cases(word: str, shape: str) -> str:
 
 @PROP
 @given(word=_WORD, shape=st.sampled_from(["dotted", "unicode", "hidden"]))
-def test_7842746e5c_and_edf39d9a45_unnameable_base_test_is_refused(
-    word: str, shape: str
-) -> None:
+def test_7842746e5c_and_edf39d9a45_unnameable_base_test_is_refused(word: str, shape: str) -> None:
     p2p = _p2p()
     with tempfile.TemporaryDirectory() as tmp:
         repo = new_repo(Path(tmp) / "r")
@@ -194,9 +175,7 @@ def test_82a3176ce4_module_dir_selecting_nothing_runs_the_whole_base(stem: str) 
         SimpleNamespace(run_root=Path(".")),
     )
     with tempfile.TemporaryDirectory() as tmp:
-        stack = [
-            patch.object(p2p, name, stub, create=True) for name, stub in stubs.items()
-        ]
+        stack = [patch.object(p2p, name, stub, create=True) for name, stub in stubs.items()]
         for patcher in stack:
             patcher.start()
         try:
@@ -212,7 +191,9 @@ def test_82a3176ce4_module_dir_selecting_nothing_runs_the_whole_base(stem: str) 
 
 def _env_task(repo: Path, base: str, with_tests: bool) -> SimpleNamespace:
     return SimpleNamespace(
-        p2p_mode="whole-suite", test_commit="" if not with_tests else "hidden", test_roots=("tests",),
+        p2p_mode="whole-suite",
+        test_commit="" if not with_tests else "hidden",
+        test_roots=("tests",),
         allowed_files=("src/mod.py",), repo=repo, base_commit=base, import_paths=(), p2p_budget=1,
     )  # fmt: skip
 
@@ -267,9 +248,7 @@ def test_1905e35958_verify_without_tests_is_not_blocked_by_env_check(
                         f"no deferred tests: {code} must not hide a failure"
                     ) from exc
         dispatch = _env_task(repo, task.base_commit, with_tests=True)
-        with pytest.raises(
-            _uncomparable()
-        ):  # with deferred tests both are still refused
+        with pytest.raises(_uncomparable()):  # with deferred tests both are still refused
             _env_check(p2p, dispatch, Path(tmp), why, without_tests=False)
 
 
