@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 
@@ -218,6 +218,10 @@ def test_cleanup_reports_an_attempt_cleaned_only_if_its_scratch_is_gone(
 
 
 @settings(max_examples=25, deadline=None)
+@example(own_group=False, group=0)
+@example(own_group=False, group=1)
+@example(own_group=False, group=2)
+@example(own_group=False, group=-1)
 @given(
     own_group=st.booleans(),
     group=st.one_of(st.integers(max_value=1), st.integers(min_value=2, max_value=2**22)),
