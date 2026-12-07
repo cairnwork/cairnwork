@@ -13,6 +13,7 @@ verify_response._parts_problem); nothing from the fix is imported.
 
 from __future__ import annotations
 
+import importlib
 import inspect
 import os
 import subprocess
@@ -182,9 +183,7 @@ def test_unambiguous_base_proves_the_test_is_gone() -> None:
 
 def _attest_helpers() -> Any:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "attest"))
-    import publish_helpers
-
-    return publish_helpers
+    return importlib.import_module("publish_helpers")
 
 
 @contextmanager

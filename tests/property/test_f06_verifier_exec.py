@@ -144,9 +144,11 @@ def _run_with_stub(root: Path, count: int) -> list[Path]:
         if "ctx" in params:
             ctx_module = importlib.import_module("cairnwork.verify_context")
             ctx = ctx_module.VerifyContext(repo, run_root, python=sys.executable, hash_seed="1")
-            verifiers.run_verifiers(ctx, commit, specs, "r1")
+            run_verifiers: Any = verifiers.run_verifiers
+            run_verifiers(ctx, commit, specs, "r1")
         else:
-            verifiers.run_verifiers(repo, commit, specs, run_root, "r1", python=sys.executable)
+            run_verifiers_old: Any = verifiers.run_verifiers
+            run_verifiers_old(repo, commit, specs, run_root, "r1", python=sys.executable)
     return checkouts
 
 
