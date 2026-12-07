@@ -140,6 +140,10 @@ def _statement_predicate(root: Path, mode: str | None, config: str | None) -> di
     repo = root / "repo"
     repo.mkdir()
     _git(repo, "init", "-q", "-b", "main")
+    # setup_cli_fixture commits via tests/conftest.git (plain os.environ): give the repo its own
+    # identity so a runner without global user.name/email (CI) does not exit 128.
+    _git(repo, "config", "user.name", "t")
+    _git(repo, "config", "user.email", "t@e")
     _commit(repo, {"README": "x\n", "src/a.py": "x = 1\n"}, "base")
     state = root / "state"
     candidate = setup_cli_fixture(state, repo)
