@@ -103,7 +103,7 @@ def test_fs020_does_not_cross_into_another_device(mounted):
     strict=True,
     reason="COUNTEREXAMPLE FS-020-dev: a uchg flag on the root of a mounted "
     "foreign device is cleared (run_scrub_unlock.py:152 unlock(name) runs before the "
-    "st_dev check at :153); repro_fs020_dev() below",
+    "st_dev check at :153); repro: repro_fs020_dev() in test_inv2_fs_unlock_f.py",
 )
 def test_fs020_mountpoint_root_is_touched_before_device_check_observation(mounted):
     """D2 repro_fs020_dev: the other device's ROOT entry (the mount point) goes through unlock() before the
