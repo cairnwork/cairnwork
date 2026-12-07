@@ -96,6 +96,7 @@ def test_bwrap_declared_write_mount_wins_over_read_only_root(
     assert _last_mount(argv, "/") == ("--ro-bind", "/")
     assert _last_mount(argv, str(write)) == ("--bind", str(write))
     assert _last_mount(argv, str(read)) != ("--bind", str(read))
+    assert _effective_mount(argv, str(read))[0] in _READ_ONLY_FLAGS
     write_mount = next(
         index
         for index, flag in enumerate(argv[:-2])
@@ -145,6 +146,21 @@ def _last_mount(argv: list[str], target: str) -> tuple[str, str] | None:
         if flag in {"--bind", "--ro-bind"} and argv[index + 2] == target:
             mounts.append((flag, argv[index + 1]))
     return mounts[-1] if mounts else None
+
+
+_BIND_FLAGS = {"--bind", "--ro-bind", "--bind-try", "--ro-bind-try", "--dev-bind"}
+_READ_ONLY_FLAGS = {"--ro-bind", "--ro-bind-try"}
+
+
+def _effective_mount(argv: list[str], target: str) -> tuple[str, str]:
+    """Resolve the final mount covering target: exact or ancestor destination, last wins."""
+    covering = [
+        (flag, argv[index + 2])
+        for index, flag in enumerate(argv[:-2])
+        if flag in _BIND_FLAGS and _is_ancestor(argv[index + 2], target)
+    ]
+    assert covering, f"no mount covers {target}"
+    return covering[-1]
 
 
 def _is_ancestor(root: str, path: str) -> bool:
