@@ -95,8 +95,6 @@ def test_literal_pytest_plugins_bindings_are_extracted_across_ast_forms(shape: s
     _bindings = _need("cairnwork.module_plugins", "_bindings")
     stores = _bindings("tests/test_generated.py", ast.parse(assignment))
     assert len(stores) == 1
-<<<<<<< HEAD
-=======
     (store,) = stores
     targets = store.targets if isinstance(store, ast.Assign) else [store.target]
     assert any(isinstance(t, ast.Name) and t.id == "pytest_plugins" for t in targets), ast.dump(
@@ -108,7 +106,6 @@ def test_literal_pytest_plugins_bindings_are_extracted_across_ast_forms(shape: s
         n.value for n in ast.walk(value) if isinstance(n, ast.Constant) and isinstance(n.value, str)
     )
     assert literal == "plugin_name", ast.dump(store)
->>>>>>> origin/main
 
 
 @PROP_SETTINGS

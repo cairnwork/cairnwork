@@ -1,9 +1,10 @@
-"""F14 — hidden characters never appear raw in refusal or finding text.
+"""F14 - hidden characters never appear raw in refusal or finding text.
 
-通用規則：候選輸入中的控制、格式與換行字元在拒絕訊息和 finding 中必須被跳脫，不能成為原始隱藏字元。
-來源：9c2e8a32a2 PR #1831 / Issue #1813；6ef0828953 PR #1806 / Issue #1804；dcfd748310 PR #1543 / Issue #1516；da81542057 PR #1501 / Issue #1324；5183ce768f PR #1498 / Issues #1328、#1352、#1399；314519ffca PR #1343 / Issues #1257、#1268；1564f5d536 PR #1321 / Issue #1300；81d9f5286c PR #1259 / Issue #1217。
+General rule: control, format and line-break characters in candidate input must be escaped in
+refusal messages and findings, never emitted raw, and escaping must not erase visible text.
+Sources: commits 9c2e8a32a2, 6ef0828953, dcfd748310, da81542057, 5183ce768f, 314519ffca,
+1564f5d536, 81d9f5286c (see FAMILIES.md, family F14).
 """
-# ruff: noqa: E501  (來源 commit 清單與長斷言說明)
 
 import importlib
 import os
@@ -54,14 +55,13 @@ def raw_hidden(char: str) -> bool:
     )
 
 
-# Chars the cleaners legitimately rewrite even though a reader can see them: quotes and backslash
-# (escaped), and the marker characters (broken up by log_safe).
-_REWRITTEN = frozenset("\\'" + ":#[]")
-
-
 def visible_kept(char: str) -> bool:
-    """A char the output must keep verbatim: visible (not C*, Zl, Zp) and not rewritten on purpose."""
-    return not raw_hidden(char) and char not in _REWRITTEN
+    """A char the output must keep: every visible char (not C*, Zl, Zp).
+
+    Only hidden chars are genuinely rewritten. Quotes, backslash and the CI marker chars are
+    escaped or broken up by *adding* chars (backslash, space), so their count never drops.
+    """
+    return not raw_hidden(char)
 
 
 def assert_visible_text_preserved(source: str, output: str) -> None:
@@ -69,6 +69,13 @@ def assert_visible_text_preserved(source: str, output: str) -> None:
     the input (escapes only add chars). Independent of cairnwork.textclean."""
     for char in {c for c in source if visible_kept(c)}:
         assert output.count(char) >= source.count(char), (char, source, output)
+
+
+def assert_clean(source: str, output: str, hidden: str) -> None:
+    """The full oracle for one cleaner call on ``source`` containing ``hidden``."""
+    assert_visible_text_preserved(source, output)
+    assert hidden not in output
+    assert not any(raw_hidden(char) for char in output)
 
 
 _CI_MARKERS = (
@@ -158,3 +165,52 @@ def test_a_hidden_char_cannot_smuggle_a_command_to_a_line_start(marker, hidden):
     assert_visible_text_preserved(f"head{hidden}{marker}", output)
     assert not any(raw_hidden(char) for char in output)
     assert not any(line.lstrip().startswith(("::", "##[")) for line in output.splitlines())
+
+
+def _reference_cleaner(text: str) -> str:
+    """Independent correct cleaner: escape each hidden char, keep everything else."""
+    return "".join(f"\\x{ord(c):x}" if raw_hidden(c) else c for c in text)
+
+
+def _mutant_empty(text: str) -> str:
+    return ""
+
+
+def _mutant_no_rewrite(text: str) -> str:
+    return text
+
+
+def _mutant_over_rewrite(text: str) -> str:
+    return "".join("_" if c.isalnum() else _reference_cleaner(c) for c in text)
+
+
+_MUTANTS = {
+    "return_empty": _mutant_empty,
+    "no_rewrite": _mutant_no_rewrite,
+    "over_rewrite": _mutant_over_rewrite,
+}
+
+
+@PROP_SETTINGS
+@given(st.text(min_size=1), hidden_chars(), st.text())
+def test_oracle_accepts_a_correct_cleaner(prefix, hidden, suffix):
+    source = prefix + hidden + suffix
+    assert_clean(source, _reference_cleaner(source), hidden)
+
+
+@pytest.mark.parametrize("name", sorted(_MUTANTS))
+def test_oracle_rejects_each_mutant_cleaner(name):
+    """Mutation check of the oracle: each broken cleaner must fail it on a fixed input."""
+    source = "abc" + "\u202e" + "d"
+    with pytest.raises(AssertionError):
+        assert_clean(source, _MUTANTS[name](source), "\u202e")
+
+
+@PROP_SETTINGS
+@given(st.text(min_size=1), hidden_chars())
+def test_oracle_rejects_return_empty_whenever_visible_text_exists(prefix, hidden):
+    source = prefix + hidden
+    if not any(visible_kept(c) for c in source):
+        return
+    with pytest.raises(AssertionError):
+        assert_visible_text_preserved(source, "")
