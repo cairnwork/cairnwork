@@ -89,6 +89,12 @@ def test_a_held_lock_is_refused_in_bounded_time_not_waited_on_forever(wait: floa
             waiter.join(2.0)
 
 
+def _skip_only_in_parent(why: str) -> None:
+    if os.environ.get("PROP_PARENT_MODE") == "1":
+        pytest.skip(why)
+    pytest.fail("lock timeout parameter is missing on main: " + why)
+
+
 @settings(max_examples=25, deadline=None)
 @given(st.sampled_from([math.nan, math.inf, -math.inf, -1.0, -0.001, -1e9]))
 def test_an_unusable_lock_timeout_is_rejected_before_entering(bad: float) -> None:
@@ -96,7 +102,7 @@ def test_an_unusable_lock_timeout_is_rejected_before_entering(bad: float) -> Non
     with tempfile.TemporaryDirectory(prefix="f04-lock-") as tmp:
         account = module.VerifierAccount(root=Path(tmp))
         if not _takes_timeout(account):
-            pytest.skip("parent commit has no lock timeout to validate")
+            _skip_only_in_parent("parent commit has no lock timeout to validate")
         with pytest.raises(ValueError):
             with account.exclusive(timeout=bad):
                 pytest.fail("a timeout that is not a finite number >= 0 must not enter")
@@ -110,7 +116,7 @@ def test_the_last_poll_sleep_never_overshoots_the_time_left(wait: float) -> None
         root = Path(tmp)
         account = module.VerifierAccount(root=root)
         if not _takes_timeout(account):
-            pytest.skip("parent commit has no lock timeout")
+            _skip_only_in_parent("parent commit has no lock timeout")
         held = _Held(root)
         sleeps: list[float] = []
         real_sleep = time.sleep

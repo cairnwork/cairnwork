@@ -141,7 +141,9 @@ def test_a_forbidden_supersede_refuses_before_the_worker_is_swept(status: str) -
     takeover = _need("cairnwork.takeover")
     ownership = _need("cairnwork.ownership")
     if "SUPERSEDED" in ownership.TRANSITIONS.get(status, frozenset()):
-        pytest.skip("status can be superseded in this revision")
+        if os.environ.get("PROP_PARENT_MODE") == "1":
+            pytest.skip("status can be superseded in this revision")
+        pytest.fail("a forbidden supersede transition is allowed on main")
     swept: list[bool] = []
     original = takeover.sweep_marked
     takeover.sweep_marked = lambda *a, **k: swept.append(True) or original(*a, **k)
