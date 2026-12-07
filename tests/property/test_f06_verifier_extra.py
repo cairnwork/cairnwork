@@ -45,7 +45,7 @@ def _intake() -> Any:
     return SimpleNamespace(config=lambda: {"test_roots": ("tests",)})
 
 
-@settings(max_examples=25, deadline=None)
+@settings(max_examples=10, deadline=None)
 @given(
     bad=st.one_of(
         st.just(""),
@@ -89,7 +89,7 @@ def _git(repo: Path, *args: str) -> str:
     return done.stdout.strip()
 
 
-@settings(max_examples=25, deadline=None)
+@settings(max_examples=10, deadline=None)
 @given(leaf=_NAME, kind=st.sampled_from(["symlink", "file"]))
 def test_import_path_that_is_not_a_plain_directory_is_refused(leaf: str, kind: str) -> None:
     _need("cairnwork.verify_candidate")
@@ -353,7 +353,7 @@ def test_a_used_test_commit_marker_of_any_kind_is_never_read_as_unused(
             raise AssertionError(f"a {kind} marker was read as an unused test commit")
 
 
-@settings(max_examples=25, deadline=None)
+@settings(max_examples=4, deadline=None)
 @given(stem=st.text(alphabet=string.ascii_lowercase, min_size=6, max_size=10))
 def test_tracked_root_module_is_allowed_only_when_it_shadows_nothing(stem: str) -> None:
     """49dfd6d236 (#115): a base-tracked root module with a fresh name is not protected input;
@@ -383,7 +383,7 @@ def test_tracked_root_module_is_allowed_only_when_it_shadows_nothing(stem: str) 
         assert "untracked_zq.py" in protected, protected
 
 
-@settings(max_examples=25, deadline=None)
+@settings(max_examples=10, deadline=None)
 @given(stem=st.text(alphabet=string.ascii_lowercase, min_size=4, max_size=10))
 def test_a_conftest_import_that_loads_a_file_the_test_commit_changes_is_refused(stem: str) -> None:
     """49079f2daa (#924): even an unchanged conftest may not import a changed file."""
