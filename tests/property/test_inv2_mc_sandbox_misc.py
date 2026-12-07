@@ -37,19 +37,19 @@ def test_nc036_masks_must_hold_for_the_whole_run(tmp_path):
     secret.write_text("s")
     text = f"--tmpfs\n{secret}\n--ro-bind\n/dev/null\n{tmp_path / 'other'}\n--end"
     assert mask_recheck.mask_paths(text) == [str(secret), str(tmp_path / "other")]
-    with mask_recheck.guard(Backend(text), pol(text)):  # unchanged: passes
+    with mask_recheck.guard(Backend(text), pol(text)):  # unchanged: passes  # pyright: ignore[reportArgumentType]
         pass
     with pytest.raises(MaskChanged):  # replaced during the run (new inode)
-        with mask_recheck.guard(Backend(text), pol(text)):
+        with mask_recheck.guard(Backend(text), pol(text)):  # pyright: ignore[reportArgumentType]
             secret.unlink()
             secret.write_text("s2")
     # a rebuilt policy with another mask list
     with pytest.raises(MaskChanged):
-        with mask_recheck.guard(Backend("--tmpfs\n/x\n"), pol(text)):
+        with mask_recheck.guard(Backend("--tmpfs\n/x\n"), pol(text)):  # pyright: ignore[reportArgumentType]
             pass
     # same masks, other policy text: PolicyChanged (a MaskChanged)
     with pytest.raises(PolicyChanged):
-        with mask_recheck.guard(Backend(text + "\n--bind\nx\ny"), pol(text)):
+        with mask_recheck.guard(Backend(text + "\n--bind\nx\ny"), pol(text)):  # pyright: ignore[reportArgumentType]
             pass
     assert issubclass(PolicyChanged, MaskChanged)
 
@@ -57,19 +57,19 @@ def test_nc036_masks_must_hold_for_the_whole_run(tmp_path):
 def test_nc036_recheck_error_and_missing_inputs_fail_closed():
     text = "--tmpfs\n/x\n"
     with pytest.raises(MaskChanged, match="could not be re-checked"):
-        with mask_recheck.guard(Backend(exc=OSError("boom")), pol(text)):
+        with mask_recheck.guard(Backend(exc=OSError("boom")), pol(text)):  # pyright: ignore[reportArgumentType]
             pass
     with pytest.raises(MaskChanged, match="no build inputs"):
-        with mask_recheck.guard(Backend(text), pol(text, inputs=None)):
+        with mask_recheck.guard(Backend(text), pol(text, inputs=None)):  # pyright: ignore[reportArgumentType]
             pass
     with pytest.raises(ZeroDivisionError):  # the run's own error propagates untouched
-        with mask_recheck.guard(Backend(text), pol(text)):
+        with mask_recheck.guard(Backend(text), pol(text)):  # pyright: ignore[reportArgumentType]
             raise ZeroDivisionError
 
     class NotBwrap(Backend):
         name = "seatbelt"
 
-    with mask_recheck.guard(NotBwrap("different"), pol(text, inputs=None)):
+    with mask_recheck.guard(NotBwrap("different"), pol(text, inputs=None)):  # pyright: ignore[reportArgumentType]
         pass  # other backends: a no-op (observation)
 
 
@@ -86,7 +86,7 @@ def task(**kw):
         verifiers=(("v1", ("python3", "-m", "pytest", "-q", "tests/test_x.py")),),
     )
     base.update(kw)
-    return TaskSpec(**base)
+    return TaskSpec(**base)  # pyright: ignore[reportArgumentType]
 
 
 def test_nc058_reserved_ids_are_refused_by_check_task_and_the_predicate(monkeypatch):

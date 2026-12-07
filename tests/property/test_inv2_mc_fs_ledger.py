@@ -72,7 +72,7 @@ class Store:
     def parent(self, *_):
         if self._e:
             raise self._e
-        return self._p[0]
+        return self._p[0]  # pyright: ignore[reportOptionalSubscript]
 
 
 class Gh:
@@ -91,11 +91,11 @@ A, B = "a" * 40, "b" * 40
 def test_nc031_parent_shape_and_on_main(monkeypatch, tmp_path):
     seen = []
     monkeypatch.setattr(issue_runner, "require_on_main", lambda clone, sha, fetch: seen.append(sha))
-    assert issue_runner._test_base(Gh([A]), tmp_path, B, Store(has=False)) == A
-    assert issue_runner._test_base(Gh(), tmp_path, B, Store([A])) == A
+    assert issue_runner._test_base(Gh([A]), tmp_path, B, Store(has=False)) == A  # pyright: ignore[reportArgumentType]
+    assert issue_runner._test_base(Gh(), tmp_path, B, Store([A])) == A  # pyright: ignore[reportArgumentType]
     for parents in ([], [A, B], ["zz"], [A.upper()], [A + "0"]):  # 0, 2 parents, non-oid
         with pytest.raises(IssueRefused) as e:
-            issue_runner._test_base(Gh(parents), tmp_path, B, Store(has=False))
+            issue_runner._test_base(Gh(parents), tmp_path, B, Store(has=False))  # pyright: ignore[reportArgumentType]
         assert e.value.code == "TASK_TEST_COMMIT_SHAPE"
     assert seen == [A, A]  # shape-refused parents never reach the on-main check
 
@@ -104,16 +104,16 @@ def test_nc031_parent_shape_and_on_main(monkeypatch, tmp_path):
 
     monkeypatch.setattr(issue_runner, "require_on_main", not_on_main)
     with pytest.raises(IssueRefused) as e:
-        issue_runner._test_base(Gh([A]), tmp_path, B, Store(has=False))
+        issue_runner._test_base(Gh([A]), tmp_path, B, Store(has=False))  # pyright: ignore[reportArgumentType]
     assert e.value.code == "TASK_TEST_BASE_NOT_ON_MAIN"
     with pytest.raises(IssueRefused) as e:
-        issue_runner._test_base(Gh(exc=RuntimeError("HTTP 404")), tmp_path, B, Store(has=False))
+        issue_runner._test_base(Gh(exc=RuntimeError("HTTP 404")), tmp_path, B, Store(has=False))  # pyright: ignore[reportArgumentType]
     assert e.value.code == "TASK_TEST_COMMIT_UNKNOWN"
     with pytest.raises(RuntimeError, match="boom"):
-        issue_runner._test_base(Gh(exc=RuntimeError("boom")), tmp_path, B, Store(has=False))
+        issue_runner._test_base(Gh(exc=RuntimeError("boom")), tmp_path, B, Store(has=False))  # pyright: ignore[reportArgumentType]
     with pytest.raises(IssueRefused) as e:
         issue_runner._test_base(
-            Gh(),
+            Gh(),  # pyright: ignore[reportArgumentType]
             tmp_path,
             B,
             Store(exc=TestCommitRejected("TEST_STORE_UNSAFE", "x"), required=True),

@@ -1,12 +1,11 @@
 """inv2-mc (part 2): NC-008, closed request schema. Labels live in mc.json."""
 
-
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from cairnwork import intake_request
 
-SET = settings(max_examples=60, deadline=None, suppress_health_check=list(HealthCheck))
+SET = settings(max_examples=60, deadline=None, suppress_health_check=list(HealthCheck))  # pyright: ignore[reportArgumentType]
 GOOD = "a" * 40
 
 

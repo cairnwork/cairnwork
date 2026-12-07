@@ -37,7 +37,7 @@ from cairnwork.workspace import (
 )
 
 SRC = Path(__file__).resolve().parents[2] / "src" / "cairnwork"
-SET = settings(max_examples=60, deadline=None, suppress_health_check=list(HealthCheck))
+SET = settings(max_examples=60, deadline=None, suppress_health_check=list(HealthCheck))  # pyright: ignore[reportArgumentType]
 
 OID_REGEXES = {
     "gitcmd.OID": gitcmd.OID,
@@ -119,7 +119,7 @@ def _task(repo=Path("/nonexistent-cairnwork-inv2"), **kw):
         verifiers=(("v1", ("python3", "-m", "pytest", "-q", "tests/test_x.py")),),
     )
     base.update(kw)
-    return TaskSpec(**base)
+    return TaskSpec(**base)  # pyright: ignore[reportArgumentType]
 
 
 @SET

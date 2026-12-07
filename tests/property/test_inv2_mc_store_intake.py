@@ -138,7 +138,7 @@ def test_nc016_declared_data(message, bad):
 def test_nc018_timeout_oid_and_failure_class(brepo, tmp_path, monkeypatch):
     for bad in (0, -1, None):
         with pytest.raises(ValueError, match="positive"):
-            gitcmd.run_git(brepo, "status", timeout=bad)
+            gitcmd.run_git(brepo, "status", timeout=bad)  # pyright: ignore[reportArgumentType]
     assert gitcmd.OID.fullmatch(gitcmd.hash_blob(brepo, b"abc"))
     with pytest.raises(GitCommandError):
         gitcmd.run_git(brepo, "no-such-subcommand")
