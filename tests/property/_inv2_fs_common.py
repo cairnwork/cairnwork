@@ -16,7 +16,7 @@ PROVE = os.environ.get("INV2_PROVE") == "1"
 
 def _meta(path):
     i = os.lstat(path)
-    return (i.st_mode, i.st_flags, i.st_mtime_ns, i.st_ctime_ns, i.st_uid, i.st_size)
+    return (i.st_mode, i.st_flags, i.st_mtime_ns, i.st_ctime_ns, i.st_uid, i.st_size)  # pyright: ignore[reportAttributeAccessIssue]
 
 
 def snapshot_all(root):
@@ -49,7 +49,7 @@ def make_ext(base):
     (ext / "deep").mkdir(parents=True)
     (ext / "keep").write_bytes(b"secret")
     (ext / "deep" / "k2").write_bytes(b"s2")
-    os.chflags(ext / "keep", stat.UF_IMMUTABLE)  # a follow would clear this flag
+    os.chflags(ext / "keep", stat.UF_IMMUTABLE)  # a follow would clear this flag  # pyright: ignore[reportAttributeAccessIssue]
     os.chmod(ext / "deep", 0o500)
     os.chmod(ext, 0o500)
     return ext
@@ -58,4 +58,4 @@ def make_ext(base):
 def free_ext(ext):
     os.chmod(ext, 0o700)
     os.chmod(ext / "deep", 0o700)
-    os.chflags(ext / "keep", 0)
+    os.chflags(ext / "keep", 0)  # pyright: ignore[reportAttributeAccessIssue]

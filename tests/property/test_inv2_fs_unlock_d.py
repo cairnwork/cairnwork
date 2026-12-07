@@ -60,7 +60,7 @@ def _reset_mount(mnt):
     for d, dirs, files in os.walk(mnt):
         for n in dirs + files:
             try:
-                os.chflags(os.path.join(d, n), 0)
+                os.chflags(os.path.join(d, n), 0)  # pyright: ignore[reportAttributeAccessIssue]
                 os.chmod(os.path.join(d, n), 0o700, follow_symlinks=False)
             except OSError:
                 pass
@@ -80,7 +80,7 @@ def test_fs020_does_not_cross_into_another_device(mounted):
     (top / "sub" / "plain").write_text("p")
     (mnt / "f").write_text("data")
     (mnt / "locked").write_text("L")
-    os.chflags(mnt / "locked", stat.UF_IMMUTABLE)
+    os.chflags(mnt / "locked", stat.UF_IMMUTABLE)  # pyright: ignore[reportAttributeAccessIssue]
     (mnt / "d").mkdir()
     (mnt / "d" / "in").write_text("i")
     os.chmod(mnt / "d", 0o500)
@@ -92,7 +92,7 @@ def test_fs020_does_not_cross_into_another_device(mounted):
         assert b"another device" in r.stderr or b"limit reached" in r.stderr, r.stderr
         after = {k: v for k, v in snapshot_all(mnt).items() if k != str(mnt)}
         assert after == inside, "walker changed something inside the other device"
-        assert os.lstat(mnt / "locked").st_flags & stat.UF_IMMUTABLE
+        assert os.lstat(mnt / "locked").st_flags & stat.UF_IMMUTABLE  # pyright: ignore[reportAttributeAccessIssue]
         assert (top / "sub" / "plain").read_text() == "p"
     finally:
         _reset_mount(mnt)
@@ -110,19 +110,19 @@ def test_fs020_mountpoint_root_is_touched_before_device_check_observation(mounte
     st_dev comparison (script lines 152-154); this records whether a uchg on the volume root is cleared."""
     top, mnt, base = mounted
     try:
-        os.chflags(mnt, stat.UF_IMMUTABLE)
+        os.chflags(mnt, stat.UF_IMMUTABLE)  # pyright: ignore[reportAttributeAccessIssue]
     except OSError as exc:
         pytest.skip(f"cannot set uchg on volume root: {exc}")
     try:
-        before = os.lstat(mnt).st_flags
+        before = os.lstat(mnt).st_flags  # pyright: ignore[reportAttributeAccessIssue]
         r = run_unlock(top)
-        after = os.lstat(mnt).st_flags
+        after = os.lstat(mnt).st_flags  # pyright: ignore[reportAttributeAccessIssue]
         assert r.returncode != 0
         print("MOUNT_ROOT_FLAGS before/after", before, after)
         assert after == before, "walker cleared flags on another device's root"
     finally:
         try:
-            os.chflags(mnt, 0)
+            os.chflags(mnt, 0)  # pyright: ignore[reportAttributeAccessIssue]
         except OSError:
             pass
 
