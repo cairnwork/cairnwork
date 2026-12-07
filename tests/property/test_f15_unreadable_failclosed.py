@@ -90,6 +90,7 @@ def test_runtime_diff_never_lets_a_ref_act_as_a_git_option(base: str) -> None:
     if refusal:
         assert "RUNTIME_RECORD_UNAVAILABLE" in refusal
         return
+    assert seen, "no refusal and no git call: the ref was neither refused nor ever diffed"
     for args in seen:
         revs = args[args.index("-z") + 1 : args.index("--")]  # after cairnwork's own options
         assert revs == (base, "candidate"), args
@@ -122,6 +123,7 @@ def test_runtime_diff_keeps_a_spaced_ref_one_positional_argument(base: str) -> N
     if refusal:
         assert "RUNTIME_RECORD_UNAVAILABLE" in refusal
         return
+    assert seen, "no refusal and no git call: the ref was neither refused nor ever diffed"
     for args in seen:
         revs = args[args.index("-z") + 1 : args.index("--")]  # after cairnwork's own options
         assert revs == (base, "candidate"), args
