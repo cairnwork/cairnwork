@@ -98,7 +98,7 @@ def test_the_body_cap_is_exact_and_framed_by_content_length(size: int, limit: in
 def test_a_malformed_length_or_transfer_coding_is_refused(length: str) -> None:
     mod = _ingress()
     cases = (
-        (_headers(Content_Length=length), {"INGRESS_LENGTH_INVALID", "INGRESS_BODY_TOO_LARGE"}, None),
+        (_headers(Content_Length=length), {"INGRESS_LENGTH_INVALID"}, 400),
         (
             _headers(Content_Length="2", Transfer_Encoding="chunked"),
             {"INGRESS_TRANSFER_ENCODING_UNSUPPORTED"},
@@ -110,8 +110,7 @@ def test_a_malformed_length_or_transfer_coding_is_refused(length: str) -> None:
         with pytest.raises(mod.IngressError) as caught:
             mod.read_body(headers, io.BytesIO(b"ab"))
         assert caught.value.code in codes, caught.value.code
-        if status is not None:
-            assert caught.value.status == status
+        assert caught.value.status == status
 
 
 @given(
