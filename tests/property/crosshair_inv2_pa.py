@@ -31,7 +31,9 @@ def h001(x: int | bytes | None | float | bool) -> None:
 def h002(s: str) -> None:
     assert _ok(s)
     if path_refusal(s) is None:
-        checked = s[: -len(".gitignore")] + "x" if s == ".gitignore" or s.endswith("/.gitignore") else s
+        checked = (
+            s[: -len(".gitignore")] + "x" if s == ".gitignore" or s.endswith("/.gitignore") else s
+        )
         assert SAFE_PATH.fullmatch(checked)
         parts = s.split("/")
         assert all(p != ".." for p in parts)
@@ -91,7 +93,7 @@ def h010(path: str, top: str) -> None:
         assert r is None
     if r is not None:
         assert pp[len(tp) :] == r.split("/")
-        assert all(name_keys.same_name(p, t) for p, t in zip(pp, tp))
+        assert all(name_keys.same_name(p, t) for p, t in zip(pp, tp, strict=False))
 
 
 def h011(ch: str) -> None:
@@ -163,7 +165,8 @@ def h023(raw: str) -> None:
     if fields and fields[-1] == "":
         fields.pop()
     bad = len(fields) % 2 == 1 or any(
-        len(h.lstrip(":").split(" ")) != 5 or h.lstrip(":").split(" ")[4] not in ("A", "M", "D", "T")
+        len(h.lstrip(":").split(" ")) != 5
+        or h.lstrip(":").split(" ")[4] not in ("A", "M", "D", "T")
         for h in fields[0::2]
     )
     try:

@@ -23,7 +23,7 @@ from cairnwork.verdict_record import Verdict
 from cairnwork_protocol import change_manifest_hash
 
 sys.path.insert(0, str(Path(__file__).parent / "models" / "inv2_pa"))
-import z3_models  # noqa: E402
+import z3_models  # noqa: E402  # pyright: ignore[reportMissingImports]
 
 PROVE = os.environ.get("INV2_PROVE") == "1"
 prove_only = pytest.mark.skipif(not PROVE, reason="long proof; INV2_PROVE=1")
@@ -79,7 +79,9 @@ def _upper_mismatches():
     """Code points whose upper() casefolds differently from their own casefold, substituted at
     every position of every protected rule spelling; returns the paths whose protection flips."""
     odd = [chr(cp) for cp in ALL_CP if chr(cp).upper().casefold() != chr(cp).casefold()]
-    bases = [r.rstrip("*") + ("x" if r.endswith("*") else "") for r in protected_paths.PROTECTED_PATHS]
+    bases = [
+        r.rstrip("*") + ("x" if r.endswith("*") else "") for r in protected_paths.PROTECTED_PATHS
+    ]
     bases += [n.replace("*", "x") for n in protected_paths.PROTECTED_NAMES]
     bad = []
     for c in odd:
@@ -127,8 +129,7 @@ def test_pur_007_repro_length():
 
 
 # ---- PUR-008..010 name_keys -------------------------------------------------------------------
-NAME_ALPHA = ["a", "A", "e", "é", "́", "ß", "s", "S", "ı", "I", "i",
-              "K", "k", "ͅ", "ι", "ſ"]
+NAME_ALPHA = ["a", "A", "e", "é", "́", "ß", "s", "S", "ı", "I", "i", "K", "k", "ͅ", "ι", "ſ"]
 
 
 def test_pur_008_009_z3_models():
@@ -151,7 +152,9 @@ def test_pur_008_009_bounded():
     for a, b in itertools.product(words, repeat=2):
         s = name_keys.same_name(a, b)
         assert s == name_keys.same_name(b, a)
-        if a.casefold() == b.casefold() or unicodedata.normalize("NFC", a) == unicodedata.normalize("NFC", b):
+        if a.casefold() == b.casefold() or unicodedata.normalize("NFC", a) == unicodedata.normalize(
+            "NFC", b
+        ):
             assert s, (a, b)
     for a in words:
         assert name_keys.same_name(a, a)
@@ -165,8 +168,8 @@ def test_pur_010_bounded():
         if len(pp) <= len(tp):
             assert r is None
         if r is not None:
-            assert pp[len(tp):] == r.split("/")
-            assert all(name_keys.same_name(p, t) for p, t in zip(pp, tp))
+            assert pp[len(tp) :] == r.split("/")
+            assert all(name_keys.same_name(p, t) for p, t in zip(pp, tp, strict=False))
 
 
 # ---- PUR-011..015 textclean -------------------------------------------------------------------
@@ -210,7 +213,23 @@ def test_pur_014_all_codepoints_roundtrip():
 
 
 def test_pur_014_pairs_bounded():
-    alpha = ["a", "0", "f", "\\", "'", '"', "\n", "\x00", "\x7f", "​", "\ud800", "\U000e0001", "x", "u", "U"]
+    alpha = [
+        "a",
+        "0",
+        "f",
+        "\\",
+        "'",
+        '"',
+        "\n",
+        "\x00",
+        "\x7f",
+        "​",
+        "\ud800",
+        "\U000e0001",
+        "x",
+        "u",
+        "U",
+    ]
     for s in seqs(alpha, 3 if PROVE else 2):
         assert ast.literal_eval(textclean.shown(s)) == s
 
@@ -261,7 +280,9 @@ def test_pur_018_bounded():
         assert seen.setdefault(out, nid) == nid, (nid, seen[out])  # injective for one root
 
 
-@pytest.mark.xfail(strict=True, reason="COUNTEREXAMPLE PUR-019: '//' leaves the tail of an absolute path")
+@pytest.mark.xfail(
+    strict=True, reason="COUNTEREXAMPLE PUR-019: '//' leaves the tail of an absolute path"
+)
 def test_pur_019_repro():
     repro_pur_019()
 
@@ -291,7 +312,9 @@ def _request(c):
     return {
         "change_manifest": m,
         "change_set": {
-            "diff_hash": change_manifest_hash(m), "paths": c.paths, "deleted_paths": c.deleted_paths,
+            "diff_hash": change_manifest_hash(m),
+            "paths": c.paths,
+            "deleted_paths": c.deleted_paths,
             "source_revision": f"git-commit:{c.base_commit}",
             "target_revision": f"git-commit:{c.candidate_commit}",
         },
@@ -315,7 +338,9 @@ def test_pur_020_conformance_and_mutations():
         for key in req["change_set"]:
             for val in ("x", [], None, ["zz"]):
                 mutated = {**req, "change_set": {**req["change_set"], key: val}}
-                assert receipt_binding.request_matches(mutated, c) == (req["change_set"][key] == val)
+                assert receipt_binding.request_matches(mutated, c) == (
+                    req["change_set"][key] == val
+                )
         assert not receipt_binding.request_matches({**req, "change_manifest": {}}, c)
         for other in ENTRY_SETS:  # the change itself differs
             c2 = _cs([_entry(*e) for e in other])
