@@ -261,10 +261,7 @@ def _is_ancestor(root: str, path: str) -> bool:
 
 def _bind_argv(flag: str, dest: str, read: str) -> list[str]:
     """Read-only root, read root bound read-only, then flag mounted at dest."""
-    count, dest_index, _kind = _BIND_OPTIONS[flag]
-    args = ["/src"] * count
-    args[dest_index] = dest
-    return ["--ro-bind", "/", "/", "--ro-bind", read, read, flag, *args, "--", "true"]
+    return _with_mount(["--ro-bind", "/", "/", "--ro-bind", read, read, "--", "true"], flag, dest)
 
 
 def _is_ro(argv: list[str], target: str) -> bool:
