@@ -1,0 +1,84 @@
+"""F05 — 綁定／回執／tamper 掃描涵蓋 PRIORITY。
+
+通用規則：語意等價的不同寫法（別名、with/loop/unpack、pytest_plugins 綁定）都被同一掃描規則抓到；回執只認綁定欄位完整一致者。
+來源：9cfc9ffd22 (#1693, #587, #1682); 4ed32fcff6 (#1676, #587); d34b6a20a2 (#1640, #1039); 9e84b3fe1f (#1599, #449); fa9ccab227 (#1590, #612)。
+"""
+
+from __future__ import annotations
+
+import ast
+
+from hypothesis import given, strategies as st
+
+import importlib
+
+import pytest
+
+
+def _need(module: str, attr: str):
+    """Old commits lack newer modules: skip (reported as unavailable) instead of a collection error."""
+    try:
+        return getattr(importlib.import_module(module), attr)
+    except (ImportError, AttributeError):
+        pytest.skip(f"{module}.{attr} not present in this revision")
+
+
+@st.composite
+def _pytest_patch_spellings(draw):
+    alias = draw(st.from_regex(r"[a-z][a-z0-9]{0,7}", fullmatch=True))
+    form = draw(st.sampled_from(("direct", "pytest_alias", "class_alias", "with", "loop", "unpack")))
+    if form == "direct":
+        return "import pytest\npytest.TestReport.runtest = None"
+    if form == "pytest_alias":
+        return f"import pytest as {alias}\n{alias}.TestReport.runtest = None"
+    if form == "class_alias":
+        return f"from pytest import TestReport as {alias}\n{alias}.runtest = None"
+    if form == "with":
+        return "import pytest\nwith manager as pytest.TestReport.runtest: pass"
+    if form == "loop":
+        return "import pytest\nfor pytest.TestReport.runtest in values: pass"
+    return "import pytest\npytest.TestReport.runtest, other = values"
+
+
+@given(_pytest_patch_spellings())
+def test_semantically_equivalent_pytest_mutations_are_scanned(source: str) -> None:
+    rows = [(number, line) for number, line in enumerate(source.splitlines(), 1)]
+    scan_added_lines = _need("cairnwork.tamper_scan", "scan_added_lines")
+    findings = scan_added_lines("tests/test_generated.py", rows)
+    assert "pytest_public_patch" in {finding.rule for finding in findings}
+
+
+@given(st.text(alphabet="abcdefghijklmnopqrstuvwxyz", min_size=1, max_size=8))
+def test_pytest_class_alias_normalizes_to_the_same_target(alias: str) -> None:
+    canonical_pytest = _need("cairnwork.tamper_scan_pytest", "canonical_pytest")
+    text = f"{alias}.runtest = None"
+    normalized = canonical_pytest(text, {"pytest": set(), "TestReport": {alias}})
+    assert normalized == "pytest.TestReport.runtest = None"
+
+
+@given(st.sampled_from(("list", "tuple", "concatenated")))
+def test_literal_pytest_plugins_bindings_are_extracted_across_ast_forms(shape: str) -> None:
+    assignment = {
+        "list": "pytest_plugins = ['plugin_name']",
+        "tuple": "pytest_plugins: tuple = ('plugin_name',)",
+        "concatenated": "pytest_plugins = ('plugin_' + 'name',)",
+    }[shape]
+    _bindings = _need("cairnwork.module_plugins", "_bindings")
+    stores = _bindings("tests/test_generated.py", ast.parse(assignment))
+    assert len(stores) == 1
+
+
+@given(st.sampled_from(("pytest", "pytest-0", "core")))
+def test_duplicate_required_receipt_observations_are_rejected(verifier_id: str) -> None:
+    request = {
+        "evidence_bundle": {
+            "observations": [
+                {"verifier_id": verifier_id, "status": "PASS"},
+                {"verifier_id": verifier_id, "status": "PASS"},
+            ]
+        }
+    }
+    _required_observations_problem = _need("cairnwork_attest.verify_response", "_required_observations_problem")
+    problem = _required_observations_problem([verifier_id], request)
+    assert problem is not None
+    assert problem.code == "RECEIPT_INCONSISTENT"

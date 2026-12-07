@@ -1,0 +1,48 @@
+"""F15 — 讀取失敗（unreadable、git 回答不了、is_dir 例外）必須拒絕並給真實原因，不可當空內容。
+
+來源：#2049/#2100 (284e2038a4), #1844/#1949 (02134583ba), #1823/#1843
+(f07c65a288), #1045/#1729 (6f216649f0), #1514/#1530 (430475d844)。
+"""
+
+import tempfile
+from pathlib import Path
+from unittest import mock
+from types import SimpleNamespace
+
+import pytest
+from hypothesis import given, strategies as st
+
+from cairnwork import intake, runtime_source
+from cairnwork.intake_request import IntakeRefused
+
+
+@given(reason=st.text(alphabet="abcdefghijklmnopqrstuvwxyz0123456789 _-", min_size=1))
+def test_require_dir_oserror_refuses_with_the_actual_reason(reason: str) -> None:
+    """An unreadable directory probe is not equivalent to a missing or empty directory."""
+    path = Path("/virtual/state")
+
+    def unreadable(_path):
+        raise PermissionError(13, reason, str(path))
+
+    with mock.patch.object(intake.present, "is_dir", unreadable):
+        with pytest.raises(IntakeRefused) as caught:
+            intake.require_dir(path, "BAD_STATE", "state directory")
+
+    assert caught.value.code == "BAD_STATE"
+    assert reason in caught.value.detail
+
+
+@given(reason=st.text(alphabet="abcdefghijklmnopqrstuvwxyz0123456789 _-", min_size=1))
+def test_runtime_diff_failure_never_means_no_changed_files(reason: str) -> None:
+    """If git cannot establish the changed-file set, runtime source checking refuses."""
+
+    def unreadable(*_args, **_kwargs):
+        raise OSError(reason)
+
+    with tempfile.TemporaryDirectory() as tmp, mock.patch.object(runtime_source, "run_git_bytes", unreadable):
+        task = SimpleNamespace(repo=Path(tmp), base_commit="base")
+        refusal = runtime_source.refusal("", [], task, "candidate", (), SimpleNamespace(failure_evidence=[]))
+
+    assert refusal
+    assert "RUNTIME_RECORD_UNAVAILABLE" in refusal
+    assert "git diff failed" in refusal
