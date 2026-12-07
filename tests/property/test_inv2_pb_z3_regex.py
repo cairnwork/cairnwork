@@ -8,15 +8,19 @@ the complement within Z3's domain, so the result holds modulo that model corresp
 
 from __future__ import annotations
 
+from importlib.util import find_spec
+from typing import Any
+
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from cairnwork import lineage, treecompare
 
-z3 = pytest.importorskip("z3")
-
-S = z3.StringSort()
+# Not a module-level importorskip: that hides every test from `pytest --collect-only`, which the
+# macOS shard check (tests/test_ci_macos_shard.py) compares against the shard file list.
+z3: Any = pytest.importorskip("z3") if find_spec("z3") else None
+pytestmark = pytest.mark.skipif(z3 is None, reason="z3-solver not installed (see #2165)")
 
 
 def _hex():
