@@ -59,6 +59,43 @@ def test_runtime_diff_failure_never_means_no_changed_files(error: type[Exception
     assert "git diff failed" in refusal
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason="cairnwork#2123: runtime_source._changed 未驗證 base_commit（src/cairnwork/runtime_source.py:242）",  # noqa: E501
+)
+@PROP_SETTINGS
+@given(
+    base=st.one_of(
+        st.builds("--output={}".format, st.text(alphabet="abc/._", min_size=1)),
+        st.builds("-{}".format, st.text(alphabet="abc -", min_size=1)),
+    )
+)
+def test_runtime_diff_never_lets_a_ref_act_as_a_git_option(base: str) -> None:
+    """A base ref that looks like an option is refused or kept positional, never read as a flag."""
+    seen: list[tuple[str, ...]] = []
+
+    def recording(_repo, *args, **_kwargs):
+        seen.append(args)
+        return b""
+
+    with (
+        tempfile.TemporaryDirectory() as tmp,
+        mock.patch.object(runtime_source, "run_git_bytes", recording),
+    ):
+        task = SimpleNamespace(repo=Path(tmp), base_commit=base)
+        refusal = runtime_source.refusal(
+            "", [], task, "candidate", (), SimpleNamespace(failure_evidence=[])
+        )
+
+    if refusal:
+        assert "RUNTIME_RECORD_UNAVAILABLE" in refusal
+        return
+    for args in seen:
+        revs = args[args.index("-z") + 1 : args.index("--")]  # after cairnwork's own options
+        assert revs == (base, "candidate"), args
+        assert not any(arg.startswith("-") for arg in revs), args
+
+
 @PROP_SETTINGS
 @given(
     base=st.builds(
