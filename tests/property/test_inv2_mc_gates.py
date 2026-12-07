@@ -211,7 +211,7 @@ def _calls(tree):
 
 def test_nc004_ledger_bind_sites_are_exactly_the_checked_routes():
     sites = {}
-    for path in sorted(SRC.glob("*.py")):
+    for path in sorted(SRC.rglob("*.py")):
         tree = ast.parse(path.read_text())
         for fn in ast.walk(tree):
             if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -219,7 +219,7 @@ def test_nc004_ledger_bind_sites_are_exactly_the_checked_routes():
                 binds = [ln for n, ln in calls if n == "bind" or n == "bind_stored"]
                 checks = [ln for n, ln in calls if n in ("check_task", "check_task_for_verify")]
                 if binds and fn.name not in ("bind", "bind_stored"):
-                    sites[(path.name, fn.name)] = (min(binds), checks)
+                    sites[(str(path.relative_to(SRC)), fn.name)] = (min(binds), checks)
     assert set(sites) == {("pipeline.py", "run_task"), ("intake.py", "_bind_and_start")}
     bind_line, checks = sites[("pipeline.py", "run_task")]
     assert checks and min(checks) < bind_line
@@ -232,9 +232,9 @@ def test_nc004_ledger_bind_sites_are_exactly_the_checked_routes():
         calls.setdefault(n, ln)
     assert calls["check_task"] < calls["_bind_and_start"]
     callers = [
-        path.name
-        for path in SRC.glob("*.py")
-        if "_bind_and_start(" in path.read_text() and path.name != "intake.py"
+        str(path.relative_to(SRC))
+        for path in SRC.rglob("*.py")
+        if "_bind_and_start(" in path.read_text() and path != SRC / "intake.py"
     ]
     assert callers == []
     assert (SRC / "intake.py").read_text().count("self._bind_and_start(") == 1
@@ -243,7 +243,7 @@ def test_nc004_ledger_bind_sites_are_exactly_the_checked_routes():
 # NC-005 : both candidate entrances end in the protected-path / scope gate ---------------------
 def protected_samples():
     out = []
-    for p in protected_paths.PROTECTED_PATHS[:12]:
+    for p in protected_paths.PROTECTED_PATHS:
         out.append(p.rstrip("*") + ("x" if p.endswith("*") else ""))
     out += ["tasks/new.md", ".github/workflows/x.yml", "CLAUDE.md", "claude.md"]
     return sorted(set(out))
