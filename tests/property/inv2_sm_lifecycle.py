@@ -93,7 +93,9 @@ def successors(s, max_crash=3, max_submit=3):
     if s.st in ("BOUND", "FAILED"):
         for gone in (False, True):
             if not s.mark or gone:
-                out.append((f"Supersede:{'gone' if gone else 'alive'}", r(st="SUPERSEDED", mark=False)))
+                out.append(
+                    (f"Supersede:{'gone' if gone else 'alive'}", r(st="SUPERSEDED", mark=False))
+                )
     if not no_proc(s) and s.crashes < max_crash:
         out.append(("Crash", r(crashes=s.crashes + 1, pc="dead", outc="none",
                                orphan=s.orphan or pc in ("IStore", "IBind", "IDrop"))))  # fmt: skip

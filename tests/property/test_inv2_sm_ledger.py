@@ -119,7 +119,14 @@ def test_sm2_008_torn_wal_tail_is_before_or_after(tmp_path):
             pytest.fail("ledger checkpointed the WAL; the torn-tail test cannot cut it")
         data = wal.read_bytes()
         lo = (before / "o.sqlite-wal").stat().st_size if (before / "o.sqlite-wal").exists() else 0
-        offs = sorted({*range(lo, len(data) + 1, 512), *range(lo, len(data) + 1, 4096 + 24), len(data), len(data) - 1})
+        offs = sorted(
+            {
+                *range(lo, len(data) + 1, 512),
+                *range(lo, len(data) + 1, 4096 + 24),
+                len(data),
+                len(data) - 1,
+            }
+        )
         for off in offs:
             d = tmp_path / f"c{i}_{off}"
             _snap(live, d)
