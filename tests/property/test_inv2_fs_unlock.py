@@ -2,7 +2,7 @@
 
 macOS only (libSystem setattrlist/lchflags). Run on a Darwin host:
   default            : exhaustive trees with 2 levels (351 contents) + device/budget/call tests
-  INV2_PROVE=1       : level-3 slice (2,105 trees: one slot holds a full level-2 dir, other slot simple)
+  INV2_PROVE=1       : level-3 slice (1,755 trees: one slot holds a full level-2 dir, other slot simple)
   INV2_FULL3=1       : full level 3 (63,546 contents) -- about 2 h
 Claims (all bounded, see results/fs.md):
   A  static: the walker's source names only a whitelisted set of path-taking os calls.
