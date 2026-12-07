@@ -22,9 +22,7 @@ import pytest
 from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 
-PROP_SETTINGS = settings(
-    max_examples=int(os.environ.get("PROP_MAX_EXAMPLES", "25")), deadline=None
-)
+PROP_SETTINGS = settings(max_examples=int(os.environ.get("PROP_MAX_EXAMPLES", "25")), deadline=None)
 _ROOT: dict[str, Any] = {}
 _LETTERS = "abcdefghijklmnopqrstuvwxyzéèêëïöüçñåÉ"
 _STDLIB = ["json", "re", "typing", "string", "types", "abc", "enum"]
@@ -44,9 +42,7 @@ def _need(module: str, attr: str) -> Any:
     try:
         loaded = __import__(module, fromlist=["*"])
     except ModuleNotFoundError as exc:
-        if not exc.name or not (
-            module == exc.name or module.startswith(exc.name + ".")
-        ):
+        if not exc.name or not (module == exc.name or module.startswith(exc.name + ".")):
             raise
     else:
         if hasattr(loaded, attr):
@@ -56,14 +52,10 @@ def _need(module: str, attr: str) -> Any:
     pytest.fail(f"{module}.{attr} not present in this revision")
 
 
-def _git(
-    repo: Path, *args: str, stdin: bytes | None = None, index: str | None = None
-) -> str:
+def _git(repo: Path, *args: str, stdin: bytes | None = None, index: str | None = None) -> str:
     env = {**os.environ, **({"GIT_INDEX_FILE": index} if index else {})}
     cmd = ["git", "-c", "core.precomposeunicode=false", *args]
-    done = subprocess.run(
-        cmd, cwd=repo, input=stdin, capture_output=True, check=True, env=env
-    )
+    done = subprocess.run(cmd, cwd=repo, input=stdin, capture_output=True, check=True, env=env)
     return done.stdout.decode().strip()
 
 
@@ -101,17 +93,13 @@ def _commit(repo: Path, parent: str, files: dict[str, str | None]) -> str:
             continue
         oid = _git(repo, "hash-object", "-w", "--stdin", stdin=body.encode())
         lines += f"100644 {oid}\t{path}\n"
-    _git(
-        repo, "update-index", "--add", "--index-info", stdin=lines.encode(), index=index
-    )
+    _git(repo, "update-index", "--add", "--index-info", stdin=lines.encode(), index=index)
     tree = _git(repo, "write-tree", index=index)
     ident = ("-c", "user.name=p", "-c", "user.email=p@x.invalid")
     return _git(repo, *ident, "commit-tree", tree, "-p", parent, "-m", "c")
 
 
-def _gate(
-    base_files: dict[str, str], cand_files: dict[str, str], status: str
-) -> str | None:
+def _gate(base_files: dict[str, str], cand_files: dict[str, str], status: str) -> str | None:
     find = _need("cairnwork.candidate_shadow", "find_shadow_file")
     repo = _repo()
     base = _commit(repo, _ROOT["empty"], base_files)
@@ -155,9 +143,7 @@ def test_added_module_shadowing_a_tested_import_is_refused_in_any_spelling(
     assume(_fold(module) == _fold(imported) and module.casefold() not in _STDLIB)
     tests = {"tests/test_t.py": form.format(n=imported)}
     if "{n}" in form and form.startswith(("import ", "from ")):
-        tests[f"{imported}.py"] = (
-            ""  # a trusted base module keeps the import "recognised"
-        )
+        tests[f"{imported}.py"] = ""  # a trusted base module keeps the import "recognised"
     path = f"deep/{module}.py"
     assert _gate(tests, {path: "VALUE = 1\n"}, "ADD") == path
 
@@ -168,9 +154,7 @@ def test_added_stdlib_named_module_is_refused_even_when_nothing_imports_it(name,
     """A standard-library name (any case) added under a subdirectory is refused outright."""
     spelled = name.title() if how == "title" else _spell(name, how)
     path = f"deep/{spelled}.py"
-    assert (
-        _gate({"tests/test_t.py": "import os\n"}, {path: "VALUE = 1\n"}, "ADD") == path
-    )
+    assert _gate({"tests/test_t.py": "import os\n"}, {path: "VALUE = 1\n"}, "ADD") == path
 
 
 @PROP_SETTINGS
