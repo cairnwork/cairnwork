@@ -6,17 +6,20 @@
 """
 
 import contextlib
+import os
 from types import SimpleNamespace
 from unittest import mock
 
 import pytest
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis import strategies as st
 
+import cairnwork.deferred_tests as dt
 from cairnwork import deferred_collected
 from cairnwork.collect_reader import Collected, read_collected
-from cairnwork.deferred_tests import TestCommitRejected
 from cairnwork.verifier_spec import VerifierSpec
+
+PROP_SETTINGS = settings(max_examples=int(os.environ.get("PROP_MAX_EXAMPLES", "25")), deadline=None)
 
 
 def _patched(collect):
@@ -26,6 +29,7 @@ def _patched(collect):
     return stack
 
 
+@PROP_SETTINGS
 @given(
     names=st.lists(
         st.text(min_size=1, max_size=10, alphabet="abcdefghijklmnopqrstuvwxyz"),
@@ -57,6 +61,7 @@ def test_collect_reader_returns_sorted_unique_ids_for_a_clean_record(names):
     assert read_collected(run).ids == tuple(sorted(set(nodeids)))
 
 
+@PROP_SETTINGS
 @given(name=st.text(min_size=1, max_size=30, alphabet="abcdefghijklmnopqrstuvwxyz"))
 def test_deferred_check_rejects_any_new_collected_id_absent_from_reader(name):
     path = "tests/test_generated.py"
@@ -67,10 +72,11 @@ def test_deferred_check_rejects_any_new_collected_id_absent_from_reader(name):
 
     task = SimpleNamespace(base_commit="base", test_commit="candidate")
 
-    with _patched(collect), pytest.raises(TestCommitRejected, match="DEFERRED_TESTS_UNREADABLE"):
+    with _patched(collect), pytest.raises(dt.TestCommitRejected, match="DEFERRED_TESTS_UNREADABLE"):
         deferred_collected.check(None, task, (path,), (), "property")
 
 
+@PROP_SETTINGS
 @given(name=st.text(min_size=1, max_size=30, alphabet="abcdefghijklmnopqrstuvwxyz"))
 def test_deferred_check_accepts_generated_ids_already_in_reader(name):
     path = "tests/test_generated.py"
@@ -85,6 +91,7 @@ def test_deferred_check_accepts_generated_ids_already_in_reader(name):
         assert deferred_collected.check(None, task, (path,), (nodeid,), "property").ids == (nodeid,)
 
 
+@PROP_SETTINGS
 @given(failure=st.sampled_from(("timeout", "crash", "missing-record", "reader-error")))
 def test_candidate_collect_failure_is_rejected_when_base_probe_is_readable(failure):
     path = "tests/test_generated.py"
@@ -98,6 +105,21 @@ def test_candidate_collect_failure_is_rejected_when_base_probe_is_readable(failu
 
     with (
         _patched(collect),
-        pytest.raises(TestCommitRejected, match="DEFERRED_TESTS_COLLECT_FAILED"),
+        pytest.raises(dt.TestCommitRejected, match="DEFERRED_TESTS_COLLECT_FAILED"),
     ):
         deferred_collected.check(None, task, (path,), (), f"property-{failure}")
+
+
+@PROP_SETTINGS
+@given(name=st.text(min_size=1, max_size=30, alphabet="abcdefghijklmnopqrstuvwxyz"))
+def test_an_id_already_collected_on_base_but_not_in_targets_is_not_rejected(name):
+    path = "tests/test_generated.py"
+    nodeid = f"{path}::test_{name}"
+
+    def collect(_ctx, _commit, _paths, _run_id):
+        return Collected(ids=(nodeid,))  # same on base and candidate: nothing is new
+
+    task = SimpleNamespace(base_commit="base", test_commit="candidate")
+
+    with _patched(collect):
+        deferred_collected.check(None, task, (path,), (), "property")

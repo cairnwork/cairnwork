@@ -5,9 +5,10 @@
 """
 # ruff: noqa: E501  (來源 commit 清單與長斷言說明)
 
+import os
 import unicodedata
 
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from cairnwork.refusal_types import CandidateRejected, TaskRejected
@@ -16,6 +17,9 @@ from cairnwork.textclean import log_safe, shown
 
 # Independent oracle: listed by hand from the Unicode categories, not by cairnwork.textclean.
 _LINE_BREAKS = frozenset("\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029")
+
+
+PROP_SETTINGS = settings(max_examples=int(os.environ.get("PROP_MAX_EXAMPLES", "25")), deadline=None)
 
 
 def raw_hidden(char: str) -> bool:
@@ -60,6 +64,7 @@ def ci_commands(draw):
     return draw(st.one_of(known, free))
 
 
+@PROP_SETTINGS
 @given(st.text(), hidden_chars(), st.text())
 def test_shown_never_emits_hidden_input_raw(prefix, hidden, suffix):
     output = shown(prefix + hidden + suffix)
@@ -67,6 +72,7 @@ def test_shown_never_emits_hidden_input_raw(prefix, hidden, suffix):
     assert not any(raw_hidden(char) for char in output)
 
 
+@PROP_SETTINGS
 @given(st.text(), hidden_chars())
 def test_typed_refusal_details_are_log_safe(prefix, hidden):
     detail = prefix + hidden
@@ -75,6 +81,7 @@ def test_typed_refusal_details_are_log_safe(prefix, hidden):
         assert not any(raw_hidden(char) for char in str(error))
 
 
+@PROP_SETTINGS
 @given(st.text(), hidden_chars(), st.integers(min_value=0, max_value=10000))
 def test_finding_string_escapes_hidden_paths(path_prefix, hidden, line):
     finding = str(Finding(path_prefix + hidden, line, "rule"))
@@ -82,6 +89,7 @@ def test_finding_string_escapes_hidden_paths(path_prefix, hidden, line):
     assert not any(raw_hidden(char) for char in finding)
 
 
+@PROP_SETTINGS
 @given(st.text(alphabet=st.characters(blacklist_categories=("Cs",))), ci_commands(), st.text())
 def test_log_safe_breaks_ci_command_markers_wherever_they_sit(prefix, marker, suffix):
     """``::`` and ``##[`` never survive in refusal text a CI log prints, at any position."""
@@ -91,6 +99,7 @@ def test_log_safe_breaks_ci_command_markers_wherever_they_sit(prefix, marker, su
     assert not any(raw_hidden(char) for char in output)
 
 
+@PROP_SETTINGS
 @given(ci_commands(), hidden_chars())
 def test_a_hidden_char_cannot_smuggle_a_command_to_a_line_start(marker, hidden):
     """A newline-like char before a marker is escaped, so no output line starts a command."""

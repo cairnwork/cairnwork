@@ -4,19 +4,23 @@
 (f07c65a288), #1045/#1729 (6f216649f0), #1514/#1530 (430475d844)。
 """
 
+import os
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
 import pytest
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from cairnwork import intake, runtime_source
 from cairnwork.intake_request import IntakeRefused
 
+PROP_SETTINGS = settings(max_examples=int(os.environ.get("PROP_MAX_EXAMPLES", "25")), deadline=None)
 
+
+@PROP_SETTINGS
 @given(reason=st.text(alphabet="abcdefghijklmnopqrstuvwxyz0123456789 _-", min_size=1))
 def test_require_dir_oserror_refuses_with_the_actual_reason(reason: str) -> None:
     """An unreadable directory probe is not equivalent to a missing or empty directory."""
@@ -33,12 +37,13 @@ def test_require_dir_oserror_refuses_with_the_actual_reason(reason: str) -> None
     assert reason in caught.value.detail
 
 
-@given(reason=st.text(alphabet="abcdefghijklmnopqrstuvwxyz0123456789 _-", min_size=1))
-def test_runtime_diff_failure_never_means_no_changed_files(reason: str) -> None:
+@PROP_SETTINGS
+@given(error=st.sampled_from((OSError, PermissionError, FileNotFoundError, RuntimeError)))
+def test_runtime_diff_failure_never_means_no_changed_files(error: type[Exception]) -> None:
     """If git cannot establish the changed-file set, runtime source checking refuses."""
 
     def unreadable(*_args, **_kwargs):
-        raise OSError(reason)
+        raise error("git unavailable")
 
     with (
         tempfile.TemporaryDirectory() as tmp,
@@ -54,6 +59,7 @@ def test_runtime_diff_failure_never_means_no_changed_files(reason: str) -> None:
     assert "git diff failed" in refusal
 
 
+@PROP_SETTINGS
 @given(
     base=st.builds(
         "{} {}\n{}".format, st.text(alphabet="ab", min_size=1), st.just("b"), st.text(alphabet="c")

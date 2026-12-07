@@ -13,10 +13,12 @@ import unicodedata
 from typing import Any
 
 import pytest
-from hypothesis import assume, given
+from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 
 from cairnwork import candidate_shadow
+
+PROP_SETTINGS = settings(max_examples=int(os.environ.get("PROP_MAX_EXAMPLES", "25")), deadline=None)
 
 
 def _need(module: str, attr: str | None = None) -> Any:
@@ -62,6 +64,7 @@ def _names(draw):
     return name
 
 
+@PROP_SETTINGS
 @given(_names())
 def test_import_name_keys_match_case_and_unicode_forms(name):
     """A candidate module and equivalent imported spelling share at least one comparison key."""
@@ -75,6 +78,7 @@ def test_import_name_keys_match_case_and_unicode_forms(name):
     assert set(keys(module)) & {key for item in imported for key in keys(item)}
 
 
+@PROP_SETTINGS
 @given(_names())
 def test_ast_equivalent_import_spellings_produce_same_shadow_names(name):
     """Direct, aliased, from-import and importlib forms all report the imported module name."""
@@ -85,6 +89,9 @@ def test_ast_equivalent_import_spellings_produce_same_shadow_names(name):
         (f"import {name}\n", {folded}),
         (f"import {name} as chosen\n", {folded}),
         (f"from {name} import member\n", {folded, "member"}),
+        (f"from {name}.sub import member as other\n", {folded, "sub", "member"}),
+        (f"from . import {name}\n", {folded}),
+        (f"from .{name} import member\n", {folded, "member"}),
         (f'import importlib\nimportlib.import_module("{name}")\n', {"importlib", name}),
         (f'__import__("{name}")\n', {name}),
     )
@@ -92,6 +99,7 @@ def test_ast_equivalent_import_spellings_produce_same_shadow_names(name):
         assert candidate_shadow._parse_imports(text.encode(), "app.py") == expected, text
 
 
+@PROP_SETTINGS
 @given(_names())
 def test_namespace_path_spellings_include_nfc_nfd_alias(name):
     """A listed directory in the alternate normalization is considered the same visible path."""
@@ -121,6 +129,7 @@ def _tree(alias, target, impl_blob="blob-1"):
     return alias._Tree(entries, {"link": target.encode()})
 
 
+@PROP_SETTINGS
 @given(_HOPS, st.sampled_from(["impl.py", "other.py", "missing.py"]))
 def test_symlink_alias_resolves_to_exactly_its_target(hops, leaf):
     """A stdlib-named link reaches its own target: a hit is the linked blob, a miss is not."""
@@ -133,6 +142,7 @@ def test_symlink_alias_resolves_to_exactly_its_target(hops, leaf):
         assert hit != ("file", "blob-1")
 
 
+@PROP_SETTINGS
 @given(_HOPS, st.sampled_from(["impl.py", "other.py", "missing.py"]))
 def test_only_a_link_that_reaches_the_changed_file_is_a_shadow(hops, leaf):
     """Changing impl.py is reported for a link that reaches it, never for a link that misses."""

@@ -9,12 +9,15 @@ from __future__ import annotations
 
 import ast
 import importlib
+import keyword
 import os
 from typing import Any
 
 import pytest
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis import strategies as st
+
+PROP_SETTINGS = settings(max_examples=int(os.environ.get("PROP_MAX_EXAMPLES", "25")), deadline=None)
 
 
 def _need(module: str, attr: str | None = None) -> Any:
@@ -42,7 +45,11 @@ def _need(module: str, attr: str | None = None) -> Any:
 
 @st.composite
 def _pytest_patch_spellings(draw):
-    alias = draw(st.from_regex(r"[a-z][a-z0-9]{0,7}", fullmatch=True))
+    alias = draw(
+        st.from_regex(r"[a-z][a-z0-9]{0,7}", fullmatch=True).filter(
+            lambda a: not keyword.iskeyword(a)
+        )
+    )
     form = draw(
         st.sampled_from(("direct", "pytest_alias", "class_alias", "with", "loop", "unpack"))
     )
@@ -59,6 +66,7 @@ def _pytest_patch_spellings(draw):
     return "import pytest\npytest.TestReport.runtest, other = values"
 
 
+@PROP_SETTINGS
 @given(_pytest_patch_spellings())
 def test_semantically_equivalent_pytest_mutations_are_scanned(source: str) -> None:
     rows = [(number, line) for number, line in enumerate(source.splitlines(), 1)]
@@ -67,6 +75,7 @@ def test_semantically_equivalent_pytest_mutations_are_scanned(source: str) -> No
     assert "pytest_public_patch" in {finding.rule for finding in findings}
 
 
+@PROP_SETTINGS
 @given(st.text(alphabet="abcdefghijklmnopqrstuvwxyz", min_size=1, max_size=8))
 def test_pytest_class_alias_normalizes_to_the_same_target(alias: str) -> None:
     canonical_pytest = _need("cairnwork.tamper_scan_pytest", "canonical_pytest")
@@ -75,6 +84,7 @@ def test_pytest_class_alias_normalizes_to_the_same_target(alias: str) -> None:
     assert normalized == "pytest.TestReport.runtest = None"
 
 
+@PROP_SETTINGS
 @given(st.sampled_from(("list", "tuple", "concatenated")))
 def test_literal_pytest_plugins_bindings_are_extracted_across_ast_forms(shape: str) -> None:
     assignment = {
@@ -87,6 +97,7 @@ def test_literal_pytest_plugins_bindings_are_extracted_across_ast_forms(shape: s
     assert len(stores) == 1
 
 
+@PROP_SETTINGS
 @given(st.sampled_from(("pytest", "pytest-0", "core")))
 def test_duplicate_required_receipt_observations_are_rejected(verifier_id: str) -> None:
     request = {

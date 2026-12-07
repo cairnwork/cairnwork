@@ -1,9 +1,6 @@
-"""Hypothesis profiles for tests/property (select with HYPOTHESIS_PROFILE=deep)."""
+"""Shared pytest setup for tests/property.
 
-import os
-
-from hypothesis import settings
-
-settings.register_profile("default", max_examples=25, deadline=None)
-settings.register_profile("deep", max_examples=500, deadline=None)
-settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "default"))
+Hypothesis settings are NOT registered or loaded here: a global load_profile would change every
+other Hypothesis test in the suite. Each test file applies its own PROP_SETTINGS instead
+(PROP_MAX_EXAMPLES=500 for a deep run).
+"""
