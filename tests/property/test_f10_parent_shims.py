@@ -24,7 +24,7 @@ import tempfile
 from importlib import import_module
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest.mock import patch
 
 import pytest
@@ -147,7 +147,7 @@ def test_7842746e5c_and_edf39d9a45_unnameable_base_test_is_refused(word: str, sh
         )
         with pytest.raises(_uncomparable()) as caught:
             p2p._base_tests(_base_task(repo, base), frozenset())
-        assert caught.value.comparison.code == "P2P_BASE_UNTARGETABLE"
+        assert cast(Any, caught.value).comparison.code == "P2P_BASE_UNTARGETABLE"
 
 
 @PROP

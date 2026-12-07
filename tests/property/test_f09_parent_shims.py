@@ -25,6 +25,7 @@ import os
 import tempfile
 from importlib import import_module
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 from hypothesis import assume, given, settings
@@ -42,8 +43,8 @@ _FLIPS = st.lists(st.booleans(), min_size=3, max_size=5)
 
 def _paths(repo: Path, base: str, test_commit: str) -> tuple[str, ...]:
     """test_paths' added paths; main returns (added, deleted), the parent only the added."""
-    got = paths_of_commit(repo, base, test_commit)
-    return got[0] if got and isinstance(got[0], tuple) else got
+    got: Any = paths_of_commit(repo, base, test_commit)
+    return cast("tuple[str, ...]", got[0] if got and isinstance(got[0], tuple) else got)
 
 
 def _spell(name: str, flips: list[bool]) -> str:
