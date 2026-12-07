@@ -24,9 +24,7 @@ import pytest
 from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 
-PROP_SETTINGS = settings(
-    max_examples=int(os.environ.get("PROP_MAX_EXAMPLES", "25")), deadline=None
-)
+PROP_SETTINGS = settings(max_examples=int(os.environ.get("PROP_MAX_EXAMPLES", "25")), deadline=None)
 _NAME = st.text(alphabet="abcdefghijklmnopqrstuvwxyz", min_size=1, max_size=10)
 
 
@@ -37,9 +35,7 @@ def _need(module: str, attr: str) -> Any:
     try:
         loaded = __import__(module, fromlist=["*"])
     except ModuleNotFoundError as exc:
-        if not exc.name or not (
-            module == exc.name or module.startswith(exc.name + ".")
-        ):
+        if not exc.name or not (module == exc.name or module.startswith(exc.name + ".")):
             raise
     else:
         if hasattr(loaded, attr):
@@ -96,7 +92,7 @@ def test_scope_resolve_judges_the_realpath_not_the_spelling(alias, leaf):
 @PROP_SETTINGS
 @given(_NAME, st.integers(min_value=0, max_value=0o777))
 def test_grant_read_widens_the_link_itself_never_its_target(alias, mode):
-    """Where a link's own mode can be set (macOS), grant_read opens the link and spares the target."""
+    """Where a link's own mode can be set (macOS), grant_read opens the link, not the target."""
     if sys.platform != "darwin":
         pytest.skip("link modes are only set and checked on macOS")
     account = _need("cairnwork.verifier_account", "VerifierAccount")
@@ -119,9 +115,7 @@ _ROOT: dict[str, Any] = {}
 _STDLIB = ["json", "colorsys", "string", "random", "glob", "types"]
 
 
-def _git(
-    repo: Path, *args: str, stdin: bytes | None = None, index: str | None = None
-) -> str:
+def _git(repo: Path, *args: str, stdin: bytes | None = None, index: str | None = None) -> str:
     env = {**os.environ, **({"GIT_INDEX_FILE": index} if index else {})}
     done = subprocess.run(
         ["git", *args], cwd=repo, input=stdin, capture_output=True, check=True, env=env
@@ -142,9 +136,7 @@ def _repo() -> Path:
     return _ROOT["repo"]
 
 
-def _commit(
-    repo: Path, parent: str, files: dict[str, str], links: dict[str, str]
-) -> str:
+def _commit(repo: Path, parent: str, files: dict[str, str], links: dict[str, str]) -> str:
     index = str(repo / ".git" / "f02-index")
     _git(repo, "read-tree", parent, index=index)
     lines = ""
@@ -152,9 +144,7 @@ def _commit(
         for path, body in group.items():
             oid = _git(repo, "hash-object", "-w", "--stdin", stdin=body.encode())
             lines += f"{mode} {oid}\t{path}\n"
-    _git(
-        repo, "update-index", "--add", "--index-info", stdin=lines.encode(), index=index
-    )
+    _git(repo, "update-index", "--add", "--index-info", stdin=lines.encode(), index=index)
     tree = _git(repo, "write-tree", index=index)
     ident = ("-c", "user.name=p", "-c", "user.email=p@x.invalid")
     return _git(repo, *ident, "commit-tree", tree, "-p", parent, "-m", "c")
@@ -189,9 +179,7 @@ def test_stdlib_named_file_under_a_symlinked_import_root_is_refused(name, hops):
         links[hop] = target
         target = hop
     base = {**_BASE, "pytest.ini": f"[pytest]\npythonpath = {target}\n"}
-    assert "CANDIDATE_SYS_PATH_MUTATION" in _sys_gate(
-        base, links, {f"pkg/{name}.py": "X = 1\n"}
-    )
+    assert "CANDIDATE_SYS_PATH_MUTATION" in _sys_gate(base, links, {f"pkg/{name}.py": "X = 1\n"})
 
 
 @PROP_SETTINGS
@@ -204,9 +192,7 @@ def test_stdlib_named_file_beside_an_unrelated_symlink_is_not_refused(name, link
 
 @PROP_SETTINGS
 @given(_NAME, st.sampled_from(["test_a.py", "sub"]), st.booleans())
-def test_tracked_symlink_under_a_test_root_is_doubt_unless_deleted(
-    link, target, deleted
-):
+def test_tracked_symlink_under_a_test_root_is_doubt_unless_deleted(link, target, deleted):
     """A tracked link under the test root (to a file or a directory) makes the base untargetable;
     the same link listed as deleted by the candidate does not."""
     base_tests = _need("cairnwork.p2p", "_base_tests")
@@ -215,9 +201,7 @@ def test_tracked_symlink_under_a_test_root_is_doubt_unless_deleted(
     repo = _repo()
     files = {"tests/test_a.py": "def test_a():\n    pass\n", "tests/sub/test_b.py": ""}
     base = _commit(repo, _ROOT["empty"], files, {f"tests/{link}": target})
-    task = SimpleNamespace(
-        repo=repo, base_commit=base, test_roots=("tests",), test_commit=""
-    )
+    task = SimpleNamespace(repo=repo, base_commit=base, test_roots=("tests",), test_commit="")
     if deleted:
         base_tests(task, frozenset({f"tests/{link}"}))
         return
