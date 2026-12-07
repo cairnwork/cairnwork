@@ -46,6 +46,7 @@ def _headers(**fields: str) -> Message:
 
 @given(host=st.ip_addresses(v=4).map(str).filter(lambda text: not text.startswith("127.")))
 @example(host="0.0.0.0")  # noqa: S104 - the refused address, not a bind
+@example(host="10.0.0.1")
 @_FAST
 def test_a_non_loopback_bind_is_refused(host: str) -> None:
     mod = _ingress()
@@ -96,13 +97,21 @@ def test_the_body_cap_is_exact_and_framed_by_content_length(size: int, limit: in
 @_FAST
 def test_a_malformed_length_or_transfer_coding_is_refused(length: str) -> None:
     mod = _ingress()
-    for headers in (
-        _headers(Content_Length=length),
-        _headers(Content_Length="2", Transfer_Encoding="chunked"),
-        _headers(),
-    ):
-        with pytest.raises(mod.IngressError):
+    cases = (
+        (_headers(Content_Length=length), {"INGRESS_LENGTH_INVALID", "INGRESS_BODY_TOO_LARGE"}, None),
+        (
+            _headers(Content_Length="2", Transfer_Encoding="chunked"),
+            {"INGRESS_TRANSFER_ENCODING_UNSUPPORTED"},
+            400,
+        ),
+        (_headers(), {"INGRESS_LENGTH_REQUIRED"}, 411),
+    )
+    for headers, codes, status in cases:
+        with pytest.raises(mod.IngressError) as caught:
             mod.read_body(headers, io.BytesIO(b"ab"))
+        assert caught.value.code in codes, caught.value.code
+        if status is not None:
+            assert caught.value.status == status
 
 
 @given(
@@ -150,7 +159,9 @@ def test_a_served_route_needs_the_token_and_answers_fixed_codes(token: str, wron
 
 def test_serve_refuses_a_non_loopback_host_and_an_empty_token() -> None:
     mod = _ingress()
-    with pytest.raises(mod.IngressError):
+    with pytest.raises(mod.IngressError) as bind:
         mod.serve("0.0.0.0", 0, "t", {})  # noqa: S104 - the refused address, not a bind
-    with pytest.raises(mod.IngressError):
+    assert bind.value.code == "INGRESS_BIND_NOT_LOOPBACK"
+    with pytest.raises(mod.IngressError) as token:
         mod.serve("127.0.0.1", 0, "  ", {})
+    assert token.value.code == "INGRESS_TOKEN_REQUIRED"
