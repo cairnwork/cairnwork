@@ -143,10 +143,12 @@ def test_an_unlisted_verifier_account_is_refused_not_ignored(name: str) -> None:
 def test_a_listed_account_is_refused_when_the_config_disables_it(enabled: str) -> None:
     _module("cairnwork.verify_cli")
     rc, body = _cli("cairnwork-verifier", enabled)
-    # either the account lookup fails first (BAD_VERIFIER_ACCOUNT on a host without it) or the
-    # config refuses it: never exit 0 and never run `cleanup` with the default account
+    # the refusal may come from the account lookup (BAD_VERIFIER_ACCOUNT on a host without it),
+    # the config gate, or config validation (BAD_CONFIG: "0" is not a JSON bool): never exit 0
+    # and never run `cleanup` with the default account
     assert rc == 2, (rc, body)
-    assert body.get("error") in ("VERIFIER_ACCOUNT_NOT_ENABLED", "BAD_VERIFIER_ACCOUNT"), body
+    allowed = ("VERIFIER_ACCOUNT_NOT_ENABLED", "BAD_VERIFIER_ACCOUNT", "BAD_CONFIG")
+    assert body.get("error") in allowed, body
 
 
 # --- dfb4df8c56: the refusal prints cleaned, bounded test ids -----------------------------------
