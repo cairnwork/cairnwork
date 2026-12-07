@@ -91,23 +91,52 @@ def test_deferred_check_accepts_generated_ids_already_in_reader(name):
         assert deferred_collected.check(None, task, (path,), (nodeid,), "property").ids == (nodeid,)
 
 
+# Each mode drives a different real failure path of ``_collect`` (the layer below
+# ``_collect_all``): run_verifiers raising, no run record, or a record the reader calls unusable
+# for a stated reason. Limit: the verifier subprocess itself is not run; its outcomes are modelled
+# by what ``read_collected`` reports.
+_COLLECT_FAILURES = (
+    ("raises", None),
+    ("no-run", None),
+    ("unusable", "timeout"),
+    ("unusable", "crash"),
+    ("unusable", "output over the cap"),
+    ("unusable", "no report"),
+)
+
+
 @PROP_SETTINGS
-@given(failure=st.sampled_from(("timeout", "crash", "missing-record", "reader-error")))
+@given(failure=st.sampled_from(_COLLECT_FAILURES))
 def test_candidate_collect_failure_is_rejected_when_base_probe_is_readable(failure):
     path = "tests/test_generated.py"
+    mode, reason = failure
+    base_ids = (f"{path}::test_base",)
 
-    def collect(_ctx, commit, _paths, _run_id):
-        if commit == "candidate":
-            return None
-        return Collected(ids=(f"{path}::test_base",))
+    def run_verifiers(_ctx, commit, _specs, _run_id):
+        if commit == "candidate" and mode == "raises":
+            raise RuntimeError("collect run crashed")
+        if commit == "candidate" and mode == "no-run":
+            return []
+        return [SimpleNamespace(log_path="/nonexistent/collect/log")]
 
+    def reader(_run):
+        # run_verifiers hands the same stub for both commits; the reader tells them apart by
+        # call order: the candidate collect is always called first in ``check``.
+        calls.append(None)
+        if len(calls) == 1 and mode == "unusable":
+            return Collected(unusable=reason)
+        return Collected(ids=base_ids)
+
+    calls: list[None] = []
     task = SimpleNamespace(base_commit="base", test_commit="candidate")
 
     with (
-        _patched(collect),
+        mock.patch.object(deferred_collected, "_exists", lambda task, file: True),
+        mock.patch.object(deferred_collected, "run_verifiers", run_verifiers),
+        mock.patch.object(deferred_collected, "read_collected", reader),
         pytest.raises(dt.TestCommitRejected, match="DEFERRED_TESTS_COLLECT_FAILED"),
     ):
-        deferred_collected.check(None, task, (path,), (), f"property-{failure}")
+        deferred_collected.check(None, task, (path,), (), "property")
 
 
 @PROP_SETTINGS

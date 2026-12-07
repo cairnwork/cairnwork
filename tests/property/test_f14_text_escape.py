@@ -30,6 +30,23 @@ def raw_hidden(char: str) -> bool:
     )
 
 
+# Chars the cleaners legitimately rewrite even though a reader can see them: quotes and backslash
+# (escaped), and the marker characters (broken up by log_safe).
+_REWRITTEN = frozenset("\\'" + ":#[]")
+
+
+def visible_kept(char: str) -> bool:
+    """A char the output must keep verbatim: visible (not C*, Zl, Zp) and not rewritten on purpose."""
+    return not raw_hidden(char) and char not in _REWRITTEN
+
+
+def assert_visible_text_preserved(source: str, output: str) -> None:
+    """Escaping must not erase content: every kept-visible char survives at least as often as in
+    the input (escapes only add chars). Independent of cairnwork.textclean."""
+    for char in {c for c in source if visible_kept(c)}:
+        assert output.count(char) >= source.count(char), (char, source, output)
+
+
 _CI_MARKERS = (
     "::error::",
     "::warning file=x::",
@@ -68,6 +85,7 @@ def ci_commands(draw):
 @given(st.text(), hidden_chars(), st.text())
 def test_shown_never_emits_hidden_input_raw(prefix, hidden, suffix):
     output = shown(prefix + hidden + suffix)
+    assert_visible_text_preserved(prefix + hidden + suffix, output)
     assert hidden not in output
     assert not any(raw_hidden(char) for char in output)
 
@@ -77,6 +95,7 @@ def test_shown_never_emits_hidden_input_raw(prefix, hidden, suffix):
 def test_typed_refusal_details_are_log_safe(prefix, hidden):
     detail = prefix + hidden
     for error in (TaskRejected("TASK", detail), CandidateRejected("CANDIDATE", detail)):
+        assert_visible_text_preserved(detail, str(error))
         assert hidden not in str(error)
         assert not any(raw_hidden(char) for char in str(error))
 
@@ -85,6 +104,7 @@ def test_typed_refusal_details_are_log_safe(prefix, hidden):
 @given(st.text(), hidden_chars(), st.integers(min_value=0, max_value=10000))
 def test_finding_string_escapes_hidden_paths(path_prefix, hidden, line):
     finding = str(Finding(path_prefix + hidden, line, "rule"))
+    assert_visible_text_preserved(path_prefix + hidden, finding)
     assert hidden not in finding
     assert not any(raw_hidden(char) for char in finding)
 
@@ -94,6 +114,7 @@ def test_finding_string_escapes_hidden_paths(path_prefix, hidden, line):
 def test_log_safe_breaks_ci_command_markers_wherever_they_sit(prefix, marker, suffix):
     """``::`` and ``##[`` never survive in refusal text a CI log prints, at any position."""
     output = log_safe(prefix + marker + suffix)
+    assert_visible_text_preserved(prefix + marker + suffix, output)
     assert "::" not in output
     assert "##[" not in output
     assert not any(raw_hidden(char) for char in output)
@@ -104,5 +125,6 @@ def test_log_safe_breaks_ci_command_markers_wherever_they_sit(prefix, marker, su
 def test_a_hidden_char_cannot_smuggle_a_command_to_a_line_start(marker, hidden):
     """A newline-like char before a marker is escaped, so no output line starts a command."""
     output = log_safe(f"head{hidden}{marker}")
+    assert_visible_text_preserved(f"head{hidden}{marker}", output)
     assert not any(raw_hidden(char) for char in output)
     assert not any(line.lstrip().startswith(("::", "##[")) for line in output.splitlines())
