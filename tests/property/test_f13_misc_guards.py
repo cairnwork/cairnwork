@@ -146,8 +146,8 @@ def test_unknown_owner_pid_state_keeps_stale_directory(pid: int) -> None:
 
 @settings(max_examples=25, deadline=None)
 @given(
-    failures=st.tuples(st.just(True), st.lists(st.booleans(), max_size=5)).map(
-        lambda pair: [pair[0], *pair[1]]
+    failures=st.lists(st.booleans(), min_size=2, max_size=7).filter(
+        lambda flags: True in flags and False in flags
     )
 )
 def test_deny_sweep_counts_only_directories_that_disappeared(failures: list[bool]) -> None:
@@ -170,4 +170,6 @@ def test_deny_sweep_counts_only_directories_that_disappeared(failures: list[bool
         with patch.object(shutil, "rmtree", side_effect=maybe_remove):
             reported = sweep_stale(root, now=old + 7_200.0, max_remove=len(failures))
         actually_gone = sum(not Path(path).exists() for path in candidates)
+        assert actually_gone >= 1
         assert reported == actually_gone
+        assert all(Path(path).exists() for path, fails in candidates.items() if fails)
