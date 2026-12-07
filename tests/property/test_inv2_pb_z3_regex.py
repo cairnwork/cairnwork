@@ -13,7 +13,6 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from cairnwork import lineage, treecompare
-from cairnwork.gitcmd import GitCommandError
 
 z3 = pytest.importorskip("z3")
 
@@ -118,10 +117,28 @@ def test_pur_044_model_conformance(s):
         assert _z3_member(s, origin_re())
 
 
-@given(st.text(alphabet="0123456789abcdefA^~", max_size=70))
-def test_pur_027_program_gate_is_the_regex(commit):
-    """tree_differences raises the id error iff _OID does not fullmatch (before any git call)."""
-    if treecompare._OID.fullmatch(commit):
-        return
-    with pytest.raises(GitCommandError, match="full lowercase hex"):
-        treecompare.tree_differences(__import__("pathlib").Path("/nonexistent"), commit, "/x")  # pyright: ignore[reportArgumentType]
+def test_pur_027_conformance_edges():
+    """Fixed edge cases (incl. the 88-hex that the length-66 generator never reaches)."""
+    blocked = ["a" * 88, "a" * 64 + "a" * 24, "a" * 63, "a" * 41, "A" * 40, "0" * 39 + "\n"]
+    for s in blocked:
+        assert not _z3_member(s, oid_re()), s
+        assert not treecompare._OID.fullmatch(s), s
+    for s in ("a" * 40, "a" * 64):
+        assert _z3_member(s, oid_re()), s
+        assert treecompare._OID.fullmatch(s), s
+
+
+def test_pur_044_conformance_edges():
+    """Fixed ORIGIN edges: the host dot is literal; no userinfo, trailing slash or space."""
+    rejected = [
+        "https://githubXcom/a/b",
+        "https://github.com/a@b/c",
+        "https://github.com/a/b/",
+        "https://github.com/a b/c",
+    ]
+    for s in rejected:
+        assert not lineage.ORIGIN.fullmatch(s), s
+        assert not _z3_member(s, origin_re()), s
+    ok = "https://github.com/a/b"
+    assert lineage.ORIGIN.fullmatch(ok)
+    assert _z3_member(ok, origin_re())

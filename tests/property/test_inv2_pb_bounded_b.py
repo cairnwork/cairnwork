@@ -6,12 +6,45 @@ import hashlib
 import itertools
 import os
 import unicodedata
+from pathlib import Path
 
+import pytest
 from _inv2_pb_common import HITS, PROVE, _hidden, _seqs
+from hypothesis import given
+from hypothesis import strategies as st
 
-from cairnwork import issue_task, notary_schema, reasons
+from cairnwork import issue_task, notary_schema, reasons, treecompare
+from cairnwork.gitcmd import GitCommandError
 from cairnwork.protected_paths import is_protected
 from cairnwork.verdict_build import build_verdict
+
+# ---------------------------------------------------------------- PUR-027 program gate (no z3)
+_GATE_MSG = "full lowercase hex"
+
+
+def _gate_raises(commit):
+    try:
+        treecompare.tree_differences(Path("/nonexistent"), commit, Path("/x"))
+    except GitCommandError as e:
+        return _GATE_MSG in str(e)
+    except Exception:  # noqa: BLE001 - got past the gate into git/IO
+        return False
+    return False
+
+
+@given(st.text(alphabet="0123456789abcdefA^~", max_size=70))
+def test_pur_027_program_gate_is_the_regex(commit):
+    """tree_differences raises the id error iff _OID does not fullmatch (before any git call)."""
+    assert _gate_raises(commit) == (not treecompare._OID.fullmatch(commit))
+
+
+def test_pur_027_program_gate_edges():
+    h = "a" * 40
+    for bad in (h + "^", h + "~1", h + "x", "a" * 88, "a" * 41, "A" * 40, "0" * 39 + "\n"):
+        with pytest.raises(GitCommandError, match=_GATE_MSG):
+            treecompare.tree_differences(Path("/nonexistent"), bad, Path("/x"))
+    for good in (h, "a" * 64):
+        assert not _gate_raises(good), good
 
 
 # ---------------------------------------------------------------- PUR-036
