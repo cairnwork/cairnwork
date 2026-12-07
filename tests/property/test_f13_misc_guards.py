@@ -172,4 +172,5 @@ def test_deny_sweep_counts_only_directories_that_disappeared(failures: list[bool
         actually_gone = sum(not Path(path).exists() for path in candidates)
         assert actually_gone >= 1
         assert reported == actually_gone
+        assert all(not Path(path).exists() for path, fails in candidates.items() if not fails)
         assert all(Path(path).exists() for path, fails in candidates.items() if fails)
