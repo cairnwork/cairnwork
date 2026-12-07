@@ -9,10 +9,9 @@ from __future__ import annotations
 
 import unicodedata
 
+from f08_common import base_and_candidate, need, sys_path_verdict
 from hypothesis import given, settings
 from hypothesis import strategies as st
-
-from f08_common import base_and_candidate, need, sys_path_verdict
 
 PROP_SETTINGS = settings(max_examples=25, deadline=None)
 _ACCENTED = ["café", "naïve", "señor", "über", "résumé"]

@@ -20,10 +20,9 @@ import os
 from types import SimpleNamespace
 
 import pytest
+from f08_common import base_and_candidate, need, sys_path_verdict
 from hypothesis import given, settings
 from hypothesis import strategies as st
-
-from f08_common import base_and_candidate, need, sys_path_verdict
 
 PROP_SETTINGS = settings(max_examples=int(os.environ.get("PROP_MAX_EXAMPLES", "25")), deadline=None)
 _NAMES = ["colorsys", "cmath", "random", "string", "glob", "types", "json", "re"]
