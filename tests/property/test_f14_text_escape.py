@@ -55,6 +55,15 @@ def raw_hidden(char: str) -> bool:
     )
 
 
+# Refusal types also escape invisible combining marks (Mn, Me) and filler letters on purpose.
+_FILLER_CHARS = frozenset("\u115f\u1160\u3164\uffa0\u2800")
+
+
+def refusal_rewrites(char: str) -> bool:
+    """Extra chars TaskRejected/CandidateRejected genuinely rewrite (hand-listed by category)."""
+    return unicodedata.category(char) in {"Mn", "Me"} or char in _FILLER_CHARS
+
+
 def visible_kept(char: str) -> bool:
     """A char the output must keep: every visible char (not C*, Zl, Zp).
 
@@ -64,16 +73,16 @@ def visible_kept(char: str) -> bool:
     return not raw_hidden(char)
 
 
-def assert_visible_text_preserved(source: str, output: str) -> None:
+def assert_visible_text_preserved(source: str, output: str, rewritten=lambda _c: False) -> None:
     """Escaping must not erase content: every kept-visible char survives at least as often as in
     the input (escapes only add chars). Independent of cairnwork.textclean."""
-    for char in {c for c in source if visible_kept(c)}:
+    for char in {c for c in source if visible_kept(c) and not rewritten(c)}:
         assert output.count(char) >= source.count(char), (char, source, output)
 
 
-def assert_clean(source: str, output: str, hidden: str) -> None:
+def assert_clean(source: str, output: str, hidden: str, rewritten=lambda _c: False) -> None:
     """The full oracle for one cleaner call on ``source`` containing ``hidden``."""
-    assert_visible_text_preserved(source, output)
+    assert_visible_text_preserved(source, output, rewritten)
     assert hidden not in output
     assert not any(raw_hidden(char) for char in output)
 
@@ -129,7 +138,7 @@ def test_typed_refusal_details_are_log_safe(prefix, hidden):
     candidate_rejected = _need("cairnwork.refusal_types", "CandidateRejected")
     detail = prefix + hidden
     for error in (task_rejected("TASK", detail), candidate_rejected("CANDIDATE", detail)):
-        assert_visible_text_preserved(detail, str(error))
+        assert_visible_text_preserved(detail, str(error), refusal_rewrites)
         assert hidden not in str(error)
         assert not any(raw_hidden(char) for char in str(error))
 
