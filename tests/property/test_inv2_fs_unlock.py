@@ -2,7 +2,8 @@
 
 macOS only (libSystem setattrlist/lchflags). Run on a Darwin host:
   default            : exhaustive trees with 2 levels (351 contents) + device/budget/call tests
-  INV2_PROVE=1       : exhaustive trees with 3 levels (63,546 contents) -- minutes
+  INV2_PROVE=1       : level-3 slice (2,105 trees: one slot holds a full level-2 dir, other slot simple)
+  INV2_FULL3=1       : full level 3 (63,546 contents) -- about 2 h
 Claims (all bounded, see results/fs.md):
   A  static: the walker's source names only a whitelisted set of path-taking os calls.
   B  dynamic call log: every call on a path is no-follow (O_NOFOLLOW, follow_symlinks=False,
@@ -207,6 +208,7 @@ BATCH = r'''
 import json, os, shutil, stat, sys, itertools
 from pathlib import Path
 levels, base, srcf, outp = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
+slice_ = len(sys.argv) > 5 and sys.argv[5] == "slice"  # top = (dir with full levels-1 content, simple slot)
 src = open(srcf).read()
 def D(k):
     if k == 0:
@@ -247,7 +249,13 @@ os.chflags(os.path.join(ext, "keep"), stat.UF_IMMUTABLE)
 os.chmod(os.path.join(ext, "deep"), 0o500); os.chmod(ext, 0o500)
 ext_before = snap(ext)
 n = bad = 0; examples = []
-for content in D(levels):
+def contents():
+    if not slice_:
+        yield from D(levels); return
+    for sub in D(levels - 1):
+        for other in [None, "file", "lin", "lout", "lself"]:
+            yield (("dir", sub), other)
+for content in contents():
     top = os.path.join(base, "top"); os.mkdir(top)
     build(top, content, top, ext)
     tree_before = snap(top, content=True)
@@ -290,8 +298,13 @@ def _count(levels):
     return d
 
 
-@pytest.mark.parametrize("levels", [1, 2] + ([3] if PROVE else []))
-def test_fs020_exhaustive_small_trees(tmp_path, levels):
+def _count_slice(levels):
+    return _count(levels - 1) * 5
+
+
+@pytest.mark.parametrize("levels,mode", [(1, ""), (2, "")] + ([(3, "slice")] if PROVE else [])
+                         + ([(3, "")] if os.environ.get("INV2_FULL3") == "1" else []))
+def test_fs020_exhaustive_small_trees(tmp_path, levels, mode):
     """C: every tree (unordered pair of slots per directory; slot in {none,file,symlink->top (a
     cycle),symlink->outside (dir or file),symlink->itself,dir}; depth<=levels) -> rc==0, outside
     (content/mode/flags/mtime/ctime) unchanged, tree content unchanged."""
@@ -302,13 +315,13 @@ def test_fs020_exhaustive_small_trees(tmp_path, levels):
     base = tmp_path / "work"
     base.mkdir()
     outp = tmp_path / "out.json"
-    subprocess.run([sys.executable, "-I", str(batch), str(levels), str(base), str(srcf), str(outp)],
-                   check=True, timeout=7200 if PROVE else 300)
+    subprocess.run([sys.executable, "-I", str(batch), str(levels), str(base), str(srcf), str(outp), mode],
+                   check=True, timeout=14400 if PROVE else 300)
     res = json.loads(outp.read_text())
-    assert res["trees"] == _count(levels)
+    assert res["trees"] == (_count_slice(levels) if mode else _count(levels))
     assert res["bad"] == 0, res["examples"]
     if PROVE:
-        shutil.copy(outp, os.environ.get("INV2_OUT", "/tmp") + f"/fs_exhaustive_{levels}.json")
+        shutil.copy(outp, os.environ.get("INV2_OUT", "/tmp") + f"/fs_exhaustive_{levels}{mode}.json")
 
 
 # ---------------------------------------------------------------- D: cross-device (real image)
