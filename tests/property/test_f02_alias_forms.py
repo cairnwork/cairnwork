@@ -78,13 +78,14 @@ def test_a_call_on_a_line_that_starts_with_a_hash_inside_a_string_is_still_read(
 
 
 @PROP_SETTINGS
-@given(_PATH, _ALIAS)
-def test_a_sys_modules_alias_write_is_followed_despite_a_string_decoy(path, alias):
+@given(_ALIAS)
+def test_a_sys_modules_alias_write_is_followed_despite_a_string_decoy(alias):
+    path = "tests/test_gen.py"  # sys_modules_write applies to tests paths only
     source = (
         f"from sys import modules as {alias}\n'''\nfrom sys import modules as sys\n'''\n"
         f"{alias}['pytest'] = 1\n"
     )
-    assert "sys_modules_write" in _scan(path, source) or path.startswith("lib/")
+    assert "sys_modules_write" in _scan(path, source)
 
 
 @pytest.mark.parametrize("path", ["tests/test_gen.py", "lib/gen.py"])
