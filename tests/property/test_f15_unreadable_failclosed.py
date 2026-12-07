@@ -63,6 +63,19 @@ def _symbol(module: Any, name: str) -> Any:
         raise
 
 
+def _raised(call: Any, expected: type[BaseException]) -> BaseException:
+    """The ``expected`` refusal ``call`` raises; any other outcome is an assertion failure (so a
+    parent that lets a raw OSError/ValueError escape, or returns, is red by assertion)."""
+    try:
+        call()
+    except Exception as exc:  # noqa: BLE001 - classified by the assertion below
+        assert isinstance(exc, expected), (
+            f"{type(exc).__name__} escaped, not {expected.__name__}: {exc}"
+        )
+        return exc
+    raise AssertionError(f"no {expected.__name__} was raised")
+
+
 def _runtime_call(base: str) -> tuple[Any, list[tuple[str, ...]]]:
     runtime = _module("cairnwork.runtime_source")
     refusal = _symbol(runtime, "refusal")
@@ -93,10 +106,10 @@ def test_intake_directory_probe_reports_oserror(reason: str) -> None:
         return original(target, *args, **kwargs)
 
     with mock.patch("os.stat", side_effect=unreadable):
-        with pytest.raises(refused) as caught:
-            _symbol(intake.Intake, "in_flight")(SimpleNamespace(state=path))
-    assert caught.value.code == "BAD_STATE"
-    assert reason in caught.value.detail
+        caught = _raised(lambda: _symbol(intake.Intake, "in_flight")(SimpleNamespace(state=path)),
+                         refused)  # fmt: skip
+    assert caught.code == "BAD_STATE"
+    assert reason in caught.detail
 
 
 @settings(max_examples=int(os.environ.get("PROP_MAX_EXAMPLES", "25")), deadline=None)
@@ -115,10 +128,11 @@ def test_intake_ledger_probe_reports_oserror(reason: str) -> None:
             return original(target, *args, **kwargs)
 
         with mock.patch("os.stat", side_effect=unreadable):
-            with pytest.raises(refused) as caught:
-                _symbol(intake.Intake, "in_flight")(SimpleNamespace(state=state))
-    assert caught.value.code == "BAD_STATE"
-    assert reason in caught.value.detail
+            caught = _raised(
+                lambda: _symbol(intake.Intake, "in_flight")(SimpleNamespace(state=state)), refused
+            )
+    assert caught.code == "BAD_STATE"
+    assert reason in caught.detail
 
 
 def test_unreachable_symlink_target_permission_error_refuses() -> None:
@@ -263,9 +277,11 @@ def test_failed_issue_request_read_error_is_named(task_id: str) -> None:
         issue_task, "RequestUnreadable", type("RequestUnreadable", (ValueError,), {})
     )
     error = unreadable("bad request")
-    with pytest.raises(rejected) as caught:
-        issue_task.adoptable(bound, lambda _task: (_ for _ in ()).throw(error), want)
-    assert caught.value.code == "TASK_BOUND_REQUEST_UNREADABLE"
+    caught = _raised(
+        lambda: issue_task.adoptable(bound, lambda _task: (_ for _ in ()).throw(error), want),
+        rejected,
+    )
+    assert caught.code == "TASK_BOUND_REQUEST_UNREADABLE"
 
 
 @settings(max_examples=int(os.environ.get("PROP_MAX_EXAMPLES", "25")), deadline=None)
@@ -320,7 +336,13 @@ def test_foreign_allow_line_is_not_a_denial() -> None:
             "timestamp": "2026-11-05 08:00:00.000001+0800",
         }
     )
-    assert judge._event(line, judge.Window("ours"))[-2] is None
+    try:
+        event = judge._event(line, judge.Window("ours"))
+    except Exception as exc:  # noqa: BLE001
+        raise AssertionError(
+            f"a foreign allow line was refused as {type(exc).__name__}: {exc}"
+        ) from exc
+    assert event[-2] is None
 
 
 @settings(max_examples=int(os.environ.get("PROP_MAX_EXAMPLES", "25")), deadline=None)
