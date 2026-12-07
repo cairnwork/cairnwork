@@ -157,14 +157,18 @@ def test_unhashable_core_request_is_never_read_as_verified(non_finite: float) ->
     _need("cairnwork.notary_verify")
     from cairnwork.notary_verify import _is_verified
 
-    assert not _is_verified(
-        200,
-        "VERIFIED",
-        "VALID",
-        {},
-        {"generated": non_finite},
-        "not-the-request-digest",
-    )
+    try:
+        verified = _is_verified(
+            200,
+            "VERIFIED",
+            "VALID",
+            {},
+            {"generated": non_finite},
+            "not-the-request-digest",
+        )
+    except Exception as exc:
+        raise AssertionError(f"a non-finite stored request raised {exc!r}") from exc
+    assert not verified
 
 
 _ATTEMPT_IDS = st.text(
