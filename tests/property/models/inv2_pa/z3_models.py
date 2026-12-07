@@ -6,7 +6,7 @@ model). The model-to-code correspondence is checked by ``conform_*`` in test_inv
 
 from __future__ import annotations
 
-import z3
+import z3  # pyright: ignore[reportMissingImports]
 
 S = z3.StringSort()
 
