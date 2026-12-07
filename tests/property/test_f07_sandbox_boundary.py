@@ -148,24 +148,191 @@ def _last_mount(argv: list[str], target: str) -> tuple[str, str] | None:
     return mounts[-1] if mounts else None
 
 
-_BIND_FLAGS = {"--bind", "--ro-bind", "--bind-try", "--ro-bind-try", "--dev-bind"}
-_READ_ONLY_FLAGS = {"--ro-bind", "--ro-bind-try"}
+# bwrap option -> (argument count, index of the destination argument or None, access class).
+# "w" replaces the destination with something the sandbox may write; "ro" with a read-only view.
+_MOUNT_OPTIONS: dict[str, tuple[int, int, str]] = {
+    "--bind": (2, 1, "w"),
+    "--bind-try": (2, 1, "w"),
+    "--dev-bind": (2, 1, "w"),
+    "--dev-bind-try": (2, 1, "w"),
+    "--bind-fd": (2, 1, "w"),
+    "--bind-data": (2, 1, "w"),
+    "--tmpfs": (1, 0, "w"),
+    "--dir": (1, 0, "w"),
+    "--dev": (1, 0, "w"),
+    "--proc": (1, 0, "w"),
+    "--mqueue": (1, 0, "w"),
+    "--tmp-overlay": (1, 0, "w"),
+    "--overlay": (3, 2, "w"),
+    "--file": (2, 1, "w"),
+    "--symlink": (2, 1, "w"),
+    "--ro-bind": (2, 1, "ro"),
+    "--ro-bind-try": (2, 1, "ro"),
+    "--ro-bind-fd": (2, 1, "ro"),
+    "--ro-bind-data": (2, 1, "ro"),
+    "--ro-overlay": (1, 0, "ro"),
+    "--remount-ro": (1, 0, "remount"),
+}
+_NON_MOUNT_ARITY = {
+    "--unshare-all": 0,
+    "--unshare-user": 0,
+    "--unshare-user-try": 0,
+    "--unshare-pid": 0,
+    "--unshare-net": 0,
+    "--unshare-ipc": 0,
+    "--unshare-uts": 0,
+    "--unshare-cgroup": 0,
+    "--unshare-cgroup-try": 0,
+    "--share-net": 0,
+    "--new-session": 0,
+    "--die-with-parent": 0,
+    "--disable-userns": 0,
+    "--assert-userns-disabled": 0,
+    "--clearenv": 0,
+    "--cap-drop": 1,
+    "--cap-add": 1,
+    "--perms": 1,
+    "--size": 1,
+    "--setenv": 2,
+    "--unsetenv": 1,
+    "--chdir": 1,
+    "--hostname": 1,
+    "--uid": 1,
+    "--gid": 1,
+    "--chmod": 2,
+    "--seccomp": 1,
+    "--overlay-src": 1,
+    "--lock-file": 1,
+    "--sync-fd": 1,
+    "--info-fd": 1,
+    "--json-status-fd": 1,
+    "--userns": 1,
+    "--userns2": 1,
+    "--pidns": 1,
+    "--exec-label": 1,
+    "--file-label": 1,
+    "--argv0": 1,
+}
+_READ_ONLY_FLAGS = {name for name, (_n, _d, kind) in _MOUNT_OPTIONS.items() if kind == "ro"}
+_WRITABLE_FLAGS = {name for name, (_n, _d, kind) in _MOUNT_OPTIONS.items() if kind == "w"}
+
+
+def _mounts(argv: list[str]) -> list[tuple[str, str]]:
+    """Parse argv by option arity into ordered (flag, destination) mounts; stop at "--"."""
+    mounts: list[tuple[str, str]] = []
+    index = 0
+    while index < len(argv) and argv[index] != "--":
+        flag = argv[index]
+        if flag in _MOUNT_OPTIONS:
+            count, dest, _kind = _MOUNT_OPTIONS[flag]
+            mounts.append((flag, argv[index + 1 + dest]))
+        elif flag not in _NON_MOUNT_ARITY:
+            raise AssertionError(f"unknown bwrap option {flag!r}: classify it before trusting it")
+        else:
+            count = _NON_MOUNT_ARITY[flag]
+        index += 1 + count
+    return mounts
+
+
+def _real(path: str) -> str:
+    return os.path.realpath(path)
 
 
 def _effective_mount(argv: list[str], target: str) -> tuple[str, str]:
-    """Resolve the final mount covering target: exact or ancestor destination, last wins."""
-    covering = [
-        (flag, argv[index + 2])
-        for index, flag in enumerate(argv[:-2])
-        if flag in _BIND_FLAGS and _is_ancestor(argv[index + 2], target)
-    ]
-    assert covering, f"no mount covers {target}"
-    return covering[-1]
+    """Resolve the final mount covering target (realpath compare, last covering mount wins).
+
+    A later mount on an ancestor hides everything earlier below it, so it overrides. A
+    --remount-ro only changes the mount it names, never a deeper mount made after it.
+    """
+    real_target = _real(target)
+    state: tuple[str, str] | None = None
+    for flag, dest in _mounts(argv):
+        real_dest = _real(dest)
+        if not _is_ancestor(real_dest, real_target):
+            continue
+        if _MOUNT_OPTIONS[flag][2] == "remount":
+            if state is not None and _real(state[1]) == real_dest:
+                state = ("--ro-bind", state[1])
+            continue
+        state = (flag, dest)
+    assert state is not None, f"no mount covers {target}"
+    return state
 
 
 def _is_ancestor(root: str, path: str) -> bool:
     """Whether a mount at root can replace path or one of its parent directories."""
     return path == root or path.startswith(root.rstrip("/") + "/")
+
+
+@pytest.mark.parametrize("flag", sorted(_WRITABLE_FLAGS))
+def test_effective_mount_flags_writable_ancestor_as_not_read_only(
+    flag: str, tmp_path: Path
+) -> None:
+    """Deterministic oracle check: every writable ancestor mount defeats the read-only claim."""
+    argv = _synthetic_argv(flag, str(tmp_path), str(tmp_path / "read"))
+    assert _effective_mount(argv, str(tmp_path / "read"))[0] not in _READ_ONLY_FLAGS
+
+
+def test_effective_mount_reports_plain_ro_bind_as_read_only(tmp_path: Path) -> None:
+    read = tmp_path / "read"
+    argv = ["--ro-bind", "/", "/", "--ro-bind", str(tmp_path), str(tmp_path), "--", "x"]
+    assert _effective_mount(argv, str(read))[0] in _READ_ONLY_FLAGS
+    # an earlier writable ancestor is hidden by the later read-only exact mount
+    argv = ["--bind", str(tmp_path), str(tmp_path), "--ro-bind", str(read), str(read)]
+    assert _effective_mount(argv, str(read))[0] in _READ_ONLY_FLAGS
+    # remount-ro on the mount that covers the target makes it read-only
+    argv = ["--bind", str(tmp_path), str(tmp_path), "--remount-ro", str(tmp_path)]
+    assert _effective_mount(argv, str(read))[0] in _READ_ONLY_FLAGS
+
+
+def test_effective_mount_resolves_symlink_alias_ancestor(tmp_path: Path) -> None:
+    real = tmp_path / "real"
+    (real / "read").mkdir(parents=True)
+    alias = tmp_path / "alias"
+    alias.symlink_to(real)
+    argv = ["--ro-bind", str(real / "read"), str(real / "read"), "--bind", str(alias), str(alias)]
+    assert _effective_mount(argv, str(real / "read"))[0] == "--bind"
+    # and the alias form of the target is covered by a mount named through the real path
+    argv = ["--ro-bind", "/", "/", "--bind", str(real), str(real)]
+    assert _effective_mount(argv, str(alias / "read"))[0] == "--bind"
+
+
+def test_effective_mount_rejects_unknown_option() -> None:
+    with pytest.raises(AssertionError, match="unknown bwrap option"):
+        _mounts(["--brand-new-mount", "a", "b"])
+
+
+def _synthetic_argv(flag: str, ancestor: str, read: str) -> list[str]:
+    """Read-only root, read root bound read-only, then a writable mount at the ancestor."""
+    count, dest, _kind = _MOUNT_OPTIONS[flag]
+    args = ["x"] * count
+    args[dest] = ancestor
+    return ["--ro-bind", "/", "/", "--ro-bind", read, read, flag, *args, "--", "true"]
+
+
+@settings(max_examples=25, deadline=None)
+@given(_COMPONENT, _COMPONENT, st.sampled_from(sorted(_WRITABLE_FLAGS)))
+def test_oracle_flags_any_writable_ancestor_appended_to_real_policy(
+    read_name: str, write_name: str, flag: str
+) -> None:
+    """The oracle has teeth: a writable ancestor appended to a real policy is never read-only."""
+    _need()
+    bwrap = importlib.import_module("cairnwork_sandbox.bwrap")
+    with tempfile.TemporaryDirectory(prefix="f07-oracle-") as temporary:
+        base = Path(temporary).resolve()
+        home = base / "home"
+        read = base / f"read-{read_name}"
+        write = base / f"write-{write_name}"
+        home.mkdir()
+        read.mkdir()
+        write.mkdir()
+        argv = bwrap.BACKEND.policy((read,), (write,), home=home).text.splitlines()
+        assert _effective_mount(argv, str(read))[0] in _READ_ONLY_FLAGS
+        count, dest, _kind = _MOUNT_OPTIONS[flag]
+        args = ["x"] * count
+        args[dest] = str(base)
+        tampered = [*argv, flag, *args]
+        assert _effective_mount(tampered, str(read))[0] not in _READ_ONLY_FLAGS
 
 
 def _profile_access_sections(profile: str) -> tuple[str, str]:
