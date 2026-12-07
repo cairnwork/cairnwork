@@ -34,8 +34,9 @@ def _seg():
     model language is a SUPERSET of ORIGIN's; a property proved for every model member holds
     for every ORIGIN match (conformance: Python match => model match)."""
     r = lambda a, b: z3.Range(chr(a), chr(b))  # noqa: E731
-    return z3.Plus(z3.Union(r(0, 0x1F), r(0x21, 0x2E), r(0x30, 0x39), r(0x3B, 0x3F),
-                            r(0x41, 0x2FFFF)))
+    return z3.Plus(
+        z3.Union(r(0, 0x1F), r(0x21, 0x2E), r(0x30, 0x39), r(0x3B, 0x3F), r(0x41, 0x2FFFF))
+    )
 
 
 def origin_re():
@@ -82,20 +83,36 @@ _OID_EDGES = ["a" * 40, "a" * 64, "a" * 41, "A" * 40, "g" * 40, "a" * 63, "", "0
 
 
 @settings(max_examples=150, deadline=None)
-@given(st.one_of(st.text(alphabet="0123456789abcdefABg^\n", min_size=38, max_size=66),
-                 st.sampled_from(_OID_EDGES)))
+@given(
+    st.one_of(
+        st.text(alphabet="0123456789abcdefABg^\n", min_size=38, max_size=66),
+        st.sampled_from(_OID_EDGES),
+    )
+)
 def test_pur_027_model_conformance(s):
     assert _z3_member(s, oid_re()) == bool(treecompare._OID.fullmatch(s))
 
 
-_ORIGIN_EDGES = ["https://github.com/a/b", "https://github.com/a/b/", "https://u@github.com/a/b",
-                 "https://github.com/a/b c", "https://github.com/a//b", "https://github.com/a/b　",
-                 "https://github.com/a/b.git", "https://github.com/a:b/c", "http://github.com/a/b"]
+_ORIGIN_EDGES = [
+    "https://github.com/a/b",
+    "https://github.com/a/b/",
+    "https://u@github.com/a/b",
+    "https://github.com/a/b c",
+    "https://github.com/a//b",
+    "https://github.com/a/b　",
+    "https://github.com/a/b.git",
+    "https://github.com/a:b/c",
+    "http://github.com/a/b",
+]
 
 
 @settings(max_examples=150, deadline=None)
-@given(st.one_of(st.text(alphabet="ab/:@ .\t　é").map(lambda t: "https://github.com/" + t),
-                 st.sampled_from(_ORIGIN_EDGES)))
+@given(
+    st.one_of(
+        st.text(alphabet="ab/:@ .\t　é").map(lambda t: "https://github.com/" + t),
+        st.sampled_from(_ORIGIN_EDGES),
+    )
+)
 def test_pur_044_model_conformance(s):
     if lineage.ORIGIN.fullmatch(s):  # one-directional: the model over-approximates
         assert _z3_member(s, origin_re())
@@ -107,4 +124,4 @@ def test_pur_027_program_gate_is_the_regex(commit):
     if treecompare._OID.fullmatch(commit):
         return
     with pytest.raises(GitCommandError, match="full lowercase hex"):
-        treecompare.tree_differences(__import__("pathlib").Path("/nonexistent"), commit, "/x")
+        treecompare.tree_differences(__import__("pathlib").Path("/nonexistent"), commit, "/x")  # pyright: ignore[reportArgumentType]
