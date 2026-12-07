@@ -4,21 +4,13 @@ Family: F07 (bwrap/seatbelt/confined/recovery). Common rule: for any mount, mask
 child-process combination, read roots stay visible, writes stay inside declared roots, and
 children cannot make execute hang.
 
-Historical sources: 961a1c5c (#378, PR #395) rejected bwrap credential masks over read roots;
-f01ab36e (#391, PR #472) ordered private trees before declared write mounts;
-43ddac29 (#1997, PR #1998) added a narrowly scoped Seatbelt system read;
-5566e5f5 (#499, PR #1162) bounded execute when a descendant retained stdout;
-13461cd2 (#1849, PR #1858) bounded process-sweep scope; 39101629 (#1796, PR #1800)
-made recovery cleanup depend on confirmed process and directory cleanup.
+Sources: 961a1c5c (#378) credential masks vs read roots; f01ab36e (#391) private trees before
+write mounts; 43ddac29 (#1997) Seatbelt system read; 5566e5f5 (#499), 13461cd2 (#1849),
+39101629 (#1796) child-pipe, process-sweep and recovery changes.
 
-This file exercises the directly callable policy builders and their mount semantics. It
-covers the policy properties introduced by 43ddac29, f01ab36e, and 961a1c5c. It does not cover
-confined child-process timing or recovery: the child-pipe behavior requires an OS process witness
-to test meaningfully, and recovery requires its ledger/notary/journal contract rather than a
-standalone pure oracle. Uncovered family members: 13461cd2, 39101629, 22914153, e7a1e95d,
-5566e5f5, cf0900b9, c9ea2402, b5fa9008, 632e3d96, fab50aae, 3e0242ed, 1c638114, 972551e0,
-e7ae1185, 4e82b5fd. The cited child-pipe, process-sweep, and recovery changes need dedicated
-integration witnesses.
+This file exercises the directly callable policy builders and their mount semantics
+(43ddac29, f01ab36e, 961a1c5c). Child-pipe timing, process sweep and recovery (13461cd2,
+39101629, 5566e5f5 and other family members) need OS-process or ledger witnesses, not covered.
 """
 
 from __future__ import annotations
@@ -49,6 +41,12 @@ def _need() -> tuple[Any, Any]:
             pytest.skip(f"target module unavailable in parent checkout: {exc.name}")
         raise
     return sandbox, seatbelt
+
+
+def _scratch(prefix: str) -> tempfile.TemporaryDirectory[str]:
+    """Scratch dir under $HOME: on Linux /tmp sits below the builder's own --tmpfs, which the
+    oracle rightly refuses (fail-closed), so builder-driven tests keep their paths outside it."""
+    return tempfile.TemporaryDirectory(prefix=prefix, dir=Path.home())
 
 
 _COMPONENT = st.text(alphabet="abcdefghijklmnopqrstuvwxyz0123456789_-", min_size=1, max_size=12)
@@ -85,7 +83,7 @@ def test_bwrap_declared_write_mount_wins_over_read_only_root(
     """The generated write root's final mount is writable, while the host root is read-only."""
     _sandbox, _seatbelt = _need()
     bwrap = importlib.import_module("cairnwork_sandbox.bwrap")
-    with tempfile.TemporaryDirectory(prefix="f07-roots-") as temporary:
+    with _scratch("f07-roots-") as temporary:
         base = Path(temporary).resolve()
         home = base / "home"
         read = base / f"read-{read_name}"
@@ -150,8 +148,7 @@ def _last_mount(argv: list[str], target: str) -> tuple[str, str] | None:
     return mounts[-1] if mounts else None
 
 
-# The oracle supports ONE closed subset of bwrap argv; anything else raises
-# AssertionError("unsupported oracle input: ...") instead of guessing.
+# Closed subset of bwrap argv; anything else raises "unsupported oracle input" (fail-closed).
 # Class 1, bind-like mounts: option -> (argument count, destination index, access class).
 _BIND_OPTIONS: dict[str, tuple[int, int, str]] = {
     "--bind": (2, 1, "w"),
@@ -166,8 +163,7 @@ _BIND_OPTIONS: dict[str, tuple[int, int, str]] = {
     "--ro-bind-data": (2, 1, "ro"),
     "--remount-ro": (1, 0, "remount"),
 }
-# Class 2, namespace-altering mounts: accepted only when their destination is unrelated to the
-# queried path (not equal, ancestor or descendant); otherwise path resolution is ambiguous.
+# Class 2, namespace-altering mounts: accepted only when unrelated to the queried path.
 _ALTERING_OPTIONS: dict[str, tuple[int, int]] = {
     "--tmpfs": (1, 0),
     "--dir": (1, 0),
@@ -207,19 +203,14 @@ def _unsupported(reason: str) -> AssertionError:
 
 def _check_path(path: str, what: str) -> None:
     """Accept only normalized absolute paths: no relative, "..", "//" or trailing slash."""
-    ok = path == "/" or (
-        path.startswith("/") and not path.startswith("//") and posixpath.normpath(path) == path
-    )
-    if not ok:
+    if not path.startswith("/"):
+        raise _unsupported(f"{what} {path!r} is not a normalized absolute path")
+    if path != "/" and (path.startswith("//") or posixpath.normpath(path) != path):
         raise _unsupported(f"{what} {path!r} is not a normalized absolute path")
 
 
 def _effective_mount(argv: list[str], target: str) -> tuple[str, str]:
-    """Return the (flag, destination) of the final mount covering target, in argv order.
-
-    A later bind-like mount on an ancestor hides everything earlier below it. A --remount-ro
-    only changes the mount it names. Paths are compared literally, never via the host.
-    """
+    """The (flag, destination) of the final mount covering target; paths compared literally."""
     _check_path(target, "queried path")
     state: tuple[str, str] | None = None
     index = 0
@@ -367,7 +358,7 @@ def test_oracle_real_policy_is_read_only_and_writable_ancestor_flips_it(
     """The real builder output is read-only; any appended writable ancestor mount is not."""
     _need()
     bwrap = importlib.import_module("cairnwork_sandbox.bwrap")
-    with tempfile.TemporaryDirectory(prefix="f07-oracle-") as temporary:
+    with _scratch("f07-oracle-") as temporary:
         base = Path(temporary).resolve()
         home = base / "home"
         read = base / f"read-{read_name}"
@@ -379,6 +370,16 @@ def test_oracle_real_policy_is_read_only_and_writable_ancestor_flips_it(
     assert _is_ro(argv, str(read))
     for ancestor in (str(base), str(read)):
         assert not _is_ro(_with_mount(argv, flag, ancestor), str(read))
+
+
+@pytest.mark.parametrize("flag", ["--tmpfs", "--perms 0555 --tmpfs"])
+def test_oracle_linux_tmpfs_tmp_argv(flag: str) -> None:
+    """Synthetic Linux builder argv: --tmpfs /tmp is harmless outside /tmp, fail-closed inside."""
+    pre = ["--ro-bind", "/", "/", *flag.split(), "/tmp", "--ro-bind", "/h/r", "/h/r"]
+    assert _is_ro(pre, "/h/r/f") and not _is_ro([*pre, "--bind", "/h", "/h"], "/h/r/f")
+    for inside in ("/tmp/f07-x/read", "/tmp", "/tmp/f07-x/read/f"):
+        with pytest.raises(AssertionError, match="alters the namespace"):
+            _effective_mount(pre, inside)
 
 
 def _with_mount(argv: list[str], flag: str, dest: str) -> list[str]:
