@@ -49,7 +49,8 @@ def _stale_error(run_root: Path, candidate_tree: Path) -> str | None:
     account = SimpleNamespace(run_root=run_root, user="acct", python="python3")
     if "candidate_tree" in inspect.signature(run_scrub.stale_run_error).parameters:
         return run_scrub.stale_run_error(account, candidate_tree)
-    return run_scrub.stale_run_error(account)
+    # Deliberate old-signature call: this branch runs only when the parent lacks candidate_tree.
+    return run_scrub.stale_run_error(account)  # pyright: ignore[reportCallIssue]
 
 
 @settings(max_examples=25, deadline=None)
