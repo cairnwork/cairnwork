@@ -44,14 +44,12 @@ IDENT = st.from_regex(r"[a-z][a-z_]{0,9}", fullmatch=True).filter(
 
 
 def _need(module: str, attr: str | None = None) -> Any:
-    """Import ``module`` (or its ``attr``); only a target absent from this revision may be skipped."""
+    """Import ``module`` (or its ``attr``); skip only a target absent here."""
     absent = f"{module}{'.' + attr if attr else ''} not present in this revision"
     try:
         loaded = importlib.import_module(module)
     except ModuleNotFoundError as exc:
-        if not exc.name or not (
-            module == exc.name or module.startswith(exc.name + ".")
-        ):
+        if not exc.name or not (module == exc.name or module.startswith(exc.name + ".")):
             raise
     else:
         if attr is None:
@@ -84,9 +82,7 @@ def test_walrus_in_def_annotation_binds_enclosing_scope(name: str, where: str) -
     else:
         src = f"def helper() -> ({name} := int):\n    pass\n"
     node = ast.parse(src).body[0]
-    assert binds(node, name) is True, (
-        f"{name} is bound by a walrus in a {where} annotation"
-    )
+    assert binds(node, name) is True, f"{name} is bound by a walrus in a {where} annotation"
 
 
 # --- 26b2f4356b: an out-of-scope test path is refused by the receipt roots check ------------

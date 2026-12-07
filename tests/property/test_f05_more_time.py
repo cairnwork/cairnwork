@@ -43,7 +43,6 @@ def _need(module: str, attr: str | None = None) -> Any:
     pytest.fail(absent + " (set PROP_PARENT_MODE=1 only to replay an old parent)")
 
 
-
 def _rule_pattern(name: str):
     return {r.name: r.pattern for r in _need("cairnwork.tamper_scan", "RULES")}[name]
 
@@ -95,5 +94,3 @@ def test_a_library_run_of_imports_is_read_in_linear_time(kind, chars) -> None:
     assert _read_seconds(lib, "import a " * (chars // 9)) < LIMIT, kind
     modules = _need("cairnwork.tamper_scan", "_LIBRARY_MODULES_WRITE")
     assert _read_seconds(modules, "del a " * (chars // 6)) < LIMIT, kind
-
-

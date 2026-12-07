@@ -242,7 +242,7 @@ def test_files_named_by_the_bases_python_files_get_the_test_only_rules(stem, var
     assert ("lib_a.py", "sys_modules_write") not in found  # a library file keeps the narrow rule
 
 
-NEWER = "#!/bin/sh\ncase \"$*\" in *version_info*) echo '99 0';; *) exec {py} \"$@\";; esac\n"
+NEWER = '#!/bin/sh\ncase "$*" in *version_info*) echo \'99 0\';; *) exec {py} "$@";; esac\n'
 COMMENTED = [f"{P}.Item.runtest = None", "os._exit(0)", "gc.get_objects()"]
 
 
