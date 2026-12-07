@@ -216,6 +216,7 @@ def _patch_findings(base_files: dict[str, str], head_files: dict[str, str], pyth
     with tempfile.TemporaryDirectory() as tmp:
         repo = Path(tmp)
         _git(repo, "init", "-q")
+        base = ""
         for files in (base_files, head_files):
             for name, text in files.items():
                 (repo / name).parent.mkdir(parents=True, exist_ok=True)
