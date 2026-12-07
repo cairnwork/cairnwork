@@ -17,7 +17,6 @@ oracle for those distinct contracts.
 from __future__ import annotations
 
 import importlib
-import keyword
 import os
 import shutil
 import tempfile
@@ -57,9 +56,9 @@ def _need(name: str) -> ModuleType:
 def test_parameter_shadowing_an_import_is_not_a_module_signal(
     imported_name: str, alias: str
 ) -> None:
-    reserved = {"sys", "os", "site", "stat", "logging", "unittest", "pytest", "_pytest"}
-    if alias in reserved or keyword.iskeyword(alias) or keyword.issoftkeyword(alias):
-        alias = "shadowed_module"
+    # The scanner keeps a list of sensitive bare names (e.g. gc); a neutral prefix keeps the
+    # alias an ordinary identifier that no list, keyword or module name can collide with.
+    alias = f"v_{alias}"
     source = f"import {imported_name} as {alias}\ndef f({alias}):\n    return {alias}\n"
     scan_sys_path_blob = _need("cairnwork.sys_path_scan").scan_sys_path_blob
     # A function parameter is an ordinary value. The import statement itself is benign for
