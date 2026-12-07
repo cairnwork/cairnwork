@@ -50,9 +50,7 @@ def _run_all(root: Path, count: int, account: Any, run_id: str = "run") -> list[
     """verifiers._run_all over `count` stub specs; returns idle_calls seen at each spec."""
     from cairnwork import verifiers
 
-    ctx: Any = SimpleNamespace(
-        run_root=root, repo=root, account=account, attempt_id="attempt"
-    )
+    ctx: Any = SimpleNamespace(run_root=root, repo=root, account=account, attempt_id="attempt")
     batch = verifiers._Batch(ctx, "/usr/bin/python3", "candidate", 1, None, "", False)  # type: ignore[arg-type]
     specs = [SimpleNamespace(verifier_id=f"v{i}") for i in range(count)]
     seen: list[int] = []
@@ -105,9 +103,7 @@ def test_account_idle_check_precedes_every_later_spec(count: int) -> None:
 
 @settings(max_examples=25, deadline=None)
 @given(count=st.integers(min_value=1, max_value=4), data=st.data(), run_id=SAFE)
-def test_leftover_work_dir_is_a_workspace_error(
-    count: int, data: Any, run_id: str
-) -> None:
+def test_leftover_work_dir_is_a_workspace_error(count: int, data: Any, run_id: str) -> None:
     from cairnwork.workspace import WorkspaceError
 
     index = data.draw(st.integers(min_value=0, max_value=count - 1))
@@ -152,13 +148,14 @@ def test_verified_row_survives_a_core_identity_change(version: str) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         repo = Path(tmp) / "repo"
         _repo(repo)
-        run = lambda *a: subprocess.run(
-            ["git", "-C", str(repo), *a], check=True, capture_output=True, text=True
-        ).stdout.strip()
+
+        def run(*a: str) -> str:
+            return subprocess.run(
+                ["git", "-C", str(repo), *a], check=True, capture_output=True, text=True
+            ).stdout.strip()
+
         base, head = run("rev-parse", "HEAD~1"), run("rev-parse", "HEAD")
-        spec = AcceptanceSpec(
-            "task-1", "sha256:" + "c" * 64, ("pytest",), ("src/a.py",), False
-        )
+        spec = AcceptanceSpec("task-1", "sha256:" + "c" * 64, ("pytest",), ("src/a.py",), False)
         obs = (VerifierObservation("pytest", "artifact-1", "sha256:" + "e" * 64, True),)
         db = Path(tmp) / "n.sqlite"
         verdict = Notary(db).notarize("task-1", "a1", spec, repo, base, head, obs)
@@ -170,9 +167,7 @@ def test_verified_row_survives_a_core_identity_change(version: str) -> None:
 
 @settings(max_examples=25, deadline=None)
 @given(depth=st.integers(min_value=0, max_value=3), name=SAFE)
-def test_make_tree_writable_never_follows_a_symlinked_top(
-    depth: int, name: str
-) -> None:
+def test_make_tree_writable_never_follows_a_symlinked_top(depth: int, name: str) -> None:
     from cairnwork import workspace
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -206,17 +201,16 @@ def _denied(evidence: Any, operation: str, target: str) -> bool:
 @settings(max_examples=25, deadline=None)
 @given(extra=st.integers(min_value=0, max_value=5), noise=SAFE)
 def test_denial_past_the_summary_cap_is_still_found(extra: int, noise: str) -> None:
-    from cairnwork import deny_channel
     from test_deny_channel import line, stream, window
+
+    from cairnwork import deny_channel
 
     cap = deny_channel.MAX_LISTED
     lines = [
         line(f"Sandbox: python3.13(7) deny(1) file-read-data /noise/{noise}/{n}")
         for n in range(cap + extra)
     ]
-    target = line(
-        "Sandbox: python3.13(7) deny(1) file-read-data /private/etc/protocols"
-    )
+    target = line("Sandbox: python3.13(7) deny(1) file-read-data /private/etc/protocols")
     evidence = deny_channel.judge(stream(*lines, target), window())
     assert evidence.state == "DENIED"
     assert _denied(evidence, "file-read-data", "/private/etc/protocols")

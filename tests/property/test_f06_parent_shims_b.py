@@ -19,13 +19,14 @@ import subprocess
 import time
 from typing import Any
 
-import cairnwork.issue_runner as runner
-from cairnwork.core_request import AcceptanceSpec, VerifierObservation
-from cairnwork.intake import Intake
 from conftest import commit_change, git
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from test_issue_runner import FakeGitHub, _git_without_credentials, issue, setup  # noqa: F401
+
+import cairnwork.issue_runner as runner
+from cairnwork.core_request import AcceptanceSpec, VerifierObservation
+from cairnwork.intake import Intake
 
 _NUMBERS = itertools.count(100)
 ATTEMPT = "a" + "1" * 16
@@ -42,9 +43,7 @@ def _notarize(setup: Any, taken: dict[str, Any], commit: str) -> None:
         request.base_commit,
         commit,
     )
-    spec = AcceptanceSpec(
-        taken["task_id"], "sha256:" + "c" * 64, ("pytest",), tuple(diff.split())
-    )
+    spec = AcceptanceSpec(taken["task_id"], "sha256:" + "c" * 64, ("pytest",), tuple(diff.split()))
     obs = (VerifierObservation("pytest", "artifact-1", "sha256:" + "e" * 64, True),)
     setup["intake"].notary.notarize(
         taken["task_id"],
@@ -113,9 +112,7 @@ def test_a_normal_exit_leaves_no_group_member_running(extra: int) -> None:
         deadline = time.monotonic() + 5
         while any(_alive(p) for p in pids) and time.monotonic() < deadline:
             time.sleep(0.05)
-        assert not [p for p in pids if _alive(p)], (
-            "a group member outlived the hook run"
-        )
+        assert not [p for p in pids if _alive(p)], "a group member outlived the hook run"
     finally:
         for pid in pids:
             try:
