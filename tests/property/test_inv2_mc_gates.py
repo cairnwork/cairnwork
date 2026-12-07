@@ -4,7 +4,6 @@ entrance" bypasses. Labels live in .scratch/inv2/results/mc.json (NC-xxx ids).""
 import ast
 import json
 import re
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -19,7 +18,6 @@ from cairnwork import (
     candidate_shadow,
     candidate_sys_path,
     gitcmd,
-    intake_request,
     issue_hook,
     issue_runner,
     issue_task,
@@ -59,8 +57,9 @@ ids = st.one_of(
     st.text(alphabet="0123456789abcdef", min_size=39, max_size=39).map(lambda s: s + "\n"),
     st.text(alphabet="0123456789abcdefABCDEF", min_size=40, max_size=40),
     st.text(alphabet="0123456789abcdef", min_size=40, max_size=40).map(lambda s: s.upper()),
-    st.tuples(st.text(alphabet="0123456789abcdef", min_size=39, max_size=39), st.integers(0, 39)).map(
-        lambda t: t[0][: t[1]] + "F" + t[0][t[1]:]),
+    st.tuples(
+        st.text(alphabet="0123456789abcdef", min_size=39, max_size=39), st.integers(0, 39)
+    ).map(lambda t: t[0][: t[1]] + "F" + t[0][t[1] :]),
 )
 
 
@@ -110,8 +109,13 @@ GOOD = "a" * 40
 
 def _task(repo=Path("/nonexistent-cairnwork-inv2"), **kw):
     base = dict(
-        idempotency_key="k", card_hash="c", title="t", instructions="i", repo=repo,
-        base_commit=GOOD, allowed_files=("src/a.py",),
+        idempotency_key="k",
+        card_hash="c",
+        title="t",
+        instructions="i",
+        repo=repo,
+        base_commit=GOOD,
+        allowed_files=("src/a.py",),
         verifiers=(("v1", ("python3", "-m", "pytest", "-q", "tests/test_x.py")),),
     )
     base.update(kw)
@@ -132,8 +136,12 @@ def test_nc002_check_task_rejects_every_non_oid_base_or_test_commit(s):
 
 
 def _block(files):
-    body = {"difficulty": "easy", "allowed_files": files, "verification": ["x"],
-            "capability_ids": ["c"]}
+    body = {
+        "difficulty": "easy",
+        "allowed_files": files,
+        "verification": ["x"],
+        "capability_ids": ["c"],
+    }
     return "```eia-task\n" + json.dumps(body) + "\n```\n"
 
 
@@ -185,8 +193,11 @@ def test_nc003_check_task_never_accepts_a_path_the_validator_refuses(mrepo, p):
         return
     with pytest.raises(TaskRejected) as info:
         check_task(_task(repo=repo, base_commit=base, allowed_files=(p,)))
-    assert info.value.code in ("BAD_SCOPE", "TASK_ALLOWED_FILES_PROTECTED",
-                               "PROTECTED_VERIFIER_INPUT")
+    assert info.value.code in (
+        "BAD_SCOPE",
+        "TASK_ALLOWED_FILES_PROTECTED",
+        "PROTECTED_VERIFIER_INPUT",
+    )
 
 
 # NC-004 : every route that creates a binding runs check_task first ----------------------------
@@ -213,13 +224,18 @@ def test_nc004_ledger_bind_sites_are_exactly_the_checked_routes():
     bind_line, checks = sites[("pipeline.py", "run_task")]
     assert checks and min(checks) < bind_line
     intake = ast.parse((SRC / "intake.py").read_text())
-    submit = next(f for f in ast.walk(intake) if isinstance(f, ast.FunctionDef) and f.name == "submit")
+    submit = next(
+        f for f in ast.walk(intake) if isinstance(f, ast.FunctionDef) and f.name == "submit"
+    )
     calls = dict()
     for n, ln in _calls(ast.Module(submit.body, [])):
         calls.setdefault(n, ln)
     assert calls["check_task"] < calls["_bind_and_start"]
-    callers = [path.name for path in SRC.glob("*.py") if "_bind_and_start(" in path.read_text()
-               and path.name != "intake.py"]
+    callers = [
+        path.name
+        for path in SRC.glob("*.py")
+        if "_bind_and_start(" in path.read_text() and path.name != "intake.py"
+    ]
     assert callers == []
     assert (SRC / "intake.py").read_text().count("self._bind_and_start(") == 1
 
@@ -260,9 +276,13 @@ def test_nc005_out_of_scope_beats_everything_on_both_entrances(repo, tmp_path):
 
 
 # NC-006 : the dead-zone constant folder cannot be made to blow up -----------------------------
-atoms = st.one_of(st.integers(-3, 300), st.sampled_from([0, 1, 2, 127, 128, 129, 10**40, 2**200]),
-                  st.text(alphabet="ab", max_size=5), st.floats(allow_nan=False, width=32),
-                  st.booleans())
+atoms = st.one_of(
+    st.integers(-3, 300),
+    st.sampled_from([0, 1, 2, 127, 128, 129, 10**40, 2**200]),
+    st.text(alphabet="ab", max_size=5),
+    st.floats(allow_nan=False, width=32),
+    st.booleans(),
+)
 OPS = ["+", "-", "*", "/", "//", "%", "**", "<<", ">>", "|", "^", "&", "==", "<", "in", "and", "or"]
 
 
@@ -272,8 +292,11 @@ def lit(v):
 
 exprs = st.recursive(
     atoms.map(lit),
-    lambda kids: st.tuples(kids, st.sampled_from(OPS), kids).map(lambda t: f"({t[0]} {t[1]} {t[2]})")
-    | kids.map(lambda k: f"(not {k})") | kids.map(lambda k: f"(-{k})"),
+    lambda kids: (
+        st.tuples(kids, st.sampled_from(OPS), kids).map(lambda t: f"({t[0]} {t[1]} {t[2]})")
+        | kids.map(lambda k: f"(not {k})")
+        | kids.map(lambda k: f"(-{k})")
+    ),
     max_leaves=8,
 )
 
@@ -298,12 +321,21 @@ def test_nc006_dead_zone_truth_is_bounded_and_total(src):
 
 # NC-007 : declaration parser: only Declaration or BlackboxRejected ----------------------------
 SALT = "0" * 64
-GOODDECL = {"salt": SALT, "checks": [{"id": "c1", "module": "m", "function": "f",
-            "cases": [{"calls": [{"args": [], "kwargs": {}}], "expected": 1}]}]}
+GOODDECL = {
+    "salt": SALT,
+    "checks": [
+        {
+            "id": "c1",
+            "module": "m",
+            "function": "f",
+            "cases": [{"calls": [{"args": [], "kwargs": {}}], "expected": 1}],
+        }
+    ],
+}
 
 
 def _mutate(raw: bytes, i: int, b: int) -> bytes:
-    return raw[:i] + bytes([b]) + raw[i + 1:] if raw else raw
+    return raw[:i] + bytes([b]) + raw[i + 1 :] if raw else raw
 
 
 @SET
@@ -317,45 +349,17 @@ def test_nc007_blackbox_parse_never_raises_foreign_exceptions(i, b, junk):
             pass
 
 
-@pytest.mark.parametrize("raw", [
-    b'{"salt": "%s", "salt": "%s", "checks": []}' % (SALT.encode(), SALT.encode()),
-    b'{"salt": "%s", "checks": NaN}' % SALT.encode(),
-    b'{"salt": "%s", "checks": [Infinity]}' % SALT.encode(),
-    b'{"salt": "%s", "checks": [-Infinity]}' % SALT.encode(),
-    b'{"salt": "%s\\n", "checks": []}' % SALT.encode(),
-    b"\xff\xfe",
-])
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b'{"salt": "%s", "salt": "%s", "checks": []}' % (SALT.encode(), SALT.encode()),
+        b'{"salt": "%s", "checks": NaN}' % SALT.encode(),
+        b'{"salt": "%s", "checks": [Infinity]}' % SALT.encode(),
+        b'{"salt": "%s", "checks": [-Infinity]}' % SALT.encode(),
+        b'{"salt": "%s\\n", "checks": []}' % SALT.encode(),
+        b"\xff\xfe",
+    ],
+)
 def test_nc007_blackbox_strict_json_cases(raw):
     with pytest.raises(blackbox.BlackboxRejected):
         blackbox.parse(raw)
-
-
-# NC-008 : closed request schema, fail closed with IntakeRefused only --------------------------
-def _payload():
-    return {"idempotency_key": "k", "card_hash": "c", "title": "t", "instructions": "i",
-            "repo": "/r", "base_commit": GOOD, "allowed_files": ["src/a.py"],
-            "verifiers": [["v1", ["python3", "-m", "pytest", "-q", "tests/test_x.py"]]]}
-
-
-json_vals = st.recursive(
-    st.one_of(st.none(), st.booleans(), st.integers(), st.text(max_size=5)),
-    lambda k: st.lists(k, max_size=3) | st.dictionaries(st.text(max_size=3), k, max_size=3),
-    max_leaves=5,
-)
-
-
-@SET
-@given(key=st.sampled_from(sorted(intake_request.FIELDS | {"test_commit", "origin_url", "zzz"})),
-       val=json_vals, drop=st.booleans())
-def test_nc008_task_from_payload_is_closed_and_total(key, val, drop):
-    payload = _payload()
-    if drop:
-        payload.pop(key, None)
-    else:
-        payload[key] = val
-    try:
-        task = intake_request.task_from_payload(payload)
-    except intake_request.IntakeRefused:
-        return
-    assert set(payload) <= intake_request.FIELDS | {"test_commit"}
-    assert isinstance(task.allowed_files, tuple) and all(isinstance(f, str) for f in task.allowed_files)

@@ -12,11 +12,10 @@ import stat
 import pytest
 from conftest import git
 
-from cairnwork import bytecode_walk, candidate_symlink_roots as csr, grant_read, issue_runner
-from cairnwork import notary_migrate
+from cairnwork import bytecode_walk, grant_read, issue_runner, notary_migrate
+from cairnwork import candidate_symlink_roots as csr
 from cairnwork.intake_request import IntakeRefused
 from cairnwork.issue_runner import IssueRefused
-from cairnwork.notary import NotarySchemaMismatch
 from cairnwork.ownership import InvalidOwnershipValue, OwnershipLedger, request_digest
 from cairnwork.pipeline import TestCommitRejected
 
@@ -91,8 +90,7 @@ A, B = "a" * 40, "b" * 40
 
 def test_nc031_parent_shape_and_on_main(monkeypatch, tmp_path):
     seen = []
-    monkeypatch.setattr(issue_runner, "require_on_main",
-                        lambda clone, sha, fetch: seen.append(sha))
+    monkeypatch.setattr(issue_runner, "require_on_main", lambda clone, sha, fetch: seen.append(sha))
     assert issue_runner._test_base(Gh([A]), tmp_path, B, Store(has=False)) == A
     assert issue_runner._test_base(Gh(), tmp_path, B, Store([A])) == A
     for parents in ([], [A, B], ["zz"], [A.upper()], [A + "0"]):  # 0, 2 parents, non-oid
@@ -100,8 +98,10 @@ def test_nc031_parent_shape_and_on_main(monkeypatch, tmp_path):
             issue_runner._test_base(Gh(parents), tmp_path, B, Store(has=False))
         assert e.value.code == "TASK_TEST_COMMIT_SHAPE"
     assert seen == [A, A]  # shape-refused parents never reach the on-main check
+
     def not_on_main(clone, sha, fetch):
         raise RuntimeError("no")
+
     monkeypatch.setattr(issue_runner, "require_on_main", not_on_main)
     with pytest.raises(IssueRefused) as e:
         issue_runner._test_base(Gh([A]), tmp_path, B, Store(has=False))
@@ -112,8 +112,12 @@ def test_nc031_parent_shape_and_on_main(monkeypatch, tmp_path):
     with pytest.raises(RuntimeError, match="boom"):
         issue_runner._test_base(Gh(exc=RuntimeError("boom")), tmp_path, B, Store(has=False))
     with pytest.raises(IssueRefused) as e:
-        issue_runner._test_base(Gh(), tmp_path, B,
-                                Store(exc=TestCommitRejected("TEST_STORE_UNSAFE", "x"), required=True))
+        issue_runner._test_base(
+            Gh(),
+            tmp_path,
+            B,
+            Store(exc=TestCommitRejected("TEST_STORE_UNSAFE", "x"), required=True),
+        )
     assert e.value.code == "TASK_TEST_STORE_UNSAFE"
 
 
@@ -124,7 +128,9 @@ def test_nc039_probe_refuses_non_notary_and_wal_without_writing(tmp_path):
     before = junk.read_bytes()
     with pytest.raises(IntakeRefused):
         notary_migrate.refuse_unmigrated(junk)
-    assert junk.read_bytes() == before and sorted(p.name for p in tmp_path.iterdir()) == ["junk.sqlite"]
+    assert junk.read_bytes() == before and sorted(p.name for p in tmp_path.iterdir()) == [
+        "junk.sqlite"
+    ]
     wal = tmp_path / "wal.sqlite"
     c = sqlite3.connect(wal)
     c.execute("PRAGMA journal_mode=WAL")
@@ -150,13 +156,29 @@ def test_nc040_values_validated_before_any_write(tmp_path):
     ok = {"a": [1, "x", None, True, 1.5]}
     led.bind("k1", ok, "nexus-new", "c1")
     bad_requests = [
-        {1: "x"}, {"a": {1, 2}}, {"a": float("nan")}, {"a": math.inf}, {"a": b"x"},
-        {"a": (1, 2)}, {"a": object()}, [1], "s", None,
+        {1: "x"},
+        {"a": {1, 2}},
+        {"a": float("nan")},
+        {"a": math.inf},
+        {"a": b"x"},
+        {"a": (1, 2)},
+        {"a": object()},
+        [1],
+        "s",
+        None,
     ]
     for req in bad_requests:
         with pytest.raises(InvalidOwnershipValue):
             led.bind("k2", req, "nexus-new", "c2")
-    for key, card in [("", "c"), (" k", "c"), ("k ", "c"), (5, "c"), ("k", ""), ("k", "c "), ("k", None)]:
+    for key, card in [
+        ("", "c"),
+        (" k", "c"),
+        ("k ", "c"),
+        (5, "c"),
+        ("k", ""),
+        ("k", "c "),
+        ("k", None),
+    ]:
         with pytest.raises(InvalidOwnershipValue):
             led.bind(key, ok, "nexus-new", card)
     with pytest.raises(InvalidOwnershipValue):
@@ -212,8 +234,13 @@ def test_nc053_unreadable_hardlinked_file_is_an_error_row_not_clean(tmp_path):
 
 # NC-055 : candidate_symlink_roots ---------------------------------------------------------------
 def real(root, table):
-    return csr._real(root, {csr._fold(k): [v.encode() if isinstance(v, str) else v for v in vs]
-                            for k, vs in table.items()})
+    return csr._real(
+        root,
+        {
+            csr._fold(k): [v.encode() if isinstance(v, str) else v for v in vs]
+            for k, vs in table.items()
+        },
+    )
 
 
 def test_nc055_real_resolution_and_refusals():
@@ -227,7 +254,7 @@ def test_nc055_real_resolution_and_refusals():
     with pytest.raises(ValueError, match="cannot be resolved"):
         real("a", {"a": ["x", "y"]})  # two spellings: ambiguous
     assert real("a", {"a": ["a"]}) is None  # a closed cycle names no directory
-    chain = {f"l{i}": [f"l{i+1}"] for i in range(200)}
+    chain = {f"l{i}": [f"l{i + 1}"] for i in range(200)}
     with pytest.raises(ValueError):
         real("l0", chain)
     with pytest.raises(ValueError, match="too long"):

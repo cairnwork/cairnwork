@@ -64,9 +64,11 @@ def test_nc036_recheck_error_and_missing_inputs_fail_closed():
             pass
     with pytest.raises(ZeroDivisionError):  # the run's own error propagates untouched
         with mask_recheck.guard(Backend(text), pol(text)):
-            1 / 0
+            raise ZeroDivisionError
+
     class NotBwrap(Backend):
         name = "seatbelt"
+
     with mask_recheck.guard(NotBwrap("different"), pol(text, inputs=None)):
         pass  # other backends: a no-op (observation)
 
@@ -74,8 +76,12 @@ def test_nc036_recheck_error_and_missing_inputs_fail_closed():
 # NC-058 : verifier ids ---------------------------------------------------------------------------
 def task(**kw):
     base = dict(
-        idempotency_key="k", card_hash="c", title="t", instructions="i",
-        repo=__import__("pathlib").Path("/nonexistent-cairnwork-inv2"), base_commit=GOOD,
+        idempotency_key="k",
+        card_hash="c",
+        title="t",
+        instructions="i",
+        repo=__import__("pathlib").Path("/nonexistent-cairnwork-inv2"),
+        base_commit=GOOD,
         allowed_files=("src/a.py",),
         verifiers=(("v1", ("python3", "-m", "pytest", "-q", "tests/test_x.py")),),
     )
@@ -83,23 +89,36 @@ def task(**kw):
     return TaskSpec(**base)
 
 
-def test_nc058_reserved_ids_are_refused_by_check_task_and_the_predicate():
+def test_nc058_reserved_ids_are_refused_by_check_task_and_the_predicate(monkeypatch):
+    from cairnwork import pipeline
+
+    # the repo-dependent gates are stubbed so the verifier-id checks (not git) decide the code
+    monkeypatch.setattr(pipeline, "gate_import_paths", lambda *a, **k: ())
+    monkeypatch.setattr(pipeline, "protected_verifier_inputs", lambda *a, **k: ())
     assert reserved(f"{PREFIX}anything") and not reserved("v1")
     v = ("python3", "-m", "pytest", "-q", "tests/test_x.py")
+    check_task(task())  # the stubbed gates let a plain id through
     with pytest.raises(TaskRejected) as e:
         check_task(task(verifiers=((f"{PREFIX}x", v),)))
-    assert e.value.code in ("BAD_VERIFIER", "PYTEST_CONFIG_ERROR") or e.value.code
-    assert e.value.code != "ACCEPTED"
+    assert e.value.code == "BAD_VERIFIER"
 
 
 # NC-060 : p2p selection ---------------------------------------------------------------------------
-@pytest.mark.parametrize("cfg,ok", [
-    ({}, True), ({"p2p_selection": "off"}, True), ({"p2p_selection": "bogus"}, False),
-    ({"p2p_selection": 1}, False), ({"p2p_time_budget_seconds": 0}, False),
-    ({"p2p_time_budget_seconds": 86401}, False), ({"p2p_time_budget_seconds": True}, False),
-    ({"p2p_time_budget_seconds": 1.5}, False), ({"p2p_time_budget_seconds": "5"}, False),
-    ({"p2p_time_budget_seconds": 86400}, True),
-])
+@pytest.mark.parametrize(
+    "cfg,ok",
+    [
+        ({}, True),
+        ({"p2p_selection": "off"}, True),
+        ({"p2p_selection": "bogus"}, False),
+        ({"p2p_selection": 1}, False),
+        ({"p2p_time_budget_seconds": 0}, False),
+        ({"p2p_time_budget_seconds": 86401}, False),
+        ({"p2p_time_budget_seconds": True}, False),
+        ({"p2p_time_budget_seconds": 1.5}, False),
+        ({"p2p_time_budget_seconds": "5"}, False),
+        ({"p2p_time_budget_seconds": 86400}, True),
+    ],
+)
 def test_nc060_config_strict(cfg, ok):
     if ok:
         p2p_selection.check_p2p_config(cfg)
@@ -128,7 +147,7 @@ def test_nc073_claim_directory_never_a_symlink(tmp_path):
         blackbox_once.consume(tmp_path / "ln", "k" * 16)
     assert list(real.iterdir()) == []
     blackbox_once.consume(tmp_path / "ok", "k" * 16)
-    with pytest.raises(Exception):  # a second claim of the same key is refused
+    with pytest.raises(blackbox_once.AlreadyExposed):  # a second claim is refused
         blackbox_once.consume(tmp_path / "ok", "k" * 16)
     assert oct(os.stat(tmp_path / "ok").st_mode & 0o777) == "0o700"
 
@@ -137,9 +156,12 @@ def test_nc073_claim_directory_never_a_symlink(tmp_path):
 @pytest.fixture(scope="module")
 def parts():
     ns = {"__name__": "parts"}
-    exec("import os, pytest\nfrom _pytest._code.code import ExceptionInfo\n"
-         "from _pytest.reports import CollectReport\nfrom _pytest.mark import Mark\n"
-         "from _pytest.fixtures import FixtureLookupErrorRepr\n", ns)
+    exec(
+        "import os, pytest\nfrom _pytest._code.code import ExceptionInfo\n"
+        "from _pytest.reports import CollectReport\nfrom _pytest.mark import Mark\n"
+        "from _pytest.fixtures import FixtureLookupErrorRepr\n",
+        ns,
+    )
     exec(compile(report_guard_parts.PARTS_SOURCE, "parts", "exec"), ns)
     return ns
 
@@ -156,7 +178,9 @@ def test_nc075_non_str_filename_or_name_raises(parts):
     fake = types.SimpleNamespace(co_filename=S("/top/x.py"), co_name="f")
     with pytest.raises(TypeError, match="co_filename"):
         parts["_checkout_rel"](fake, "/top")
-    frame = types.SimpleNamespace(f_code=types.SimpleNamespace(co_filename="/top/x.py", co_name=S("f")))
+    frame = types.SimpleNamespace(
+        f_code=types.SimpleNamespace(co_filename="/top/x.py", co_name=S("f"))
+    )
     tb = types.SimpleNamespace(tb_frame=frame, tb_lineno=3, tb_next=None)
     with pytest.raises(TypeError, match="co_name"):
         parts["_checkout_frame"](tb, "/top")

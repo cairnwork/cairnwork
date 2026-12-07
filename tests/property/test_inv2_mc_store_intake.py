@@ -3,7 +3,6 @@ simulated (monkeypatch os.getuid), since a foreign owner needs root or a second 
 
 import json
 import os
-import stat
 import subprocess
 
 import pytest
@@ -62,8 +61,12 @@ def brepo(tmp_path):
 
 
 def make_bundle(r, out, *refs):
-    subprocess.run(["git", "-C", str(r), "bundle", "create", str(out), *refs],
-                   check=True, capture_output=True, timeout=T)
+    subprocess.run(
+        ["git", "-C", str(r), "bundle", "create", str(out), *refs],
+        check=True,
+        capture_output=True,
+        timeout=T,
+    )
 
 
 def test_nc013_bundle_with_two_heads_or_a_tag_is_refused(brepo, tmp_path):
@@ -78,8 +81,12 @@ def test_nc013_bundle_with_two_heads_or_a_tag_is_refused(brepo, tmp_path):
     zero = tmp_path / "ok.bundle"
     make_bundle(brepo, zero, "t1", "--not", base)
     mirror = tmp_path / "m"
-    subprocess.run(["git", "clone", "-q", "--bare", str(brepo), str(mirror)], check=True,
-                   capture_output=True, timeout=T)
+    subprocess.run(
+        ["git", "clone", "-q", "--bare", str(brepo), str(mirror)],
+        check=True,
+        capture_output=True,
+        timeout=T,
+    )
     store_dir = tmp_path / "state" / "deferred-tests"
     store_dir.mkdir(parents=True, mode=0o700)
     st = DeferredStore(store_dir)
@@ -104,16 +111,19 @@ def test_nc013_bundle_with_two_heads_or_a_tag_is_refused(brepo, tmp_path):
 MSG = "subject\n\nbody\n\n"
 
 
-@pytest.mark.parametrize("message,bad", [
-    (MSG + f"{deferred_data.DATA_TRAILER}: a/b.py", False),
-    (MSG + f"{deferred_data.DATA_TRAILER}: a/b.py\r", True),
-    (f"subject\n{deferred_data.DATA_TRAILER}: a/b.py", True),           # one paragraph
-    (MSG + f"{deferred_data.DATA_TRAILER}: a.py\n{deferred_data.DATA_TRAILER}: b.py", True),
-    (f"s\n\n{deferred_data.DATA_TRAILER}: a.py\n\nlater", True),         # not last paragraph
-    (MSG + f"{deferred_data.DATA_TRAILER}:", True),                       # empty
-    (MSG + f"{deferred_data.DATA_TRAILER}: a.py a.py", True),           # duplicate
-    (MSG + f"{deferred_data.DATA_TRAILER}: ../x.py", True),                  # bad path
-])
+@pytest.mark.parametrize(
+    "message,bad",
+    [
+        (MSG + f"{deferred_data.DATA_TRAILER}: a/b.py", False),
+        (MSG + f"{deferred_data.DATA_TRAILER}: a/b.py\r", True),
+        (f"subject\n{deferred_data.DATA_TRAILER}: a/b.py", True),  # one paragraph
+        (MSG + f"{deferred_data.DATA_TRAILER}: a.py\n{deferred_data.DATA_TRAILER}: b.py", True),
+        (f"s\n\n{deferred_data.DATA_TRAILER}: a.py\n\nlater", True),  # not last paragraph
+        (MSG + f"{deferred_data.DATA_TRAILER}:", True),  # empty
+        (MSG + f"{deferred_data.DATA_TRAILER}: a.py a.py", True),  # duplicate
+        (MSG + f"{deferred_data.DATA_TRAILER}: ../x.py", True),  # bad path
+    ],
+)
 def test_nc016_declared_data(message, bad):
     if bad:
         with pytest.raises(TestCommitRejected) as e:
@@ -134,8 +144,9 @@ def test_nc018_timeout_oid_and_failure_class(brepo, tmp_path, monkeypatch):
         gitcmd.run_git(brepo, "no-such-subcommand")
     with pytest.raises(GitCommandError):
         gitcmd.run_git(tmp_path / "absent-dir", "status")
-    monkeypatch.setattr(gitcmd.subprocess, "run",
-                        lambda *a, **k: subprocess.CompletedProcess(a, 0, stdout=b"zzz\n"))
+    monkeypatch.setattr(
+        gitcmd.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, stdout=b"zzz\n")
+    )
     with pytest.raises(GitCommandError, match="hash-object returned"):
         gitcmd.hash_blob(brepo, b"abc")
 
@@ -174,20 +185,23 @@ def cfg(tmp_path, obj):
     return Intake(s)
 
 
-@pytest.mark.parametrize("obj", [
-    {"unknown_key": 1},
-    {"gh": "relative/gh"},
-    {"mirror": 5},
-    {"verifier_python": "py"},
-    {"model": "a\nb"},
-    {"origin_url": "x\ny"},
-    {"post_verified_hook_seconds": 1.5},
-    {"post_verified_hook_seconds": True},
-    {"core_identity": "str"},
-    {"test_source": "zip"},
-    {"core_url": "http://example.invalid", "core_token_file": "/nonexistent/token"},
-    [1, 2],
-])
+@pytest.mark.parametrize(
+    "obj",
+    [
+        {"unknown_key": 1},
+        {"gh": "relative/gh"},
+        {"mirror": 5},
+        {"verifier_python": "py"},
+        {"model": "a\nb"},
+        {"origin_url": "x\ny"},
+        {"post_verified_hook_seconds": 1.5},
+        {"post_verified_hook_seconds": True},
+        {"core_identity": "str"},
+        {"test_source": "zip"},
+        {"core_url": "http://example.invalid", "core_token_file": "/nonexistent/token"},
+        [1, 2],
+    ],
+)
 def test_nc022_bad_config_refused(tmp_path, obj):
     with pytest.raises(IntakeRefused) as e:
         cfg(tmp_path, obj).config()
@@ -196,6 +210,7 @@ def test_nc022_bad_config_refused(tmp_path, obj):
 
 def test_nc022_bool_defaults_are_strict_and_empty_config_ok(tmp_path):
     from cairnwork.intake import DEFAULT_CONFIG
+
     assert cfg(tmp_path, {}).config() == DEFAULT_CONFIG
     for key, default in DEFAULT_CONFIG.items():
         if isinstance(default, bool):
@@ -235,12 +250,12 @@ def test_nc026_request_file_shape(tmp_path):
     req.mkdir()
     (req / "t1.json").write_text('{"a": 1}')
     assert intake_request.read_request(req, "t1") == {"a": 1}
-    (req / "t2.json").write_bytes('{"a": "é"}'.encode())          # non-ASCII
-    (req / "t3.json").write_text('{"a": ')                         # cut short
-    (req / "t4.json").symlink_to(req / "t1.json")                  # symlink (O_NOFOLLOW)
-    os.mkfifo(req / "t5.json")                                      # not a regular file
+    (req / "t2.json").write_bytes('{"a": "é"}'.encode())  # non-ASCII
+    (req / "t3.json").write_text('{"a": ')  # cut short
+    (req / "t4.json").symlink_to(req / "t1.json")  # symlink (O_NOFOLLOW)
+    os.mkfifo(req / "t5.json")  # not a regular file
     (req / "t6.json").write_text("{}")
-    os.link(req / "t6.json", req / "t7.json")                      # hard link: same content
+    os.link(req / "t6.json", req / "t7.json")  # hard link: same content
     for name in ("t2", "t3"):
         with pytest.raises(intake_request.RequestUnreadable):
             intake_request.read_request(req, name)
