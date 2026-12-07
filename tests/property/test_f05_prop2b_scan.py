@@ -179,7 +179,9 @@ def test_innermost_never_reads_a_hostile_import_errors_traceback(text: str) -> N
     try:
         raise ImportError(text)
     except ImportError as plain:
-        assert namespace["_innermost"](plain) == plain.__traceback__.tb_frame.f_code.co_filename
+        tb = plain.__traceback__
+        assert tb is not None
+        assert namespace["_innermost"](plain) == tb.tb_frame.f_code.co_filename
 
 
 _FORGERIES = (
