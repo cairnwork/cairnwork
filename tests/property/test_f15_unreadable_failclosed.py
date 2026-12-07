@@ -6,11 +6,12 @@
 
 import tempfile
 from pathlib import Path
-from unittest import mock
 from types import SimpleNamespace
+from unittest import mock
 
 import pytest
-from hypothesis import given, strategies as st
+from hypothesis import given
+from hypothesis import strategies as st
 
 from cairnwork import intake, runtime_source
 from cairnwork.intake_request import IntakeRefused
@@ -39,9 +40,14 @@ def test_runtime_diff_failure_never_means_no_changed_files(reason: str) -> None:
     def unreadable(*_args, **_kwargs):
         raise OSError(reason)
 
-    with tempfile.TemporaryDirectory() as tmp, mock.patch.object(runtime_source, "run_git_bytes", unreadable):
+    with (
+        tempfile.TemporaryDirectory() as tmp,
+        mock.patch.object(runtime_source, "run_git_bytes", unreadable),
+    ):
         task = SimpleNamespace(repo=Path(tmp), base_commit="base")
-        refusal = runtime_source.refusal("", [], task, "candidate", (), SimpleNamespace(failure_evidence=[]))
+        refusal = runtime_source.refusal(
+            "", [], task, "candidate", (), SimpleNamespace(failure_evidence=[])
+        )
 
     assert refusal
     assert "RUNTIME_RECORD_UNAVAILABLE" in refusal

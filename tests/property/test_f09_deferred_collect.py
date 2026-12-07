@@ -10,7 +10,8 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
-from hypothesis import given, strategies as st
+from hypothesis import given
+from hypothesis import strategies as st
 
 from cairnwork import deferred_collected
 from cairnwork.collect_reader import Collected, read_collected
@@ -95,5 +96,8 @@ def test_candidate_collect_failure_is_rejected_when_base_probe_is_readable(failu
 
     task = SimpleNamespace(base_commit="base", test_commit="candidate")
 
-    with _patched(collect), pytest.raises(TestCommitRejected, match="DEFERRED_TESTS_COLLECT_FAILED"):
+    with (
+        _patched(collect),
+        pytest.raises(TestCommitRejected, match="DEFERRED_TESTS_COLLECT_FAILED"),
+    ):
         deferred_collected.check(None, task, (path,), (), f"property-{failure}")

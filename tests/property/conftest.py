@@ -1,4 +1,5 @@
 """Hypothesis profiles for tests/property (select with HYPOTHESIS_PROFILE=deep)."""
+
 import os
 
 from hypothesis import settings

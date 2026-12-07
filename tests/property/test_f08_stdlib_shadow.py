@@ -4,14 +4,14 @@ compare the names and targets an import can actually reach, independent of spell
 Sources: eeaaf1a006 (#1714/#1955), e71456605a (#1714/#1956), 0a77802f77 (#1829/#1868),
 43d007e786 (#1869/#1822/#1920), 148dd6db85 (#2035/#2043), fc2945f1df (#1973/#2019).
 """
-
-import unicodedata
-
-from hypothesis import given, strategies as st
+# ruff: noqa: E501  (來源 commit 清單與長斷言說明)
 
 import importlib
+import unicodedata
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from cairnwork import candidate_shadow
 
@@ -85,7 +85,11 @@ def test_symlink_alias_reaches_the_same_target(target):
     """A visible stdlib alias traversing a link resolves to the linked blob in the tree model."""
     candidate_stdlib_alias = _need("candidate_stdlib_alias")
     tree = candidate_stdlib_alias._Tree(
-        {"pkg/impl.py": ("100644", "blob-1"), "pkg/a/keep.py": ("100644", "blob-2"), "pkg/json.py": ("120000", "blob-link")},
+        {
+            "pkg/impl.py": ("100644", "blob-1"),
+            "pkg/a/keep.py": ("100644", "blob-2"),
+            "pkg/json.py": ("120000", "blob-link"),
+        },
         {"blob-link": target.encode()},
     )
     hit, traversed = tree.reach("pkg", "json.py")

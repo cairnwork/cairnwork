@@ -3,16 +3,16 @@
 通用規則：語意等價的不同寫法（別名、with/loop/unpack、pytest_plugins 綁定）都被同一掃描規則抓到；回執只認綁定欄位完整一致者。
 來源：9cfc9ffd22 (#1693, #587, #1682); 4ed32fcff6 (#1676, #587); d34b6a20a2 (#1640, #1039); 9e84b3fe1f (#1599, #449); fa9ccab227 (#1590, #612)。
 """
+# ruff: noqa: E501  (來源 commit 清單與長斷言說明)
 
 from __future__ import annotations
 
 import ast
-
-from hypothesis import given, strategies as st
-
 import importlib
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 
 def _need(module: str, attr: str):
@@ -26,7 +26,9 @@ def _need(module: str, attr: str):
 @st.composite
 def _pytest_patch_spellings(draw):
     alias = draw(st.from_regex(r"[a-z][a-z0-9]{0,7}", fullmatch=True))
-    form = draw(st.sampled_from(("direct", "pytest_alias", "class_alias", "with", "loop", "unpack")))
+    form = draw(
+        st.sampled_from(("direct", "pytest_alias", "class_alias", "with", "loop", "unpack"))
+    )
     if form == "direct":
         return "import pytest\npytest.TestReport.runtest = None"
     if form == "pytest_alias":
@@ -78,7 +80,9 @@ def test_duplicate_required_receipt_observations_are_rejected(verifier_id: str) 
             ]
         }
     }
-    _required_observations_problem = _need("cairnwork_attest.verify_response", "_required_observations_problem")
+    _required_observations_problem = _need(
+        "cairnwork_attest.verify_response", "_required_observations_problem"
+    )
     problem = _required_observations_problem([verifier_id], request)
     assert problem is not None
     assert problem.code == "RECEIPT_INCONSISTENT"

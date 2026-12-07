@@ -3,8 +3,10 @@
 通用規則：候選輸入中的控制、格式與換行字元在拒絕訊息和 finding 中必須被跳脫，不能成為原始隱藏字元。
 來源：9c2e8a32a2 PR #1831 / Issue #1813；6ef0828953 PR #1806 / Issue #1804；dcfd748310 PR #1543 / Issue #1516；da81542057 PR #1501 / Issue #1324；5183ce768f PR #1498 / Issues #1328、#1352、#1399；314519ffca PR #1343 / Issues #1257、#1268；1564f5d536 PR #1321 / Issue #1300；81d9f5286c PR #1259 / Issue #1217。
 """
+# ruff: noqa: E501  (來源 commit 清單與長斷言說明)
 
-from hypothesis import given, strategies as st
+from hypothesis import given
+from hypothesis import strategies as st
 
 from cairnwork.refusal_types import CandidateRejected, TaskRejected
 from cairnwork.tamper_scan import Finding
