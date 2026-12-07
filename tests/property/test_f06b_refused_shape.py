@@ -12,10 +12,11 @@ from typing import Any
 from unittest import mock
 
 import pytest
-from cairnwork import route, verify_cli
-from cairnwork.pipeline import TaskRejected
 from hypothesis import given, settings
 from hypothesis import strategies as st
+
+from cairnwork import route, verify_cli
+from cairnwork.pipeline import TaskRejected
 
 _CODE = st.text(alphabet=string.ascii_uppercase + "_", min_size=3, max_size=24)
 _WHY = st.text(alphabet=string.ascii_lowercase + " ", min_size=1, max_size=20)
