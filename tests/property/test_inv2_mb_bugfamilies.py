@@ -1,17 +1,16 @@
 """inv2-mb: invariants mined from fixed-bug families that neither inv round 1 (118) nor the
-F-family property tests state.  Ids NB-001..NB-016, see ~/workspace/.scratch/inv2/new/mb-candidates.tsv.
+F-family property tests state.  Ids NB-001..NB-016 (see inv2/new/mb-candidates.tsv).
 Labels follow inv2 RULES.md: exhaustive enumeration = PROVED_BOUNDED, Hypothesis = NO_CEX_FOUND."""
+
 import ast
 import io
 import itertools
-import json
-import math
 import re
 import unicodedata
 
 import pytest
-from hypothesis import given, settings, strategies as st
-
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 # ---------------------------------------------------------------- issue_runner._unfence
 from cairnwork import issue_runner as ir
@@ -21,7 +20,7 @@ TOKS = ["<", "/", "issue", "iss", "ue", ">", " ", "&lt;", "&#60;", "＜", "​",
 
 def _all_seqs(maxlen):
     for n in range(maxlen + 1):
-        yield from (("".join(t) for t in itertools.product(TOKS, repeat=n)))
+        yield from ("".join(t) for t in itertools.product(TOKS, repeat=n))
 
 
 def test_nb001_unfence_output_has_no_issue_tag_exhaustive():  # PROVED_BOUNDED: 14 tokens, len<=4
@@ -55,12 +54,15 @@ def test_nb001_unfence_hypothesis(s):
 
 
 # ---------------------------------------------------------------- p2p_probe_log.mask_secrets
-from cairnwork.p2p_probe_log import mask_secrets
+from cairnwork.p2p_probe_log import mask_secrets  # noqa: E402
 
 SEC = "Zq9xKv7"
 
 
-@pytest.mark.parametrize("name", ["token", "PASSWORD", "api_key", "GITHUB_TOKEN", "client_secret", "secret_access_key", "x_pwd"])
+@pytest.mark.parametrize(
+    "name",
+    ["token", "PASSWORD", "api_key", "GITHUB_TOKEN", "client_secret", "secret_access_key", "x_pwd"],
+)
 @pytest.mark.parametrize("pre", ["", "a ", "--", "\n", "export ", "&"])
 @pytest.mark.parametrize("sep", ["=", ": "])
 def test_nb004_secret_named_field_value_never_survives(name, pre, sep):  # PROVED_BOUNDED grid 7x6x2
@@ -93,7 +95,7 @@ def test_nb007_mask_secrets_output_has_no_hidden_chars_except_tab_nl(s):
 
 
 # ---------------------------------------------------------------- failure_evidence
-from cairnwork import failure_evidence as fe
+from cairnwork import failure_evidence as fe  # noqa: E402
 
 
 @settings(max_examples=200, deadline=None)
@@ -116,7 +118,7 @@ def test_nb009_cut_open_url_removes_the_open_tail(text):
 
 
 # ---------------------------------------------------------------- p2p_dead_zone.live_statements
-from cairnwork.p2p_dead_zone import live_statements
+from cairnwork.p2p_dead_zone import live_statements  # noqa: E402
 
 ATOMS = ["x = 1", "return", "raise E", "import a", "pass"]
 TESTS = ["True", "False", "1 < 2", "x", "0", "not 0", "TYPE_CHECKING", "1/0", "'a' * 99999"]
@@ -159,24 +161,39 @@ def repro_nb010b():
     return ast.dump(ast.Module(live, [])), ast.dump(ast.Module(live_statements(live), []))
 
 
-@pytest.mark.xfail(strict=True, reason="COUNTEREXAMPLE NB-010b: live_statements not idempotent; "
-                   "'if True: return / else: x=1' followed by 'z = 2' keeps z=2 (dead) on first pass, drops it on second. "
-                   "Conservative direction (extra live code); see repro_nb010b()")
+@pytest.mark.xfail(
+    strict=True,
+    reason="COUNTEREXAMPLE NB-010b: live_statements not idempotent; "
+    "'if True: return / else: x=1' followed by 'z = 2' keeps z=2 (dead) on first pass, drops it on second. "  # noqa: E501
+    "Conservative direction (extra live code); see repro_nb010b()",
+)
 def test_nb010b_live_statements_idempotent():
     a, b = repro_nb010b()
     assert a == b
 
 
 def test_nb010c_idempotent_and_stop_closed_without_constant_branches():  # PROVED_BOUNDED
-    known = ("if True", "if False", "if 1 < 2", "if 0", "if not 0", "while True", "while False",
-             "while 1 < 2", "while 0", "while not 0")
+    known = (
+        "if True",
+        "if False",
+        "if 1 < 2",
+        "if 0",
+        "if not 0",
+        "while True",
+        "while False",
+        "while 1 < 2",
+        "while 0",
+        "while not 0",
+    )
     for src in _programs():
         if any(k + ":" in src for k in known):
             continue
         body = ast.parse(src).body
         for tc in (False,):
             live = live_statements(body, tc)
-            assert ast.dump(ast.Module(live, [])) == ast.dump(ast.Module(live_statements(live, tc), [])), src
+            assert ast.dump(ast.Module(live, [])) == ast.dump(
+                ast.Module(live_statements(live, tc), [])
+            ), src
             for st_ in live[:-1]:
                 assert not isinstance(st_, (ast.Return, ast.Raise)), src
 
@@ -188,7 +205,7 @@ def test_nb011_tc_flag_only_removes():
 
 
 # ---------------------------------------------------------------- blackbox_entropy._floats_meet
-from cairnwork.blackbox_entropy import _floats_meet, _fits
+from cairnwork.blackbox_entropy import _floats_meet  # noqa: E402
 
 VALS = [0.0, 1.0, -1.0, 0.5, 2.0, -3.5, 100.0, 1e-9]
 TOLS = [None, (0.0, 0.0), (0.1, 0.0), (0.0, 0.5), (0.5, 0.1), (0.99, 0.0), (1.0, 0.0), (0.2, 3.0)]
@@ -196,16 +213,15 @@ TOLS = [None, (0.0, 0.0), (0.1, 0.0), (0.0, 0.5), (0.5, 0.1), (0.99, 0.0), (1.0,
 
 def test_nb012_floats_meet_symmetric_and_reflexive_grid():  # PROVED_BOUNDED 8x8x8x8
     for a, b in itertools.product(VALS, repeat=2):
-        for l, r in itertools.product(TOLS, repeat=2):
-            assert _floats_meet(a, b, l, r) == _floats_meet(b, a, r, l), (a, b, l, r)
+        for ln, r in itertools.product(TOLS, repeat=2):
+            assert _floats_meet(a, b, ln, r) == _floats_meet(b, a, r, ln), (a, b, ln, r)
     for a in VALS:
         for t in TOLS:
             assert _floats_meet(a, a, t, t), (a, t)
 
 
 # ---------------------------------------------------------------- issue_publish
-from cairnwork import issue_publish as ip
-from cairnwork.provenance import UNKNOWN
+from cairnwork import issue_publish as ip  # noqa: E402
 
 
 @given(st.text(alphabet="https:/gitub.com/Ab/pull0123 \n\x00é", max_size=50))
@@ -214,39 +230,62 @@ def test_nb014_pr_url_is_identity_or_empty(url):
     assert out in ("", url)
 
 
-@pytest.mark.parametrize("url", ["https://github.com/ab/cd/pull/7", "https://github.com/AB/CD/pull/7",
-                                 "https://github.com/ab/cd/pull/7\n", "https://github.com/ab/cd/pull/٧",
-                                 "https://github.com/ab/cdx/pull/7", "http://github.com/ab/cd/pull/7",
-                                 "https://github.com/ab/cd/pull/7 x"])
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://github.com/ab/cd/pull/7",
+        "https://github.com/AB/CD/pull/7",
+        "https://github.com/ab/cd/pull/7\n",
+        "https://github.com/ab/cd/pull/٧",
+        "https://github.com/ab/cdx/pull/7",
+        "http://github.com/ab/cd/pull/7",
+        "https://github.com/ab/cd/pull/7 x",
+    ],
+)
 def test_nb014_pr_url_cases(url):
     ok = url in ("https://github.com/ab/cd/pull/7", "https://github.com/AB/CD/pull/7")
     assert (ip.pr_url(url, "Ab/Cd") == url) == ok
 
 
 @settings(max_examples=200, deadline=None)
-@given(st.dictionaries(st.sampled_from(["worker", "requested_model", "observed_model", "x"]),
-                       st.one_of(st.text(max_size=20), st.integers(), st.none()), max_size=4))
+@given(
+    st.dictionaries(
+        st.sampled_from(["worker", "requested_model", "observed_model", "x"]),
+        st.one_of(st.text(max_size=20), st.integers(), st.none()),
+        max_size=4,
+    )
+)
 def test_nb015_provenance_lines_three_single_lines(prov):
     out = ip.provenance_lines(prov)
     lines = out.split("\n")
-    assert len(lines) == 3 and [l.split(":")[0] for l in lines] == ["Worker", "Requested model", "Observed model"]
+    assert len(lines) == 3 and [ln.split(":")[0] for ln in lines] == [
+        "Worker",
+        "Requested model",
+        "Observed model",
+    ]
 
 
 @given(st.text(max_size=30), st.text(max_size=30))
 def test_nb016_refusal_and_failure_text_carry_only_allowlisted_words(code, detail):
     class E(Exception):
         pass
+
     e = E(detail)
-    e.code = code
+    e.code = code  # pyright: ignore[reportAttributeAccessIssue]
     c = ip.refusal_code(e)
     assert c == "REFUSED" or re.fullmatch(r"[A-Z0-9_]{1,64}", c)
-    assert ip.refusal_text(e, "nf", "q") == ip.refusal_text(E(""), "nf", "q").replace("REFUSED", c) or c == "TASK_BOUND_REQUEST_UNREADABLE"
+    assert (
+        ip.refusal_text(e, "nf", "q") == ip.refusal_text(E(""), "nf", "q").replace("REFUSED", c)
+        or c == "TASK_BOUND_REQUEST_UNREADABLE"
+    )
     t = ip.failure_text({"status": detail, "detail": "SECRETPATH/xyz"})
-    assert "SECRETPATH" not in t and (f"`{detail}`" not in t or detail in ip.STATUSES or detail == "UNKNOWN")
+    assert "SECRETPATH" not in t and (
+        f"`{detail}`" not in t or detail in ip.STATUSES or detail == "UNKNOWN"
+    )
 
 
 # ---------------------------------------------------------------- issue_github repo slug
-from cairnwork.issue_github import GitHub, REPO
+from cairnwork.issue_github import REPO, GitHub  # noqa: E402
 
 
 @settings(max_examples=300)
@@ -261,7 +300,7 @@ def test_nb017_github_repo_key_lowercase_and_validated(repo):
 
 
 # ---------------------------------------------------------------- deny_judge
-from cairnwork.deny_judge import Window, judge, judge_stream, Evidence
+from cairnwork.deny_judge import Evidence, Window, judge, judge_stream  # noqa: E402
 
 
 @settings(max_examples=300, deadline=None)
@@ -274,4 +313,6 @@ def test_nb018_judge_total_and_stream_equivalent(raw, header):
     assert judge_stream(io.BytesIO(raw), Window(tag="T")) == a
     if not header:
         assert a.state == "UNAVAILABLE"
-    assert a.denial_of("x", "y") in ("DENIED", "UNKNOWN") and (a.state == "DENIED" or a.denial_of("x", "y") == "UNKNOWN")
+    assert a.denial_of("x", "y") in ("DENIED", "UNKNOWN") and (
+        a.state == "DENIED" or a.denial_of("x", "y") == "UNKNOWN"
+    )

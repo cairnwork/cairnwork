@@ -27,7 +27,17 @@ def _env(payload: bytes, key=KEY):
 def test_nd_001_pae_is_the_dsse_v1_formula_in_bytes(ptype, payload):
     """ND-001: PAE = "DSSEv1" SP len(type) SP type SP len(payload) SP payload，長度以位元組計；ATTESTATION.md:113-115"""
     tb = ptype.encode("utf-8")
-    assert dsse.pae(ptype, payload) == b"DSSEv1 " + str(len(tb)).encode() + b" " + tb + b" " + str(len(payload)).encode() + b" " + payload
+    assert (
+        dsse.pae(ptype, payload)
+        == b"DSSEv1 "
+        + str(len(tb)).encode()
+        + b" "
+        + tb
+        + b" "
+        + str(len(payload)).encode()
+        + b" "
+        + payload
+    )
 
 
 @given(st.binary(max_size=300))
@@ -35,7 +45,9 @@ def test_nd_002_roundtrip_and_any_tamper_fails(payload):
     """ND-002: 簽章綁 payload 與 payloadType；驗證成功回傳原 payload、signature_index=0；改任何一處即失敗；ATTESTATION.md:113-118,130-136"""
     env = _env(payload)
     v = dsse.verify_envelope(env, PUB)
-    assert v.ok and v.payload == payload and v.signature_index == 0 and dsse.verify(env, PUB) is True
+    assert (
+        v.ok and v.payload == payload and v.signature_index == 0 and dsse.verify(env, PUB) is True
+    )
     # a different payload under the same signature
     bad = dict(env, payload=B64(payload + b"x"))
     assert not dsse.verify(bad, PUB)
@@ -44,11 +56,20 @@ def test_nd_002_roundtrip_and_any_tamper_fails(payload):
     forged = dict(env, signatures=[{"keyid": keyid(PUB), "sig": B64(other_sig)}])
     assert not dsse.verify(forged, PUB)
     # signed by another key but claiming ours
-    wrong = dict(env, signatures=[{"keyid": keyid(PUB), "sig": B64(OTHER.sign(dsse.pae(dsse.PAYLOAD_TYPE, payload)))}])
+    wrong = dict(
+        env,
+        signatures=[
+            {"keyid": keyid(PUB), "sig": B64(OTHER.sign(dsse.pae(dsse.PAYLOAD_TYPE, payload)))}
+        ],
+    )
     assert not dsse.verify(wrong, PUB)
 
 
-@given(st.binary(max_size=64), st.lists(st.sampled_from(["junk_keyid", "other_key", "bad_len", "garbage"]), max_size=6), st.integers(0, 6))
+@given(
+    st.binary(max_size=64),
+    st.lists(st.sampled_from(["junk_keyid", "other_key", "bad_len", "garbage"]), max_size=6),
+    st.integers(0, 6),
+)
 def test_nd_003_threshold_one_ignores_other_signatures(payload, junk, where):
     """ND-003: 只要一個 keyid 指向可信鑰且驗證成功的簽章即通過，其他（過期、無關、他人鑰的）簽章被忽略；signature_index 指到那一筆；ATTESTATION.md:125-129"""
     good = _env(payload)["signatures"][0]
@@ -58,7 +79,10 @@ def test_nd_003_threshold_one_ignores_other_signatures(payload, junk, where):
         if kind == "junk_keyid":
             return {"keyid": "0" * 64, "sig": "!!not base64!!"}
         if kind == "other_key":
-            return {"keyid": other_kid, "sig": B64(OTHER.sign(dsse.pae(dsse.PAYLOAD_TYPE, payload)))}
+            return {
+                "keyid": other_kid,
+                "sig": B64(OTHER.sign(dsse.pae(dsse.PAYLOAD_TYPE, payload))),
+            }
         if kind == "bad_len":
             return {"keyid": other_kid, "sig": B64(b"\x00" * 5)}
         return {"keyid": 7, "sig": None}
@@ -66,15 +90,21 @@ def test_nd_003_threshold_one_ignores_other_signatures(payload, junk, where):
     sigs = [mk(k) for k in junk]
     idx = min(where, len(sigs))
     sigs.insert(idx, good)
-    v = dsse.verify_envelope({"payloadType": dsse.PAYLOAD_TYPE, "payload": B64(payload), "signatures": sigs}, PUB)
+    v = dsse.verify_envelope(
+        {"payloadType": dsse.PAYLOAD_TYPE, "payload": B64(payload), "signatures": sigs}, PUB
+    )
     assert v.ok and v.signature_index == idx and v.payload == payload
     # without the good one nothing verifies
     sigs.pop(idx)
     if sigs:
-        assert not dsse.verify({"payloadType": dsse.PAYLOAD_TYPE, "payload": B64(payload), "signatures": sigs}, PUB)
+        assert not dsse.verify(
+            {"payloadType": dsse.PAYLOAD_TYPE, "payload": B64(payload), "signatures": sigs}, PUB
+        )
 
 
-@given(st.binary(max_size=64), st.sampled_from(["nonstr", "urlsafe", "newline", "unpadded", "space"]))
+@given(
+    st.binary(max_size=64), st.sampled_from(["nonstr", "urlsafe", "newline", "unpadded", "space"])
+)
 def test_nd_004_malformed_entry_under_trusted_keyid_fails_closed(payload, kind):
     """ND-004: 可信 keyid 下的畸形簽章項即使旁邊有一筆有效簽章也一律失敗（fail closed）；ATTESTATION.md:131-132"""
     good = _env(payload)["signatures"][0]
@@ -91,7 +121,11 @@ def test_nd_004_malformed_entry_under_trusted_keyid_fails_closed(payload, kind):
     assert len(real) == 64
     for order in ((0, 1), (1, 0)):
         entries = [good, {"keyid": keyid(PUB), "sig": bad_sig}]
-        env = {"payloadType": dsse.PAYLOAD_TYPE, "payload": B64(payload), "signatures": [entries[i] for i in order]}
+        env = {
+            "payloadType": dsse.PAYLOAD_TYPE,
+            "payload": B64(payload),
+            "signatures": [entries[i] for i in order],
+        }
         assert not dsse.verify(env, PUB)
 
 
@@ -119,8 +153,16 @@ def test_nd_005_strict_base64_refuses_noncanonical_and_urlsafe(raw):
         assert r is None or base64.b64encode(r).decode() == junk
 
 
-json_scalars = st.one_of(st.none(), st.booleans(), st.integers(), st.floats(allow_nan=False), st.text(max_size=20))
-json_vals = st.recursive(json_scalars, lambda c: st.one_of(st.lists(c, max_size=4), st.dictionaries(st.text(max_size=8), c, max_size=4)), max_leaves=12)
+json_scalars = st.one_of(
+    st.none(), st.booleans(), st.integers(), st.floats(allow_nan=False), st.text(max_size=20)
+)
+json_vals = st.recursive(
+    json_scalars,
+    lambda c: st.one_of(
+        st.lists(c, max_size=4), st.dictionaries(st.text(max_size=8), c, max_size=4)
+    ),
+    max_leaves=12,
+)
 
 
 @given(json_vals)
@@ -132,7 +174,12 @@ def test_nd_006_verify_envelope_never_raises_and_only_passes_signed(env):
     assert dsse.verify(env, "not a key") is False
 
 
-@given(st.binary(max_size=64), st.text(min_size=1, max_size=10).filter(lambda k: k not in ("payloadType", "payload", "signatures")))
+@given(
+    st.binary(max_size=64),
+    st.text(min_size=1, max_size=10).filter(
+        lambda k: k not in ("payloadType", "payload", "signatures")
+    ),
+)
 def test_nd_007_extra_top_level_key_is_envelope_shape_even_if_signed(payload, extra):
     """ND-007: 信封頂層鍵嚴格限定 payloadType/payload/signatures，多一個即 ENVELOPE_SHAPE（簽章再正確也一樣）；ATTESTATION.md:111"""
     env = dict(_env(payload), **{extra: 1})

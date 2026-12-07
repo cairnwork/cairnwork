@@ -14,8 +14,9 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from hypothesis import given
 from hypothesis import strategies as st
 
-from cairnwork_attest import bundle, dsse, keys, verify
+from cairnwork_attest import bundle, dsse, keys
 from cairnwork_attest.keys import KeyFileError, public_key_pem
+from cairnwork_attest.verify import verify_bundle
 
 KEY = Ed25519PrivateKey.generate()
 TMP = Path(tempfile.mkdtemp(prefix="inv2md-"))
@@ -29,7 +30,7 @@ CAND = "a" * 40
 def _run(data: bytes, name="b.json", **kw):
     p = TMP / name
     p.write_bytes(data)
-    return verify.verify_bundle(p, public_key_pem=PEM, repo=REPO, expected_candidate=CAND, **kw)
+    return verify_bundle(p, public_key_pem=PEM, repo=REPO, expected_candidate=CAND, **kw)
 
 
 def _signed(payload: bytes) -> bytes:
@@ -38,8 +39,9 @@ def _signed(payload: bytes) -> bytes:
 
 def test_nd_010_bundle_read_refusals_are_all_bundle_unreadable_or_malformed():
     """ND-010: 缺檔、符號連結、目錄、FIFO、超過 4 MiB 一律 BUNDLE_UNREADABLE（不卡住）；非 UTF-8、非物件、重複鍵 BUNDLE_MALFORMED；ATTESTATION.md:189-191"""
+
     def code(path):
-        r = verify.verify_bundle(path, public_key_pem=PEM, repo=REPO, expected_candidate=CAND)
+        r = verify_bundle(path, public_key_pem=PEM, repo=REPO, expected_candidate=CAND)
         assert r.ok is False
         return r.code
 
@@ -58,13 +60,21 @@ def test_nd_010_bundle_read_refusals_are_all_bundle_unreadable_or_malformed():
     big = TMP / "big.json"
     big.write_bytes(b" " * (bundle.MAX_BUNDLE_BYTES + 1))
     assert code(big) == "BUNDLE_UNREADABLE"
-    for name, data in (("nonutf.json", b"\xff\xfe{}"), ("arr.json", b"[1]"), ("dup.json", b'{"a":1,"a":2}'), ("nan.json", b'{"a":NaN}'), ("huge.json", b'{"a":1e400}')):
+    for name, data in (
+        ("nonutf.json", b"\xff\xfe{}"),
+        ("arr.json", b"[1]"),
+        ("dup.json", b'{"a":1,"a":2}'),
+        ("nan.json", b'{"a":NaN}'),
+        ("huge.json", b'{"a":1e400}'),
+    ):
         p = TMP / name
         p.write_bytes(data)
         assert code(p) == "BUNDLE_MALFORMED", name
     exactly = TMP / "exact.json"
     exactly.write_bytes(b" " * bundle.MAX_BUNDLE_BYTES)
-    assert code(exactly) == "BUNDLE_MALFORMED"  # at the cap is read, then refused as malformed (not UNREADABLE)
+    assert (
+        code(exactly) == "BUNDLE_MALFORMED"
+    )  # at the cap is read, then refused as malformed (not UNREADABLE)
 
 
 @given(st.binary(max_size=400))
@@ -75,7 +85,13 @@ def test_nd_011_arbitrary_bytes_never_raise_and_never_verify(data):
 
 
 json_scalars = st.one_of(st.none(), st.booleans(), st.integers(-5, 5), st.text(max_size=12))
-json_vals = st.recursive(json_scalars, lambda c: st.one_of(st.lists(c, max_size=3), st.dictionaries(st.text(max_size=8), c, max_size=4)), max_leaves=10)
+json_vals = st.recursive(
+    json_scalars,
+    lambda c: st.one_of(
+        st.lists(c, max_size=3), st.dictionaries(st.text(max_size=8), c, max_size=4)
+    ),
+    max_leaves=10,
+)
 
 
 @given(json_vals)
@@ -85,7 +101,19 @@ def test_nd_012_validly_signed_garbage_statement_never_raises_never_verifies(obj
     assert r.ok is False and r.code != "SIGNATURE_INVALID" or r.ok is False
 
 
-@pytest.mark.parametrize("raw", [b'{"a":1,"a":2}', b'{"_type":NaN}', b'{"_type":Infinity}', b'{"_type":-Infinity}', b'{"_type":1e400}', b"\xff", b"[]", b'"x"'])
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b'{"a":1,"a":2}',
+        b'{"_type":NaN}',
+        b'{"_type":Infinity}',
+        b'{"_type":-Infinity}',
+        b'{"_type":1e400}',
+        b"\xff",
+        b"[]",
+        b'"x"',
+    ],
+)
 def test_nd_013_signed_statement_strict_json_is_statement_shape(raw):
     """ND-013: 已簽 payload 若含重複鍵、NaN、Infinity、1e400、非 UTF-8、非物件，一律 STATEMENT_SHAPE；ATTESTATION.md:192（#449）"""
     r = _run(_signed(raw), name="strict.json")
@@ -115,7 +143,9 @@ def test_nd_015_key_creation_never_overwrites_or_follows(tmp_path):
     with pytest.raises(KeyFileError) as ei:
         keys.generate_keypair(tmp_path)
     assert ei.value.code == "KEY_EXISTS" and p.read_bytes() == before
-    assert keys.load_private_key(tmp_path).public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw) == pub.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    assert keys.load_private_key(tmp_path).public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw
+    ) == pub.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
     d2 = tmp_path / "d2"
     d2.mkdir()
     target = tmp_path / "victim"
