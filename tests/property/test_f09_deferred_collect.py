@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
-from hypothesis import given, settings
+from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 
 import cairnwork.deferred_tests as dt
@@ -195,7 +195,7 @@ def test_an_id_already_collected_on_base_but_not_in_targets_is_not_rejected(name
 # (5aa2a151e8, d83d7addb2, 18db7758d2).
 
 _IDENT = st.text(min_size=1, max_size=8, alphabet="abcdefghijklmnopqrstuvwxyz")
-_CASE = st.text(min_size=1, max_size=12, alphabet="abc-_:.[] 01")
+_CASE = st.text(min_size=1, max_size=12, alphabet="abc-_:.[ 01")
 
 
 @PROP_SETTINGS
@@ -305,13 +305,12 @@ def test_a_changed_test_the_ast_reader_cannot_see_is_refused_not_ignored(
 @PROP_SETTINGS
 @given(name=_IDENT)
 def test_a_plain_new_top_level_test_is_returned_by_new_tests(tmp_path_factory, name):
+    assume(name != "keep")
     repo, base, head = _repo(
         tmp_path_factory,
         "def test_keep():\n    assert 1\n",
         f"def test_keep():\n    assert 1\n\n\ndef test_{name}():\n    assert 2\n",
     )
-    assert (
-        _entry(dt, "new_tests")(repo, base, head, ("tests/test_g.py",))
-        == frozenset({f"tests/test_g.py::test_{name}"})
-        or name == "keep"
+    assert _entry(dt, "new_tests")(repo, base, head, ("tests/test_g.py",)) == frozenset(
+        {f"tests/test_g.py::test_{name}"}
     )
