@@ -52,3 +52,33 @@ def test_runtime_diff_failure_never_means_no_changed_files(reason: str) -> None:
     assert refusal
     assert "RUNTIME_RECORD_UNAVAILABLE" in refusal
     assert "git diff failed" in refusal
+
+
+@given(
+    base=st.builds(
+        "{} {}\n{}".format, st.text(alphabet="ab", min_size=1), st.just("b"), st.text(alphabet="c")
+    )
+)
+def test_runtime_diff_keeps_a_spaced_ref_one_positional_argument(base: str) -> None:
+    """A base ref holding spaces or a newline is refused or passed as one positional argument."""
+    seen: list[tuple[str, ...]] = []
+
+    def recording(_repo, *args, **_kwargs):
+        seen.append(args)
+        return b""
+
+    with (
+        tempfile.TemporaryDirectory() as tmp,
+        mock.patch.object(runtime_source, "run_git_bytes", recording),
+    ):
+        task = SimpleNamespace(repo=Path(tmp), base_commit=base)
+        refusal = runtime_source.refusal(
+            "", [], task, "candidate", (), SimpleNamespace(failure_evidence=[])
+        )
+
+    if refusal:
+        assert "RUNTIME_RECORD_UNAVAILABLE" in refusal
+        return
+    for args in seen:
+        revs = args[args.index("-z") + 1 : args.index("--")]  # after cairnwork's own options
+        assert revs == (base, "candidate"), args

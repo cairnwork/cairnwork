@@ -9,18 +9,35 @@ from __future__ import annotations
 
 import ast
 import importlib
+import os
+from typing import Any
 
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
 
-def _need(module: str, attr: str):
-    """Old commits lack newer modules: skip (reported as unavailable) instead of a collection error."""
+def _need(module: str, attr: str | None = None) -> Any:
+    """Import ``module`` (or its ``attr``); only a target absent from this revision may be skipped.
+
+    Any other ImportError (a real import regression, even inside an existing module) propagates.
+    Strict by default: an absent target fails, so CI cannot go green by skipping. Only
+    PROP_PARENT_MODE=1 (the gate replaying an old parent commit) turns "absent" into a skip.
+    """
+    absent = f"{module}{'.' + attr if attr else ''} not present in this revision"
     try:
-        return getattr(importlib.import_module(module), attr)
-    except (ImportError, AttributeError):
-        pytest.skip(f"{module}.{attr} not present in this revision")
+        loaded = importlib.import_module(module)
+    except ModuleNotFoundError as exc:
+        if not exc.name or not (module == exc.name or module.startswith(exc.name + ".")):
+            raise
+    else:
+        if attr is None:
+            return loaded
+        if hasattr(loaded, attr):
+            return getattr(loaded, attr)
+    if os.environ.get("PROP_PARENT_MODE") == "1":
+        pytest.skip(absent)
+    pytest.fail(absent + " (set PROP_PARENT_MODE=1 only to replay an old parent)")
 
 
 @st.composite

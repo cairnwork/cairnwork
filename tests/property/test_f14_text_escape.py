@@ -5,21 +5,43 @@
 """
 # ruff: noqa: E501  (來源 commit 清單與長斷言說明)
 
+import unicodedata
+
 from hypothesis import given
 from hypothesis import strategies as st
 
 from cairnwork.refusal_types import CandidateRejected, TaskRejected
 from cairnwork.tamper_scan import Finding
-from cairnwork.textclean import is_hidden, shown
+from cairnwork.textclean import log_safe, shown
+
+# Independent oracle: listed by hand from the Unicode categories, not by cairnwork.textclean.
+_LINE_BREAKS = frozenset("\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029")
+
+
+def raw_hidden(char: str) -> bool:
+    """A char a log reader could not see or that breaks a line: category C* or Zl or Zp."""
+    return (
+        unicodedata.category(char) in {"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"}
+        or char in _LINE_BREAKS
+    )
+
+
+_CI_MARKERS = (
+    "::error::",
+    "::warning file=x::",
+    "::set-output name=v::",
+    "::add-mask::",
+    "##[error]",
+    "##[group]",
+    "##[endgroup]",
+)
 
 
 @st.composite
 def hidden_chars(draw):
-    """Generate Unicode category C* and line or paragraph separators."""
-    codepoint = draw(st.integers(min_value=0, max_value=0x10FFFF))
-    char = chr(codepoint)
-    if not is_hidden(char):
-        # Keep generation bounded while exploring all Unicode scalar values.
+    """Any Unicode scalar the independent oracle calls hidden, or one of the known sharp cases."""
+    char = chr(draw(st.integers(min_value=0, max_value=0x10FFFF)))
+    if not raw_hidden(char):
         char = draw(
             st.sampled_from(
                 ("\x00", "\x1b", "\u061c", "\u200e", "\u2028", "\u2029", "\u2066", "\ufeff")
@@ -28,11 +50,21 @@ def hidden_chars(draw):
     return char
 
 
+@st.composite
+def ci_commands(draw):
+    """A CI command marker: a known one, or any run of the marker characters ``: # [ ] ``."""
+    known = st.sampled_from(_CI_MARKERS)
+    free = st.text(alphabet=":#[]", min_size=2, max_size=6).filter(
+        lambda t: "::" in t or "##[" in t
+    )
+    return draw(st.one_of(known, free))
+
+
 @given(st.text(), hidden_chars(), st.text())
 def test_shown_never_emits_hidden_input_raw(prefix, hidden, suffix):
     output = shown(prefix + hidden + suffix)
     assert hidden not in output
-    assert all(not is_hidden(char) for char in output)
+    assert not any(raw_hidden(char) for char in output)
 
 
 @given(st.text(), hidden_chars())
@@ -40,11 +72,28 @@ def test_typed_refusal_details_are_log_safe(prefix, hidden):
     detail = prefix + hidden
     for error in (TaskRejected("TASK", detail), CandidateRejected("CANDIDATE", detail)):
         assert hidden not in str(error)
-        assert all(not is_hidden(char) for char in str(error))
+        assert not any(raw_hidden(char) for char in str(error))
 
 
 @given(st.text(), hidden_chars(), st.integers(min_value=0, max_value=10000))
 def test_finding_string_escapes_hidden_paths(path_prefix, hidden, line):
     finding = str(Finding(path_prefix + hidden, line, "rule"))
     assert hidden not in finding
-    assert all(not is_hidden(char) for char in finding)
+    assert not any(raw_hidden(char) for char in finding)
+
+
+@given(st.text(alphabet=st.characters(blacklist_categories=("Cs",))), ci_commands(), st.text())
+def test_log_safe_breaks_ci_command_markers_wherever_they_sit(prefix, marker, suffix):
+    """``::`` and ``##[`` never survive in refusal text a CI log prints, at any position."""
+    output = log_safe(prefix + marker + suffix)
+    assert "::" not in output
+    assert "##[" not in output
+    assert not any(raw_hidden(char) for char in output)
+
+
+@given(ci_commands(), hidden_chars())
+def test_a_hidden_char_cannot_smuggle_a_command_to_a_line_start(marker, hidden):
+    """A newline-like char before a marker is escaped, so no output line starts a command."""
+    output = log_safe(f"head{hidden}{marker}")
+    assert not any(raw_hidden(char) for char in output)
+    assert not any(line.lstrip().startswith(("::", "##[")) for line in output.splitlines())
