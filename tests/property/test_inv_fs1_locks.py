@@ -1,5 +1,4 @@
 # ruff: noqa: E501, BLE001
-# pyright: reportArgumentType=false, reportCallIssue=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportIndexIssue=false, reportRedeclaration=false
 # Sources: CC-001 runlock.py:73-87; CC-002 runlock.py:78-82; CC-003 runlock.py:53-65,42-50; CC-004 runlock.py:1-18; CC-005 runlock.py:42-50,10-12; CC-006 runlock.py:44,76; CC-007 lock_queue.py:75-94,120-128; CC-008 lock_queue.py:104-128; CC-009 lock_queue.py:75-94; CC-010 lock_queue.py:97-142; CC-011 lock_queue.py:51-72,119; CC-012 verifier_account.py:361-398; CC-013 verifier_account.py:370-386,392-394; CC-014 verifier_account.py:366-368
 """Invariants for run lock, ticket queue and verifier account lock.
 
@@ -187,9 +186,11 @@ def test_cc_005_child_inherits_lock_only_through_pass_fds(tmp_path, how):
     fd = runlock.shared_fd(ledger)
     kwargs = {"pass_fds": (fd,)} if how == "pass_fds" else {}
     if how == "close_fds_false":
-        kwargs["close_fds"] = False
-    child = subprocess.Popen(
-        [sys.executable, "-S", "-c", "import time;time.sleep(20)"], start_new_session=True, **kwargs
+        kwargs["close_fds"] = False  # pyright: ignore[reportArgumentType]
+    child = subprocess.Popen(  # pyright: ignore[reportCallIssue]
+        [sys.executable, "-S", "-c", "import time;time.sleep(20)"],
+        start_new_session=True,
+        **kwargs,  # pyright: ignore[reportArgumentType]
     )
     try:
         os.close(fd)
@@ -329,7 +330,7 @@ def test_cc_008_processes_never_share_a_number(tmp_path):
     go.write_text("go")
     numbers = []
     for kid in kids:
-        line = kid.stdout.readline()
+        line = kid.stdout.readline()  # pyright: ignore[reportOptionalMemberAccess]
         assert line, "child produced no ticket"
         numbers.append(int(line))
         assert finish(kid, 20) == 0

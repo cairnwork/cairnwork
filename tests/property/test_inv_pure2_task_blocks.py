@@ -1,5 +1,4 @@
 # ruff: noqa: E501, BLE001
-# pyright: reportArgumentType=false, reportCallIssue=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportIndexIssue=false, reportRedeclaration=false
 # Sources: PUR-029 src/cairnwork/issue_task.py:80-88; PUR-030 src/cairnwork/issue_task.py:88-93; PUR-031 src/cairnwork/issue_task.py:109-115; PUR-032 src/cairnwork/issue_task.py:103-120; PUR-033 src/cairnwork/issue_task.py:128-135
 import json
 

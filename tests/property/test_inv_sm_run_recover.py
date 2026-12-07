@@ -1,5 +1,4 @@
 # ruff: noqa: E501, BLE001, F811
-# pyright: reportArgumentType=false, reportCallIssue=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportIndexIssue=false, reportRedeclaration=false
 """SM-017..029: run (pipeline), recover (recovery) and takeover (takeover) against independent models.
 
 Environment doubles (never the program under test): the worker attempt is faked by patching
@@ -278,7 +277,7 @@ def test_sm025_one_failing_task_does_not_stop_the_others(tmp_path):
     ledger.set_status(ta, "DISPATCHED")
     tb = ledger.bind("kb", {"x": 2}, "cairnwork", "cb").record.task_id
     with _rec_patch():
-        ds = recover(ledger=ledger, notary=_Notary(), journal=journal, run_root=tmp_path / "runs")
+        ds = recover(ledger=ledger, notary=_Notary(), journal=journal, run_root=tmp_path / "runs")  # pyright: ignore[reportArgumentType]
     by = {d.task_id: d for d in ds}
     assert (
         by[ta].reason.startswith("RECOVERY_ERROR")

@@ -1,5 +1,4 @@
 # ruff: noqa: E501, BLE001
-# pyright: reportArgumentType=false, reportCallIssue=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportIndexIssue=false, reportRedeclaration=false
 """SM-001..009: the ownership ledger (ownership.py) against an independent model.
 
 The model below is written from the statements, not from src: a dict key -> (request, card,

@@ -1,5 +1,4 @@
 # ruff: noqa: E501, BLE001
-# pyright: reportArgumentType=false, reportCallIssue=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportIndexIssue=false, reportRedeclaration=false
 from __future__ import annotations
 
 from contextlib import ExitStack
@@ -146,9 +145,9 @@ def rec_step_model(m, a):
         if not js:
             if st == "BOUND":
                 m[0] = "FAILED"
-                out.append(("ka", "BOUND", "FAILED", "INTERRUPTED_BEFORE_DISPATCH"))
+                out.append(("ka", "BOUND", "FAILED", "INTERRUPTED_BEFORE_DISPATCH"))  # pyright: ignore[reportArgumentType]
             else:
-                out.append(("ka", "DISPATCHED", "DISPATCHED", "RECOVERY_ERROR"))
+                out.append(("ka", "DISPATCHED", "DISPATCHED", "RECOVERY_ERROR"))  # pyright: ignore[reportArgumentType]
         else:
             unknown = "W2" in js
             unchecked = unknown or sweep == "alive"
@@ -157,7 +156,7 @@ def rec_step_model(m, a):
                 new, reason = "COMPLETED", "CORE_VERIFIED_BEFORE_CRASH"
             else:
                 new, reason = "FAILED", "INTERRUPTED_AFTER_" + LAST[js[-1]]
-            out.append(("ka", st, new, reason))
+            out.append(("ka", st, new, reason))  # pyright: ignore[reportArgumentType]
             m[0] = new
             if unchecked and new == "FAILED":
                 m[2] = (A1, "?" if unknown else "")
@@ -180,7 +179,10 @@ def rec_step_real(env, a):
 
         def go():
             ds = recover(
-                ledger=env.ledger, notary=_Notary(), journal=env.journal, run_root=env.path / "runs"
+                ledger=env.ledger,
+                notary=_Notary(),  # pyright: ignore[reportArgumentType]
+                journal=env.journal,
+                run_root=env.path / "runs",
             )
             names = {env.tid("kf"): "kf"}
             try:

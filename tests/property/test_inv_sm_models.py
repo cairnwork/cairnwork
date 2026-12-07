@@ -1,5 +1,4 @@
 # ruff: noqa: E501, BLE001
-# pyright: reportArgumentType=false, reportCallIssue=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportIndexIssue=false, reportRedeclaration=false
 """Shared harness for the state-machine (SM) invariants: no tests live here.
 
 Each state machine is a ``Spec``: a small model written in the test files (Python, independent of
@@ -104,7 +103,7 @@ def explore(spec: Spec, workdir: Path, max_states: int = 600) -> Explored:
                 if k2 in seen:
                     shutil.rmtree(work)
                     continue
-                seen[k2] = work
+                seen[k2] = work  # pyright: ignore[reportArgumentType]
                 out.states += 1
                 out.observations.append(after)
                 assert out.states <= max_states, f"{spec.name}: more than {max_states} states"

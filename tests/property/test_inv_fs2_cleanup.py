@@ -1,5 +1,4 @@
 # ruff: noqa: E501, BLE001
-# pyright: reportArgumentType=false, reportCallIssue=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportIndexIssue=false, reportRedeclaration=false
 # Sources: FS-015 src/cairnwork/run_scrub.py:215-233; FS-016 run_scrub.py:236-264; FS-017 run_scrub.py:267-309; FS-018 account_checkout.py:75-110; FS-019 account_checkout.py:341-363; FS-020 run_scrub_unlock.py:26-171.
 """Filesystem cleanup/copy invariants. Every example uses its own temp dir (the tmp_path fixture is
 shared by all Hypothesis examples, which broke the first draft). Counterexample search only."""

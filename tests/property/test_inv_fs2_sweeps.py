@@ -1,5 +1,4 @@
 # ruff: noqa: E501, BLE001
-# pyright: reportArgumentType=false, reportCallIssue=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportIndexIssue=false, reportRedeclaration=false
 # Sources: FS-012 src/cairnwork/proc_wait.py:23-44; FS-013 cleanup_sweep.py:24-32; FS-014 cleanup_sweep.py:42-66.
 """proc_wait / cleanup_sweep invariants. Counterexample search only."""
 

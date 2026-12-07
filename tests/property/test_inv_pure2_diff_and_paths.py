@@ -1,5 +1,4 @@
 # ruff: noqa: E501, BLE001
-# pyright: reportArgumentType=false, reportCallIssue=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportIndexIssue=false, reportRedeclaration=false
 # Sources: PUR-025 src/cairnwork/diffcheck.py:67-71; PUR-026 src/cairnwork/diffcheck.py:62-66; PUR-028 src/cairnwork/taskpaths.py:65-67
 from subprocess import CalledProcessError
 

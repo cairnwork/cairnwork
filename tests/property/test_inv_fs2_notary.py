@@ -1,5 +1,4 @@
 # ruff: noqa: E501, BLE001
-# pyright: reportArgumentType=false, reportCallIssue=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportIndexIssue=false, reportRedeclaration=false
 # Sources: CC-015 notary.py:250-286; CC-016 notary.py:279-281; FS-021 src/cairnwork/notary.py:250-283; FS-022 notary_verify.py:181-202; FS-023 notary_verify.py:133-154.
 """Notary invariants: concurrent notarize records one row; rows are request-bound; Core faults
 never verify. Search for counterexamples only (NO_CEX_FOUND / COUNTEREXAMPLE)."""

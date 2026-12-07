@@ -1,5 +1,4 @@
 # ruff: noqa: E501, BLE001
-# pyright: reportArgumentType=false, reportCallIssue=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportIndexIssue=false, reportRedeclaration=false
 # Sources: FS-001 child_run.py:77-80,154-160; FS-002 safe_kill.py:15-25; FS-003 child_run.py:154-160; FS-004 child_run.py:72-74
 """Process safety invariants exercised with bounded helper processes (wall-clock timeouts in
 run_child itself; any leftover group is killed by killpg in the test). Counterexample search only."""
@@ -104,7 +103,7 @@ def test_fs_001_every_exit_path_kills_and_reaps_the_group(popen_spy, mode, out):
     elif mode == "bigout":
         kwargs = dict(timeout=10, output_cap=50)
         argv = [sys.executable, "-S", "-c", _GRANDCHILD.format(n=60_000, s=30)]
-        kwargs["timeout"] = 1.5
+        kwargs["timeout"] = 1.5  # pyright: ignore[reportArgumentType]
     with (
         pytest.MonkeyPatch.context() as mp
     ):  # per example: the fixture monkeypatch would leak across examples

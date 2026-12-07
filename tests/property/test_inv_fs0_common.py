@@ -1,5 +1,4 @@
 # ruff: noqa: E501, BLE001
-# pyright: reportArgumentType=false, reportCallIssue=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportIndexIssue=false, reportRedeclaration=false
 """Shared helpers for the test_inv_fs* invariant tests (no tests here).
 
 Every helper process: own session (start_new_session=True), wall-clock bounded, killed with
@@ -71,8 +70,8 @@ def spawn(
     )
     _SPAWNED.append(proc)
     if wait_ready:
-        ready, _, _ = select.select([proc.stdout], [], [], timeout)
-        if not ready or not proc.stdout.readline():
+        ready, _, _ = select.select([proc.stdout], [], [], timeout)  # pyright: ignore[reportArgumentType]
+        if not ready or not proc.stdout.readline():  # pyright: ignore[reportOptionalMemberAccess]
             kill_group(proc)
             raise AssertionError("helper process did not become ready")
     return proc

@@ -1,5 +1,4 @@
 # ruff: noqa: E501, BLE001
-# pyright: reportArgumentType=false, reportCallIssue=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportIndexIssue=false, reportRedeclaration=false
 # Sources: PUR-020..PUR-028; src/cairnwork/receipt_binding.py:12-22, changeset.py:60-158, diffcheck.py:62-71, treecompare.py:45-46, taskpaths.py:65-67
 import subprocess
 
@@ -98,7 +97,7 @@ def test_pur_026_diff_check_filters_paths_and_kinds():
 def test_pur_027_tree_differences_reject_revision_syntax(commit):
     """PUR-027: 非 40/64 位小寫 hex commit 一律拋 GitCommandError；treecompare.py:45-46"""
     try:
-        treecompare.tree_differences(None, commit, None)
+        treecompare.tree_differences(None, commit, None)  # pyright: ignore[reportArgumentType]
     except Exception as exc:
         assert isinstance(exc, treecompare.GitCommandError)
     else:

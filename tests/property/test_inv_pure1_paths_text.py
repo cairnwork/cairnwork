@@ -1,5 +1,4 @@
 # ruff: noqa: E501, BLE001
-# pyright: reportArgumentType=false, reportCallIssue=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportIndexIssue=false, reportRedeclaration=false
 # Sources: PUR-001..PUR-019; src/cairnwork/protected_paths.py:87-132, name_keys.py:13-26, textclean.py:15-56, node_ids.py:31-97
 import unicodedata
 from ast import literal_eval
@@ -15,7 +14,7 @@ from cairnwork_protocol.ids import MAX_ID_BYTES
 @given(st.one_of(st.none(), st.integers(), st.lists(st.integers())))
 def test_pur_001_non_string_paths_refuse(value):
     """PUR-001: path_refusal 對非 str 輸入一律回 TASK_ALLOWED_FILES_INVALID，不拋例外；protected_paths.py:87"""
-    assert protected_paths.path_refusal(value)[0] == "TASK_ALLOWED_FILES_INVALID"
+    assert protected_paths.path_refusal(value)[0] == "TASK_ALLOWED_FILES_INVALID"  # pyright: ignore[reportOptionalSubscript]
 
 
 @given(st.text(min_size=1, max_size=80))
@@ -35,7 +34,7 @@ def test_pur_003_oversized_paths_refuse(path):
 
 def test_pur_004_protected_match_precedes_path_invalidity():
     """PUR-004: is_protected 為真時理由必為 PROTECTED 而非 INVALID；protected_paths.py:91"""
-    assert protected_paths.path_refusal(".github/../bad")[0] == "TASK_ALLOWED_FILES_PROTECTED"
+    assert protected_paths.path_refusal(".github/../bad")[0] == "TASK_ALLOWED_FILES_PROTECTED"  # pyright: ignore[reportOptionalSubscript]
 
 
 @given(st.sampled_from([".github/workflows/a.yml", "src/cairnwork/a.py", "AGENTS.md"]))

@@ -1,5 +1,4 @@
 # ruff: noqa: E501, BLE001
-# pyright: reportArgumentType=false, reportCallIssue=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportIndexIssue=false, reportRedeclaration=false
 # Sources: FS-005 src/cairnwork/child_run.py:105-143; FS-006 confined.py:48; FS-007 confined.py:75-86; FS-008 confined.py:229-278; FS-009 confined.py:231-232; FS-010 confined.py:281-293; FS-011 confined.py:238-246.
 """confined / child_run invariants with fake process tables and bounded real helper processes.
 Counterexample search only (NO_CEX_FOUND / COUNTEREXAMPLE)."""

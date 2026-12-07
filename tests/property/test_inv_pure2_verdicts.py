@@ -1,5 +1,4 @@
 # ruff: noqa: E501, BLE001
-# pyright: reportArgumentType=false, reportCallIssue=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportIndexIssue=false, reportRedeclaration=false
 # Sources: PUR-039 src/cairnwork/verdict_build.py:30-39; PUR-040 src/cairnwork/verdict_build.py:44-54; PUR-041 src/cairnwork/reasons.py:23-31; PUR-042 src/cairnwork/reasons.py:75-87; PUR-043 src/cairnwork/reasons.py:190-196; PUR-044 src/cairnwork/lineage.py:23-43; PUR-045 src/cairnwork/notary_schema.py:9,50-53
 import inv_profiles  # noqa: F401  (Hypothesis default/deep profiles)
 from hypothesis import given

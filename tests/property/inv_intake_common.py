@@ -1,5 +1,4 @@
 # ruff: noqa: E501, BLE001
-# pyright: reportArgumentType=false, reportCallIssue=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportIndexIssue=false, reportRedeclaration=false
 from __future__ import annotations
 
 import hashlib
@@ -241,7 +240,7 @@ def _gate_case(trust, current):
         }
 
     gh = SimpleNamespace(trust=do_trust, current=do_current)
-    return gate_module.attempt_gate(gh, 7, sha)(), asked
+    return gate_module.attempt_gate(gh, 7, sha)(), asked  # pyright: ignore[reportArgumentType]
 
 
 # ------------------------------------------------- SM-033 post_verified never raises ----------

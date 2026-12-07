@@ -1,5 +1,4 @@
 # ruff: noqa: F401
-# pyright: reportArgumentType=false, reportCallIssue=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportIndexIssue=false, reportRedeclaration=false
 from inv_recover_rec import (
     J_DETAIL,
     J_PHASE,

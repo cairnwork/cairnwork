@@ -1,5 +1,4 @@
 # ruff: noqa: E501, BLE001, F811
-# pyright: reportArgumentType=false, reportCallIssue=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportIndexIssue=false, reportRedeclaration=false
 """SM-030..034: intake (Intake submit/cancel/supersede), issue_runner.take, attempt_gate, post_verified, deferred consume.
 
 Environment doubles (never the program under test): ``intake._spawn`` (the runner process; its

@@ -1,5 +1,4 @@
 # ruff: noqa: E501, BLE001
-# pyright: reportArgumentType=false, reportCallIssue=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportIndexIssue=false, reportRedeclaration=false
 # Sources: PUR-024 src/cairnwork/changeset.py:152-158; PUR-027 src/cairnwork/treecompare.py:45-46
 import inv_profiles  # noqa: F401  (Hypothesis default/deep profiles)
 import pytest

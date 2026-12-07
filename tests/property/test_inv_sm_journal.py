@@ -1,5 +1,4 @@
 # ruff: noqa: E501, BLE001
-# pyright: reportArgumentType=false, reportCallIssue=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportIndexIssue=false, reportRedeclaration=false
 """SM-010..016: the attempt journal (journal.py) against an independent model.
 
 Model: the ordered rows of one task (``rows`` = tuples (phase, detail, uncomparable)), written from

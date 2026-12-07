@@ -1,5 +1,4 @@
 # ruff: noqa: E501, BLE001
-# pyright: reportArgumentType=false, reportCallIssue=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportIndexIssue=false, reportRedeclaration=false
 # Sources: CC-001 runlock.py:73-87; CC-002 runlock.py:78-82; CC-003 runlock.py:53-65,42-50; CC-004 runlock.py:1-18; CC-005 runlock.py:42-50,10-12; CC-006 runlock.py:44,76; CC-007 lock_queue.py:75-94,120-128; CC-008 lock_queue.py:104-128; CC-009 lock_queue.py:75-94; CC-010 lock_queue.py:97-142; CC-011 lock_queue.py:51-72,119; CC-012 verifier_account.py:361-398; CC-013 verifier_account.py:370-386,392-394; CC-014 verifier_account.py:366-368
 """Invariants for run lock, ticket queue and verifier account lock.
 

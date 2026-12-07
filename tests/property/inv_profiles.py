@@ -1,5 +1,4 @@
 # ruff: noqa: E501, BLE001
-# pyright: reportArgumentType=false, reportCallIssue=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportIndexIssue=false, reportRedeclaration=false
 """Hypothesis profiles for tests/property (task:cw-invariants, James 2026-12-07).
 
 default: small, CI-safe (<=60s for the whole directory). deep: HYPOTHESIS_PROFILE=deep, M1 only.

@@ -1,5 +1,4 @@
 # ruff: noqa: E501, BLE001
-# pyright: reportArgumentType=false, reportCallIssue=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportIndexIssue=false, reportRedeclaration=false
 # Sources: PUR-034 src/cairnwork/issue_task.py:296-310; PUR-035 src/cairnwork/issue_task.py:310; PUR-036 src/cairnwork/issue_task.py:195-200; PUR-037 src/cairnwork/issue_task.py:244-257; PUR-038 src/cairnwork/issue_task.py:260-283
 import inv_profiles  # noqa: F401  (Hypothesis default/deep profiles)
 import pytest

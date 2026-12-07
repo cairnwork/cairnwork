@@ -1,5 +1,4 @@
 # ruff: noqa: E501, BLE001
-# pyright: reportArgumentType=false, reportCallIssue=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportIndexIssue=false, reportRedeclaration=false
 from __future__ import annotations
 
 from contextlib import ExitStack
@@ -132,7 +131,14 @@ def run_step_real(env, a):
             stale = env.ledger.get(task_id=env.tid())
             env.ledger.set_status(stale.task_id, "CANCELLED")
             r = pipeline._execute(
-                env.task, (), stale, env.ledger, None, env.journal, None, _Ctx(env.path)
+                env.task,
+                (),
+                stale,
+                env.ledger,
+                None,
+                env.journal,
+                None,
+                _Ctx(env.path),  # pyright: ignore[reportArgumentType]
             )
             return (r.reason, r.status)
         MODE["attempt"] = a[1]
@@ -141,9 +147,9 @@ def run_step_real(env, a):
             env.task,
             env.tid(),
             ledger=env.ledger,
-            notary=None,
+            notary=None,  # pyright: ignore[reportArgumentType]
             journal=env.journal,
-            worker=None,
+            worker=None,  # pyright: ignore[reportArgumentType]
             run_root=env.path / "runs",
             on_reach=lambda ph: trace.append((ph, env.ledger.get(task_id=env.tid()).status)),
         )
