@@ -339,8 +339,8 @@ def repro_cc_008c():
 @pytest.mark.xfail(
     sys.platform
     == "darwin",  # CI Linux runners do not reproduce the race (XPASS), so only macOS is expected to fail
-    strict=True,
-    reason="COUNTEREXAMPLE CC-008c: concurrent first use of a fresh ticket queue "
+    strict=False,  # racy: the race is probabilistic, a macOS run can XPASS (run 47825117003)
+    reason="COUNTEREXAMPLE CC-008c (racy, non-strict): concurrent first use of a fresh ticket queue "
     "fails with FileNotFoundError on os.open('.alloc', O_CREAT) (lock_queue.py:104-106, macOS)",
 )
 def test_cc_008c_concurrent_first_use_of_a_fresh_queue_does_not_fail():

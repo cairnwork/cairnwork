@@ -9,16 +9,14 @@ CAUGHT (a test fails on the member's parent, passes on main):
   d7c19beab2  run_task / run_bound_task refuse a blackbox declaration before the worker
   3f90e01868  check_task rejects protected paths in allowed_files
   bfd13820a0  in_flight reports foreign ledger rows apart from its own count
-  0a51d4a794, ef8092fc64, f2398b6e71  take refuses a foreign / odd origin or a multi-branch mirror
+  0a51d4a794, ef8092fc64  take refuses a foreign / odd origin or a multi-branch mirror
   13366f449c  Intake.submit refuses a multi-branch mirror
   4a9adf7184  check_task_paths: git that cannot run is an error, not "no paths"
   a2d5d88f67  run_git errors carry git's stderr tail without credentials; bad timeout refused
 
-Guarded on main only (parent is red by BAD_CONFIG, not its own change): 007e7fced0.
-
-INEXPRESSIBLE through a parent public entry: 03b27ad0b6 (new Evidence.denial_of API),
-fc234443da (new attempt_gate module), d93d50c269 and 11f480d03a (verifier-internal run tags),
-9560e7a084 and caa74e8292 (need a spawned runner with an installed console script).
+Also CAUGHT, in this file: 007e7fced0 (Intake.submit refuses a base outside origin/main; the config
+key is passed only where the parent knows it). The other F11 commits are in test_f11_more.py;
+03b27ad0b6 (new Evidence.denial_of API) is UNPORTABLE: its parent has no behaviour to be red.
 """
 
 from __future__ import annotations
