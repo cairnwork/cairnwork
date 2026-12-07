@@ -11,9 +11,10 @@ CAUGHT (a test fails on the member's parent, passes on main):
   bfd13820a0  in_flight reports foreign ledger rows apart from its own count
   0a51d4a794, ef8092fc64, f2398b6e71  take refuses a foreign / odd origin or a multi-branch mirror
   13366f449c  Intake.submit refuses a multi-branch mirror
-  007e7fced0  Intake.submit refuses a base that is not in origin/main
   4a9adf7184  check_task_paths: git that cannot run is an error, not "no paths"
   a2d5d88f67  run_git errors carry git's stderr tail without credentials; bad timeout refused
+
+Guarded on main only (parent is red by BAD_CONFIG, not its own change): 007e7fced0.
 
 INEXPRESSIBLE through a parent public entry: 03b27ad0b6 (new Evidence.denial_of API),
 fc234443da (new attempt_gate module), d93d50c269 and 11f480d03a (verifier-internal run tags),
@@ -133,8 +134,10 @@ def _quiet_hook() -> Any:
     """Stop the follow-up hook (a later feature) from running; a parent without it needs none."""
     try:
         hook = importlib.import_module("cairnwork.issue_hook")
-    except ModuleNotFoundError:
-        return patch.dict(os.environ, {})
+    except ModuleNotFoundError as exc:
+        if exc.name == "cairnwork.issue_hook" and os.environ.get("PROP_PARENT_MODE") == "1":
+            return patch.dict(os.environ, {})
+        raise
     return patch.object(hook, "run_owed", lambda *_a, **_k: None)
 
 
@@ -183,9 +186,7 @@ def test_settle_failure_comment_does_not_echo_the_task_detail(*, detail: str) ->
 
 @_QUICK
 @given(number=st.integers(min_value=1, max_value=10**6), corrupt=st.booleans())
-def test_settle_without_a_readable_owned_row_changes_nothing(
-    *, number: int, corrupt: bool
-) -> None:
+def test_settle_without_a_readable_owned_row_changes_nothing(*, number: int, corrupt: bool) -> None:
     runner = _need("cairnwork.issue_runner")
     ownership = _need("cairnwork.ownership")
     with tempfile.TemporaryDirectory(prefix="f11-ledger-") as temp:
@@ -196,9 +197,7 @@ def test_settle_without_a_readable_owned_row_changes_nothing(
             path.write_bytes(b"not a sqlite ledger")
         intake = _Intake(state, ledger)
         github = _GitHub(number)
-        github.issues = lambda label: (
-            [{"number": number}] if label != "cairnwork" else []
-        )  # type: ignore[method-assign]
+        github.issues = lambda label: [{"number": number}] if label != "cairnwork" else []  # type: ignore[method-assign]
         runner._remember(intake, "Example/repo", number, "task", "a" * 64)
         with _quiet_hook():
             result = runner.settle(intake, github, state)
@@ -214,9 +213,7 @@ def test_settle_without_a_readable_owned_row_changes_nothing(
     owner=st.sampled_from(["Other", "evil", "Example2"]),
     name=st.sampled_from(["repo", "x"]),
 )
-def test_take_refuses_a_clone_whose_origin_is_another_repository(
-    *, owner: str, name: str
-) -> None:
+def test_take_refuses_a_clone_whose_origin_is_another_repository(*, owner: str, name: str) -> None:
     with tempfile.TemporaryDirectory(prefix="f11-lin-") as temp:
         clone = _repo(Path(temp))
         _git(clone, "remote", "add", "origin", f"https://github.com/{owner}/{name}.git")
@@ -291,9 +288,7 @@ def test_take_ignores_an_origin_url_spoofed_through_the_environment() -> None:
 # -- Intake.submit: mirror and base ---------------------------------------------------------
 
 
-def _submit_fixture(
-    root: Path, **config: Any
-) -> tuple[Any, Path, dict[str, Any], Path]:
+def _submit_fixture(root: Path, **config: Any) -> tuple[Any, Path, dict[str, Any], Path]:
     intake_mod = _need("cairnwork.intake")
     repo = _repo(root, "origin")
     mirror = root / "mirror"
@@ -448,9 +443,7 @@ def test_run_task_and_run_bound_task_refuse_a_blackbox_before_the_worker(
         first = _outcome(lambda: pipeline.run_task(spec, **stores))
         bound = stores["ledger"].bind(spec.idempotency_key, spec.request(), ownership.OWNER,
                                       spec.card_hash)  # fmt: skip
-        second = _outcome(
-            lambda: pipeline.run_bound_task(spec, bound.record.task_id, **stores)
-        )
+        second = _outcome(lambda: pipeline.run_bound_task(spec, bound.record.task_id, **stores))
         status = stores["ledger"].get(task_id=bound.record.task_id).status
     assert first[0] == "TaskRejected" and "BAD_BLACKBOX" in first[1], first
     assert second[0] == "TaskRejected" and "BAD_BLACKBOX" in second[1], second
@@ -458,9 +451,7 @@ def test_run_task_and_run_bound_task_refuse_a_blackbox_before_the_worker(
 
 
 @_QUICK
-@given(
-    name=st.sampled_from([".github/workflows/x.yml", "uv.lock", ".github/CODEOWNERS"])
-)
+@given(name=st.sampled_from([".github/workflows/x.yml", "uv.lock", ".github/CODEOWNERS"]))
 def test_check_task_rejects_every_protected_path(*, name: str) -> None:
     task = _need("cairnwork.issue_task")
     pipeline = _need("cairnwork.pipeline")
@@ -479,15 +470,9 @@ def test_check_task_paths_treats_git_that_cannot_run_as_an_error() -> None:
     with tempfile.TemporaryDirectory(prefix="f11-tp-") as temp:
         repo = _repo(Path(temp))
         base = _git(repo, "rev-parse", "HEAD")
-        gone = (
-            Path(temp) / "not-a-directory"
-        )  # git cannot start there: it did not run at all
-        started = _outcome(
-            lambda: paths.check_task_paths(repo, base, ("src/a.py",), ())
-        )
-        missing = _outcome(
-            lambda: paths.check_task_paths(gone, base, ("src/a.py",), ())
-        )
+        gone = Path(temp) / "not-a-directory"  # git cannot start there: it did not run at all
+        started = _outcome(lambda: paths.check_task_paths(repo, base, ("src/a.py",), ()))
+        missing = _outcome(lambda: paths.check_task_paths(gone, base, ("src/a.py",), ()))
     assert started == ("ok", "")
     assert missing[0] == "RuntimeError", missing
 
