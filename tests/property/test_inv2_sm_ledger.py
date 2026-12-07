@@ -139,4 +139,10 @@ def test_sm2_008_torn_wal_tail_is_before_or_after(tmp_path):
             shutil.rmtree(d)
     pin.close()
     assert cuts >= 50
-    note("SM2-008", f"{len(OPS)} writes, {cuts} cut points, each = before or after", "7 ops")
+    note(
+        "SM2-008",
+        f"{len(OPS)} writes, {cuts} cut points, each = before or after (no counterexample found; "
+        "ops have no fence= and no SUPERSEDED-while-marked, cuts are sampled)",
+        "7 hand-picked ops, sampled cuts",
+        label="NO_CEX_FOUND",
+    )

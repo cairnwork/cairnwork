@@ -22,6 +22,7 @@ and a notary verdict file), the process sweep (gone/alive), the spawn (ok/OSErro
 
 from __future__ import annotations
 
+import hashlib
 import itertools
 import json
 import os
@@ -64,6 +65,29 @@ def _scenarios(full: bool):
                 yield spawn, attempt, k, post, sweep, rk
 
 
+EDGES_N = 8269
+EDGES_SHA256 = "c4c088ea024ea1601d16ac7d35afc6fb54ba547a5e614aa182b0b763976ed767"
+CRASH_AFTER = frozenset({
+    "IBind", "ISpawnErr", "ISpawnOk", "IStore", "RC", "RFin", "RJD", "RLD", "RN:nov:FAILED",
+    "RN:ver:COMPLETED", "RN:ver:FAILED", "RNj", "RV", "RW", "RW:exc", "Submit",
+})  # fmt: skip
+SCENARIOS = {False: 59, True: 928}
+
+
+def _edge_digest():
+    from inv2_sm_lifecycle import INIT
+
+    seen, todo, rows = {INIT}, [INIT], []
+    while todo:
+        s = todo.pop()
+        for lab, t in successors(s, 3, 3):
+            rows.append(f"{s!r}|{lab}|{t!r}")
+            if t not in seen:
+                seen.add(t)
+                todo.append(t)
+    return hashlib.sha256("\n".join(sorted(rows)).encode()).hexdigest()
+
+
 def _note(name, data):
     out = os.environ.get("INV2_SM_OUT")
     if out:
@@ -75,6 +99,8 @@ def test_model_bfs_matches_tlc_and_keeps_invariants():
     n, edges, bad = bfs(3, 3)
     assert bad == [], bad[:3]
     assert n == TLC_LIFECYCLE_STATES, n
+    assert edges == EDGES_N, edges
+    assert _edge_digest() == EDGES_SHA256  # pins every (state, label, state), not just the count
     _note("lifecycle_bfs", {"states": n, "edges": edges, "max_crash": 3, "max_submit": 3})
 
 
@@ -116,13 +142,6 @@ def test_invariants_are_not_vacuous(kind, inv):
     assert any(b[0].startswith(inv) for b in bad), (kind, {b[0] for b in bad})
 
 
-def _git_ok():
-    return (
-        shutil.which("git")
-        and subprocess.run(["git", "--version"], capture_output=True).returncode == 0
-    )
-
-
 @pytest.mark.parametrize(
     "full", [False, pytest.param(True, marks=pytest.mark.skipif(not PROVE, reason="INV2_PROVE=1"))]
 )
@@ -145,7 +164,8 @@ def test_crash_conformance(tmp_path, full):
         "scenarios": count, "distinct_trails": len(trails),
         "crash_after": sorted({c[2] for c in crash_points}), "crash_points": len(crash_points),
     })  # fmt: skip
-    assert count and len(crash_points) >= 10
+    assert count == SCENARIOS[full], count
+    assert {c[2] for c in crash_points} == CRASH_AFTER, sorted({c[2] for c in crash_points})
 
 
 @pytest.mark.skipif(not PROVE, reason="INV2_PROVE=1 (TLC, minutes)")
