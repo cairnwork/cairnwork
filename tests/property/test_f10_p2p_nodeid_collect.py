@@ -28,7 +28,7 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 
 _MAX_EXAMPLES = int(os.environ.get("PROP_MAX_EXAMPLES", "25"))
@@ -43,6 +43,16 @@ def _set(monkeypatch: pytest.MonkeyPatch, target: Any, name: str, value: Any) ->
     monkeypatch.setattr(target, name, value, raising=False)
 
 
+def _optional_parity() -> Any:
+    """cairnwork.collect_parity; only a historical parent may lack it (PROP_PARENT_MODE=1)."""
+    try:
+        return import_module("cairnwork.collect_parity")
+    except ModuleNotFoundError as error:
+        if os.environ.get("PROP_PARENT_MODE") != "1" or error.name != "cairnwork.collect_parity":
+            raise
+        return None
+
+
 _SEQ = itertools.count()
 _IDENT = st.from_regex(r"[A-Za-z_][A-Za-z0-9_]{0,8}", fullmatch=True)
 _PATH_WORD = st.text(alphabet="abcXYZ012_-", min_size=1, max_size=7)
@@ -50,6 +60,9 @@ _PARAM = st.text(alphabet="abcXYZ012_-::[].py", min_size=0, max_size=12)
 
 
 @_PROPERTY_SETTINGS
+@example(directory="d.py::x/y", bracket="", stem="s", scopes=[], name="t", case="", dotpy="")
+@example(directory="d", bracket="a.py::b", stem="s", scopes=[], name="1x", case="", dotpy="")
+@example(directory="d", bracket="a::b", stem="s", scopes=["C"], name="t", case="p.py::q", dotpy="")
 @given(
     directory=_PATH_WORD,
     bracket=_PARAM,
@@ -113,12 +126,8 @@ def test_f10_base_collection_mismatch_is_refused(
     log_dir = repo / ".logs"
     log_dir.mkdir(exist_ok=True)
     run = _run_record(log_dir / "collect.log", collected)
-    try:
-        parity = import_module("cairnwork.collect_parity")
-    except ModuleNotFoundError as error:
-        if error.name != "cairnwork.collect_parity":
-            raise
-    else:
+    parity = _optional_parity()
+    if parity is not None:
         _set(monkeypatch, parity, "run_verifiers", lambda *a, **k: (run,))
     _set(monkeypatch, p2p_collect, "_present", lambda *_a: selected)
     _set(monkeypatch, p2p_collect, "_collect", lambda *_a: collected_result)
@@ -151,10 +160,8 @@ def test_f10_nested_pytest_naming_config_is_refused(key: str) -> None:
     config = f"[pytest]\n{key} = altered_test_pattern\n"
     task = SimpleNamespace(repo=Path("."), base_commit="base", test_roots=("tests",))
 
-    try:
-        collect_parity = import_module("cairnwork.collect_parity")
-    except ModuleNotFoundError:  # the parent has no parity module: only p2p_links reads the tree
-        collect_parity = SimpleNamespace(run_git_bytes=None, run_git=None)
+    # a historical parent has no parity module: only p2p_links reads the tree
+    collect_parity = _optional_parity() or SimpleNamespace(run_git_bytes=None, run_git=None)
     with (
         patch.object(p2p, "test_file_rule", return_value=lambda _path: True),
         patch.object(
