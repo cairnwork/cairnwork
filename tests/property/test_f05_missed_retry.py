@@ -18,7 +18,7 @@ import os
 import subprocess
 import sys
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -108,6 +108,27 @@ def test_process_group_is_signalled_while_the_leader_is_unreaped(code: int) -> N
     assert states[0] == "unreaped", "the leader was reaped before its group was signalled"
 
 
+def _close_pipes(call: Callable[[], Any]) -> Any:
+    """Run ``call`` and close the pipes of every child it started. The classifier child's pipes
+    stay open after it exits, so hundreds of examples reach the default 256-descriptor limit and
+    every later child fails to start ("child process failed"), which is not what is asserted."""
+    started: list[Any] = []
+
+    class _Tracked(subprocess.Popen):  # type: ignore[type-arg]
+        def __init__(self, *a: Any, **k: Any) -> None:
+            super().__init__(*a, **k)
+            started.append(self)
+
+    try:
+        with mock.patch.object(subprocess, "Popen", _Tracked):
+            return call()
+    finally:
+        for proc in started:
+            for pipe in (proc.stdin, proc.stdout):
+                if pipe is not None:
+                    pipe.close()
+
+
 _CLASS = st.text("ABCDEFGH", min_size=1, max_size=3).map(lambda s: "K" + s)
 _AMBIGUOUS = (
     "from unittest import TestCase\n{b} = Other\nclass A({b}): pass\n",
@@ -128,9 +149,8 @@ def test_ambiguous_base_binding_stays_dropped(index: int, base: str) -> None:
     from cairnwork.p2p_collect import classify as _classify
 
     def classify(*args: Any) -> Any:  # main wants an explicit (empty) exposure fact to decide
-        if "exposed" in inspect.signature(_classify).parameters:
-            return _classify(*args, exposed=())
-        return _classify(*args)
+        kwargs = {"exposed": ()} if "exposed" in inspect.signature(_classify).parameters else {}
+        return _close_pipes(lambda: _classify(*args, **kwargs))
 
     test_id = "t.py::A::test_x"
     head = _AMBIGUOUS[index].format(b=base)
@@ -138,13 +158,25 @@ def test_ambiguous_base_binding_stays_dropped(index: int, base: str) -> None:
     side = classify({test_id}, set(), {"t.py"}, lambda _p: head, lambda _p: base_file)
     assert side.removed == set()
     assert side.dropped == {test_id}
-    plain = classify(
+
+
+def test_unambiguous_base_proves_the_test_is_gone() -> None:
+    """Control for the property above: a plain base proves the test is gone. Kept out of the
+    property so each example makes one classifier child, not two (hundreds of children in one
+    process make the host child die with no verdict, which is not what the property asserts)."""
+    from cairnwork.p2p_collect import classify as _classify
+
+    test_id, base = "t.py::A::test_x", "KA"
+    kwargs = {"exposed": ()} if "exposed" in inspect.signature(_classify).parameters else {}
+    base_file = "class A:\n    def test_x(self): pass\n"
+    plain = _classify(
         {test_id},
         set(),
         {"t.py"},
         lambda _p: f"class {base}: pass\nclass A({base}): pass\n",
         lambda _p: base_file,
-    )  # control: an unambiguous base proves the test is gone
+        **kwargs,
+    )
     assert plain.removed == {test_id}
 
 
