@@ -38,7 +38,7 @@ from inv_intake_common import (  # noqa: F401
     in_real,
     intake_explored,
 )
-from test_inv_sm_models import explore, make_machine, note
+from inv_sm_models import explore, make_machine, note
 from test_issue_runner import FakeGitHub, issue, setup  # noqa: F401  (shared fixture)
 
 import cairnwork.attempt_gate as gate_module

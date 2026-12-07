@@ -14,7 +14,7 @@ import inv_profiles  # noqa: F401  (Hypothesis default/deep profiles)
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
-from test_inv_fs0_common import group_gone, reap_children, tmpdir  # noqa: F401
+from inv_fs0_common import group_gone, reap_children, tmpdir  # noqa: F401
 
 from cairnwork import child_run, confined, survivor_argv
 from cairnwork.child_run import GAUGE_FAILED, run_child

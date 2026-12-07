@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
-from test_inv_sm_models import Spec, explore
+from inv_sm_models import Spec, explore
 
 import cairnwork.pipeline as pipeline
 from cairnwork.journal import Journal

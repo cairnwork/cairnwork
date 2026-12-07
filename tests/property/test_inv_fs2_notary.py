@@ -14,8 +14,8 @@ import inv_profiles  # noqa: F401  (Hypothesis default/deep profiles)
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
+from inv_fs0_common import tmpdir
 from product.adapters.generic_verification import verify_generic_changeset
-from test_inv_fs0_common import tmpdir
 
 from cairnwork.notary import AttemptRequestMismatch, Notary
 from cairnwork.notary_verify import _columns_match, call_core

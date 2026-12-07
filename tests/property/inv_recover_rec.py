@@ -25,7 +25,7 @@ from inv_recover_run import (  # noqa: F401
     run_step_real,
     run_x,
 )
-from test_inv_sm_models import Spec, explore
+from inv_sm_models import Spec, explore
 
 import cairnwork.takeover as takeover
 from cairnwork import cleanup_sweep, confined, runlock

@@ -19,7 +19,7 @@ import inv_profiles  # noqa: F401  (Hypothesis default/deep profiles)
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
-from test_inv_fs0_common import finish, reap_children, spawn, tmpdir  # noqa: F401
+from inv_fs0_common import finish, reap_children, spawn, tmpdir  # noqa: F401
 
 from cairnwork import lock_queue
 from cairnwork.verifier_account import AccountBusy, VerifierAccount

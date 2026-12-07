@@ -11,7 +11,7 @@ randomly with longer paths. Properties SM-001..009 are asserted on the program's
 from __future__ import annotations
 
 import pytest
-from test_inv_sm_models import Spec, explore, make_machine, note
+from inv_sm_models import Spec, explore, make_machine, note
 
 from cairnwork.ownership import OwnershipLedger, OwnershipUnknown, request_digest
 

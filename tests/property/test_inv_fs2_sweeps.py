@@ -13,7 +13,7 @@ import time
 import inv_profiles  # noqa: F401  (Hypothesis default/deep profiles)
 from hypothesis import given, settings
 from hypothesis import strategies as st
-from test_inv_fs0_common import reap_children  # noqa: F401
+from inv_fs0_common import reap_children  # noqa: F401
 
 from cairnwork import cleanup_sweep
 from cairnwork.confined import Sweep

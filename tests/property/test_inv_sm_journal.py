@@ -11,7 +11,7 @@ from __future__ import annotations
 import sqlite3
 
 import pytest
-from test_inv_sm_models import Spec, explore, make_machine, note
+from inv_sm_models import Spec, explore, make_machine, note
 
 from cairnwork.journal import (
     PHASES,

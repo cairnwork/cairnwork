@@ -12,7 +12,7 @@ from unittest import mock
 
 import pytest
 from conftest import commit_change, git  # noqa: F401
-from test_inv_sm_models import Spec, explore
+from inv_sm_models import Spec, explore
 from test_issue_runner import FakeGitHub, issue, setup  # noqa: F401  (shared fixture)
 
 import cairnwork.attempt_gate as gate_module

@@ -60,7 +60,7 @@ from inv_recover_common import (  # noqa: F401
     tk_obs_real,
     tk_real,
 )
-from test_inv_sm_models import explore, make_machine, note
+from inv_sm_models import explore, make_machine, note
 
 from cairnwork import runlock
 from cairnwork.journal import Journal
