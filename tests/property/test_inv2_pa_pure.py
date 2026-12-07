@@ -23,7 +23,14 @@ from cairnwork.verdict_record import Verdict
 from cairnwork_protocol import change_manifest_hash
 
 sys.path.insert(0, str(Path(__file__).parent / "models" / "inv2_pa"))
-import z3_models  # noqa: E402  # pyright: ignore[reportMissingImports]
+
+
+def z3_models_or_skip():
+    pytest.importorskip("z3")  # z3 is not a project dependency; only the Z3 tests skip
+    import z3_models  # pyright: ignore[reportMissingImports]
+
+    return z3_models
+
 
 PROVE = os.environ.get("INV2_PROVE") == "1"
 prove_only = pytest.mark.skipif(not PROVE, reason="long proof; INV2_PROVE=1")
@@ -133,6 +140,7 @@ NAME_ALPHA = ["a", "A", "e", "é", "́", "ß", "s", "S", "ı", "I", "i", "K", 
 
 
 def test_pur_008_009_z3_models():
+    z3_models = z3_models_or_skip()
     assert z3_models.prove_008() == "unsat"
     assert z3_models.prove_009() == "unsat"
 
@@ -322,6 +330,7 @@ def _request(c):
 
 
 def test_pur_020_z3_model():
+    z3_models = z3_models_or_skip()
     assert z3_models.prove_020() == "unsat"
 
 
