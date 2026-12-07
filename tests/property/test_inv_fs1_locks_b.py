@@ -10,6 +10,7 @@ import math
 import os
 import random
 import signal
+import sys
 import threading
 import time
 from pathlib import Path
@@ -336,6 +337,8 @@ def repro_cc_008c():
 
 
 @pytest.mark.xfail(
+    sys.platform
+    == "darwin",  # CI Linux runners do not reproduce the race (XPASS), so only macOS is expected to fail
     strict=True,
     reason="COUNTEREXAMPLE CC-008c: concurrent first use of a fresh ticket queue "
     "fails with FileNotFoundError on os.open('.alloc', O_CREAT) (lock_queue.py:104-106, macOS)",
