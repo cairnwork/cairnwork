@@ -15,6 +15,7 @@ import os
 import subprocess
 import tempfile
 import unicodedata
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -82,7 +83,7 @@ def _repo() -> Path:
     return _ROOT["repo"]
 
 
-def _commit(repo: Path, parent: str, files: dict[str, str | None]) -> str:
+def _commit(repo: Path, parent: str, files: Mapping[str, str | None]) -> str:
     """A commit on ``parent`` with ``files`` written (a ``None`` body deletes the path)."""
     index = str(repo / ".git" / "f08-index")
     _git(repo, "read-tree", parent, index=index)
@@ -99,7 +100,9 @@ def _commit(repo: Path, parent: str, files: dict[str, str | None]) -> str:
     return _git(repo, *ident, "commit-tree", tree, "-p", parent, "-m", "c")
 
 
-def _gate(base_files: dict[str, str], cand_files: dict[str, str], status: str) -> str | None:
+def _gate(
+    base_files: Mapping[str, str | None], cand_files: Mapping[str, str | None], status: str
+) -> str | None:
     find = _need("cairnwork.candidate_shadow", "find_shadow_file")
     repo = _repo()
     base = _commit(repo, _ROOT["empty"], base_files)
@@ -182,7 +185,9 @@ _ROOT_LAYOUTS = {
 }
 
 
-def _sys_gate(base_files: dict[str, str], cand_files: dict[str, str], **kw: Any) -> str:
+def _sys_gate(
+    base_files: Mapping[str, str | None], cand_files: Mapping[str, str | None], **kw: Any
+) -> str:
     """The gate's refusal text for adding ``cand_files`` on top of ``base_files`` ('' if none)."""
     refuse = _need("cairnwork.candidate_sys_path", "refuse_new_sys_path_mutation")
     rejected = _need("cairnwork.workspace", "CandidateRejected")
