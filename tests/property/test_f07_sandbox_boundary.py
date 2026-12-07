@@ -4,13 +4,12 @@ Family: F07 (bwrap/seatbelt/confined/recovery). Common rule: for any mount, mask
 child-process combination, read roots stay visible, writes stay inside declared roots, and
 children cannot make execute hang.
 
-Sources: 961a1c5c (#378) credential masks vs read roots; f01ab36e (#391) private trees before
-write mounts; 43ddac29 (#1997) Seatbelt system read; 5566e5f5 (#499), 13461cd2 (#1849),
+Sources: 961a1c5c (#378) credential masks vs read roots; 43ddac29 (#1997) Seatbelt system read; 5566e5f5 (#499), 13461cd2 (#1849),
 39101629 (#1796) child-pipe, process-sweep and recovery changes.
 
 This file exercises the directly callable policy builders and their mount semantics
-(43ddac29, f01ab36e, 961a1c5c). Child-pipe timing, process sweep and recovery (13461cd2,
-39101629, 5566e5f5 and other family members) need OS-process or ledger witnesses, not covered.
+(43ddac29, 961a1c5c). Child-pipe timing, process sweep and recovery (13461cd2,
+39101629, 5566e5f5, f01ab36e (private-tree order) and other family members) need OS-process or ledger witnesses, not covered.
 """
 
 from __future__ import annotations
