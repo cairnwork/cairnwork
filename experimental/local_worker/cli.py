@@ -95,9 +95,9 @@ def build_manifest(a: argparse.Namespace, limits: Limits, endpoint: str) -> dict
         "limits": asdict(limits),
         "temperature": a.temperature,
         "reasoning_effort": a.reasoning_effort,
-        "top_p": a.top_p,
-        "top_k": a.top_k,
-        "enable_thinking": a.enable_thinking,
+        **({"top_p": a.top_p} if a.top_p is not None else {}),
+        **({"top_k": a.top_k} if a.top_k is not None else {}),
+        **({"enable_thinking": True} if a.enable_thinking else {}),
         "tools": list(tool_names(a.search_tool)),
         "tools_absent": [] if a.search_tool else list(TOOLS_ABSENT),
         "search_tool": a.search_tool,  # the guards' numbers are in "limits" (guards.py)
