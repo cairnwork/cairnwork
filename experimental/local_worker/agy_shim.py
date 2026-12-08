@@ -274,7 +274,10 @@ def _optional_env_args(cli: list[str]) -> None:
     ):
         value = values.get(name)
         if value is not None:
-            number = float(value)
+            try:
+                number = float(value)
+            except ValueError as exc:
+                raise ValueError(f"{name} must be a finite number") from exc
             if not math.isfinite(number):
                 raise ValueError(f"{name} must be finite")
             cli.extend((flag, value))
@@ -284,7 +287,10 @@ def _optional_env_args(cli: list[str]) -> None:
     ):
         value = values.get(name)
         if value is not None:
-            int(value)
+            try:
+                int(value)
+            except ValueError as exc:
+                raise ValueError(f"{name} must be an integer") from exc
             cli.extend((flag, value))
     thinking = values.get("CAIRNWORK_LW_ENABLE_THINKING")
     if thinking is not None:
