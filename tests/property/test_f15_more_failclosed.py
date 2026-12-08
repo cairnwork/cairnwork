@@ -87,8 +87,8 @@ def _views_on_311() -> dict[str, bool]:
     out = subprocess.run([python, "-c", _PROBE], input=json.dumps(sources).encode(), env=env,
                          capture_output=True, timeout=120)  # fmt: skip
     if out.returncode:
-        # A broken probe must not read as "nothing to check": only an old parent (PROP_PARENT_MODE=1)
-        # may lack what the probe imports; on main the probe failing is a test failure.
+        # A broken probe must not read as "nothing to check": only an old parent
+        # (PROP_PARENT_MODE=1) may lack what the probe imports.
         message = f"the probe could not run on 3.11: {out.stderr[-200:]!r}"
         if os.environ.get("PROP_PARENT_MODE") == "1":
             pytest.skip(message)
