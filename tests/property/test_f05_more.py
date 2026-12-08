@@ -24,6 +24,7 @@ import ast
 import importlib
 import inspect
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -31,7 +32,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from hypothesis import Phase, given, settings
+from hypothesis import Phase, example, given, settings
 from hypothesis import strategies as st
 
 FAST = settings(
@@ -261,11 +262,44 @@ def test_a_newer_verifier_python_skips_no_line_as_a_comment(statement, stem) -> 
     assert older, statement  # the verifier may read it as code: fail closed, scan it as written
 
 
+_PROBE_311 = (
+    "import sys, json; sys.path.insert(0, sys.argv[1]); "
+    "from cairnwork.tamper_scan_tokens import file_views; "
+    "print(json.dumps(file_views(sys.argv[2].encode()) is not None))"
+)
+
+
+def _python311() -> str | None:
+    """A Python 3.11 that can import the checked-out package, else None."""
+    if shutil.which("python3.11"):
+        return shutil.which("python3.11")
+    brew = Path("/opt/homebrew/bin/python3.11")
+    return str(brew) if brew.exists() else None
+
+
 @FAST
+@example("\xb7", "a")
+@example("\xb7", "x1")
 @given(st.sampled_from("··፩᧚"), st.sampled_from(("a", "x1", "name")))
 def test_identifier_characters_never_blind_the_lexical_views(char, stem) -> None:
-    """3.11 reports these as ERRORTOKEN (fa9ccab227); 3.12+ never does, so only main can fail."""
+    """3.11 reports these as ERRORTOKEN (fa9ccab227); 3.12+ never does. The view builder is run
+    under a real Python 3.11 in a subprocess when one is installed, in-process otherwise."""
     file_views = _need("cairnwork.tamper_scan_tokens", "file_views")
-    source = f"{stem}{char} = 1\n# os._exit(0)\n".encode()
-    compile(source, "x.py", "exec")
-    assert file_views(source) is not None
+    source = f"{stem}{char} = 1\n# os._exit(0)\n"
+    compile(source.encode(), "x.py", "exec")
+    old = _python311()
+    if old is None or sys.version_info[:2] == (3, 11):
+        assert file_views(source.encode()) is not None
+        return
+    cairnwork_file = sys.modules["cairnwork"].__file__
+    assert cairnwork_file is not None
+    package_root = str(Path(cairnwork_file).resolve().parent.parent)
+    done = subprocess.run(
+        [old, "-c", _PROBE_311, package_root, source],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env={"PATH": os.environ.get("PATH", ""), "PYTHONDONTWRITEBYTECODE": "1"},
+    )
+    assert done.returncode == 0, done.stderr[-300:]
+    assert done.stdout.strip() == "true", f"3.11 gave no lexical views for {source!r}"

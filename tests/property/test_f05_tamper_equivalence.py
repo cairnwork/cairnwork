@@ -125,3 +125,52 @@ def test_duplicate_required_receipt_observations_are_rejected(verifier_id: str) 
     problem = _required_observations_problem([verifier_id], request)
     assert problem is not None
     assert problem.code == "RECEIPT_INCONSISTENT"
+
+
+@PROP_SETTINGS
+@given(
+    st.sampled_from(("pytest", "pytest-0", "core")),
+    st.integers(min_value=2, max_value=4),
+    st.booleans(),
+)
+def test_receipt_parts_check_refuses_a_required_id_observed_twice(
+    verifier_id: str, copies: int, extra_single: bool
+) -> None:
+    """9e84b3fe1f via the stage that exists before the fix: ``_parts_problem`` (the receipt's
+    cross-part consistency check) must refuse a repeated required observation, and must still
+    accept exactly one (the control, so the refusal is not a blanket one)."""
+    parts_problem = _need("cairnwork_attest.verify_response", "_parts_problem")
+    hashes = {
+        "acceptance_contract_hash": "a" * 64,
+        "change_set_hash": "b" * 64,
+        "verification_plan_hash": "c" * 64,
+    }
+
+    def build(observations: list[dict[str, str]]):
+        evidence = {
+            "acceptance_contract_hash": hashes["acceptance_contract_hash"],
+            "change_set_hash": hashes["change_set_hash"],
+            "verification_plan_hash": hashes["verification_plan_hash"],
+            "observations": observations,
+        }
+        request = {
+            "acceptance_contract": {"required_verifier_ids": [verifier_id]},
+            "verification_plan": {
+                "required_verifier_ids": [verifier_id],
+                "acceptance_contract_hash": hashes["acceptance_contract_hash"],
+                "change_set_hash": hashes["change_set_hash"],
+            },
+            "evidence_bundle": evidence,
+        }
+        return {"verifier_observations": observations}, request
+
+    once = [{"verifier_id": verifier_id, "status": "PASS"}]
+    predicate, request = build(once)
+    assert parts_problem(predicate, request, hashes) is None
+    repeated = once * copies + (
+        [{"verifier_id": "other", "status": "PASS"}] if extra_single else []
+    )
+    predicate, request = build(repeated)
+    problem = parts_problem(predicate, request, hashes)
+    assert problem is not None, "a required id observed more than once was accepted"
+    assert problem.code == "RECEIPT_INCONSISTENT"
