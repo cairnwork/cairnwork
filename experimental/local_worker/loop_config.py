@@ -102,6 +102,9 @@ class Settings:
     # None (the default) leaves the loop exactly as it was
     precheck_roots: tuple[str, ...] | None = None
     reasoning_effort: str | None = None
+    top_p: float | None = None
+    top_k: int | None = None
+    enable_thinking: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "write_scope", normalize(self.write_scope))
