@@ -328,14 +328,16 @@ def execute(prompt: str, model: str, timeout: int, cwd: Path) -> int:
     allowed = _allowed(prompt)
     if allowed is None:
         return 64
+    try:
+        _optional_env_args([])
+    except (ValueError, OverflowError) as exc:
+        print(f"agy_shim: invalid local worker setting: {exc}", file=sys.stderr)
+        return 2
     run_root = RUNS / secrets.token_hex(16)
     run_root.mkdir(parents=True, mode=0o750)
     os.chmod(run_root, 0o750)
     try:
         return _run_episode(prompt, model, timeout, cwd, run_root)
-    except (ValueError, OverflowError) as exc:
-        print(f"agy_shim: invalid local worker setting: {exc}", file=sys.stderr)
-        return 2
     finally:
         _cleanup_run_root(run_root)
 

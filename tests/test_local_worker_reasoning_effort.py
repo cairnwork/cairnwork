@@ -42,7 +42,20 @@ def test_payload_and_manifest_include_sampling_knobs(tmp_path, monkeypatch):
     assert (payload["top_p"], payload["top_k"]) == (0.95, 20)
     assert payload["chat_template_kwargs"] == {"enable_thinking": True}
 
-    run, out = cli_harness(tmp_path / "cli", monkeypatch)
+    cli_root = tmp_path / "cli"
+    cli_root.mkdir()
+    # Keep the task fixture at the path passed to the CLI, alongside its run output.
+    (cli_root / "task.json").write_text(
+        json.dumps(
+            {
+                "task_id": "TASK_01",
+                "repo": "repo_x",
+                "prompt": "SECRET-PROMPT-7f3 fix it",
+                "public_tests": ["tests/test_app.py"],
+            }
+        )
+    )
+    run, out = cli_harness(cli_root, monkeypatch)
     assert (
         run(
             [reply("finish", status="DONE")],
@@ -72,7 +85,9 @@ def test_resume_rejects_changed_sampling_identity(tmp_path, monkeypatch, capsys)
         )
         == 2
     )
-    assert "another manifest" in capsys.readouterr().err
+    error = capsys.readouterr().err
+    assert "these fields differ" in error
+    assert "top_p" in error
 
 
 def test_shim_optional_args_preserve_defaults_and_validate(monkeypatch, tmp_path):
