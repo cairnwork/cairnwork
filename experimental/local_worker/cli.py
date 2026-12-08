@@ -41,7 +41,7 @@ import secrets
 import signal
 import sys
 import time
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -73,8 +73,8 @@ from experimental.local_worker.episode import (
     build_record,
     parent_prefix,
 )
-from experimental.local_worker.run_root_reclaim import add_cli_option, reclaim_for_episode
 from experimental.local_worker.loop_config import add_knob_options, knobs, settings_for
+from experimental.local_worker.run_root_reclaim import add_cli_option, reclaim_for_episode
 from experimental.local_worker.tools import WorkerTools
 
 DEFAULT_OUT = Path.home() / ".local/state/cairnwork-88/episodes"
