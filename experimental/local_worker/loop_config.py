@@ -3,7 +3,8 @@ agent.py re-exports them (``from experimental.local_worker.agent import Limits, 
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import argparse
+from dataclasses import dataclass, replace
 
 from experimental.local_worker.tools import KILL_GRACE_SECONDS
 from experimental.local_worker.untracked_allow import UntrackedAllow
@@ -102,6 +103,36 @@ class Settings:
     # None (the default) leaves the loop exactly as it was
     precheck_roots: tuple[str, ...] | None = None
     reasoning_effort: str | None = None
+    top_p: float | None = None
+    top_k: int | None = None
+    enable_thinking: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "write_scope", normalize(self.write_scope))
+
+
+def add_knob_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--top-p", type=float, default=None)
+    parser.add_argument("--top-k", type=int, default=None)
+    parser.add_argument("--enable-thinking", action="store_true")
+
+
+def knobs(a: argparse.Namespace) -> dict[str, float | int | bool]:
+    values: dict[str, float | int | bool] = {}
+    if a.top_p is not None:
+        values["top_p"] = a.top_p
+    if a.top_k is not None:
+        values["top_k"] = a.top_k
+    if a.enable_thinking:
+        values["enable_thinking"] = True
+    return values
+
+
+def settings_for(a: argparse.Namespace, limits: Limits) -> Settings:
+    return replace(
+        Settings(
+            a.model, limits, a.seed, a.temperature, a.write_scope, a.search_tool, a.untracked_allow
+        ),
+        reasoning_effort=a.reasoning_effort,
+        **knobs(a),
+    )

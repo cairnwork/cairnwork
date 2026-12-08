@@ -287,6 +287,12 @@ class AgentLoop(CleanupMixin, GuardMixin, BaseCheckMixin, PrecheckMixin):
             payload["seed"] = s.seed
         if s.reasoning_effort is not None:
             payload["reasoning_effort"] = s.reasoning_effort
+        if s.top_p is not None:
+            payload["top_p"] = s.top_p
+        if s.top_k is not None:
+            payload["top_k"] = s.top_k
+        if s.enable_thinking:
+            payload["chat_template_kwargs"] = {"enable_thinking": True}
         return payload
 
     def _step(self, log: TurnLog, messages: list[dict], deadline: float) -> str | None:

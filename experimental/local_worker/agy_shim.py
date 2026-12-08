@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import errno
 import json
+import math
 import os
 import re
 import secrets
@@ -252,7 +253,51 @@ def _cli_args(
     ]
     for path in allowed:
         cli.extend(("--write-path", path))
+    _optional_env_args(cli)
     return cli
+
+
+def _optional_env_args(cli: list[str]) -> None:
+    values = os.environ
+    for name, flag in (
+        ("CAIRNWORK_LW_ENDPOINT", "--endpoint"),
+        ("CAIRNWORK_LW_REASONING_EFFORT", "--reasoning-effort"),
+    ):
+        value = values.get(name)
+        if value is not None:
+            if not value:
+                raise ValueError(f"{name} must not be empty")
+            cli.extend((flag, value))
+    for name, flag in (
+        ("CAIRNWORK_LW_TEMPERATURE", "--temperature"),
+        ("CAIRNWORK_LW_TOP_P", "--top-p"),
+    ):
+        value = values.get(name)
+        if value is not None:
+            try:
+                number = float(value)
+            except ValueError as exc:
+                raise ValueError(f"{name} must be a finite number") from exc
+            if not math.isfinite(number):
+                raise ValueError(f"{name} must be finite")
+            cli.extend((flag, value))
+    for name, flag in (
+        ("CAIRNWORK_LW_SEED", "--seed"),
+        ("CAIRNWORK_LW_TOP_K", "--top-k"),
+    ):
+        value = values.get(name)
+        if value is not None:
+            try:
+                int(value)
+            except ValueError as exc:
+                raise ValueError(f"{name} must be an integer") from exc
+            cli.extend((flag, value))
+    thinking = values.get("CAIRNWORK_LW_ENABLE_THINKING")
+    if thinking is not None:
+        if thinking.lower() not in {"true", "false"}:
+            raise ValueError("CAIRNWORK_LW_ENABLE_THINKING must be true or false")
+        if thinking.lower() == "true":
+            cli.append("--enable-thinking")
 
 
 def _child_environment(cwd: Path) -> dict[str, str]:
@@ -289,6 +334,11 @@ def execute(prompt: str, model: str, timeout: int, cwd: Path) -> int:
     allowed = _allowed(prompt)
     if allowed is None:
         return 64
+    try:
+        _optional_env_args([])
+    except (ValueError, OverflowError) as exc:
+        print(f"agy_shim: invalid local worker setting: {exc}", file=sys.stderr)
+        return 2
     run_root = RUNS / secrets.token_hex(16)
     run_root.mkdir(parents=True, mode=0o750)
     os.chmod(run_root, 0o750)

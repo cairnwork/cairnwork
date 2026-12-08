@@ -51,7 +51,6 @@ from experimental.local_worker.agent import (
     AgentLoop,
     Limits,
     RefusedStart,
-    Settings,
     Task,
     initial_messages,
 )
@@ -74,6 +73,7 @@ from experimental.local_worker.episode import (
     build_record,
     parent_prefix,
 )
+from experimental.local_worker.loop_config import add_knob_options, knobs, settings_for
 from experimental.local_worker.run_root_reclaim import add_cli_option, reclaim_for_episode
 from experimental.local_worker.tools import WorkerTools
 
@@ -95,6 +95,7 @@ def build_manifest(a: argparse.Namespace, limits: Limits, endpoint: str) -> dict
         "limits": asdict(limits),
         "temperature": a.temperature,
         "reasoning_effort": a.reasoning_effort,
+        **knobs(a),
         "tools": list(tool_names(a.search_tool)),
         "tools_absent": [] if a.search_tool else list(TOOLS_ABSENT),
         "search_tool": a.search_tool,  # the guards' numbers are in "limits" (guards.py)
@@ -230,7 +231,8 @@ def _same_binding(
 ) -> None:
     """Codex review of #239, B6: a resume continues the same task under the same configuration.
     The task (id, repo, prompt, public targets) must equal the parent's, and so must the manifest
-    (model, endpoint, limits, temperature, tools, prompts, harness version), and so must the write
+    (model, endpoint, limits, temperature and sampling knobs, tools, prompts, harness version),
+    and so must the write
     scope (the parent transcript's unredacted entries); the base sha is
     pinned by run(expected_base=...) and the run root must be fresh (checked by the caller)."""
     want = {**asdict(task), "public_tests": list(task.public_tests)}
@@ -246,15 +248,6 @@ def _same_binding(
     got = (list(got_allow.get("paths", [])), list(got_allow.get("globs", [])))
     if got != (list(allow.paths), list(allow.globs)):
         raise corpus_io.InputRefused("the parent ran under another --allow-untracked list")
-
-
-def _settings(a: argparse.Namespace, limits: Limits) -> Settings:
-    return replace(
-        Settings(
-            a.model, limits, a.seed, a.temperature, a.write_scope, a.search_tool, a.untracked_allow
-        ),
-        reasoning_effort=a.reasoning_effort,
-    )
 
 
 def run_episode(a: argparse.Namespace, resume: bool) -> int:
@@ -288,7 +281,7 @@ def run_episode(a: argparse.Namespace, resume: bool) -> int:
     eid = _episode_id(a, task)
     priv = corpus_io.private_dir(p["out_dir"], eid)
     tools = WorkerTools(p["run_root"], priv / "calls.jsonl", mode="worker")
-    settings = _settings(a, p["limits"])
+    settings = settings_for(a, p["limits"])
     loop = AgentLoop(tools, p["endpoint"], task, settings)
     meta = {
         "episode_id": eid,
@@ -351,6 +344,7 @@ def parser() -> argparse.ArgumentParser:
         sp.add_argument("--seed", type=int, default=None)
         sp.add_argument("--reasoning-effort", choices=("low", "medium", "high"), default=None)
         sp.add_argument("--temperature", type=float, default=0.0)
+        add_knob_options(sp)
         sp.add_argument("--max-steps", type=int, default=40)
         sp.add_argument("--max-wall-seconds", type=float, default=1800.0)
         sp.add_argument("--cut-seconds", type=float, default=900.0)
