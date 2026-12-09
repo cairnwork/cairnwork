@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -82,9 +83,13 @@ def test_unrelated_ancestor_file_keeps_quiet_tree(tmp_path: Path, distance: int)
 
 
 def _repo_path(tmp_path: Path, distance: int) -> Path:
-    # macOS's pytest temp root can itself have config; use its unique name under /private/tmp.
-    stable_root = Path("/private/tmp") if Path("/private/tmp").is_dir() else tmp_path
-    return stable_root / tmp_path.name / "one" / "two" / "repo"
+    # macOS's pytest temp root can itself have config; use a unique root under /private/tmp.
+    # xdist workers can share tmp_path.name, so mkdtemp keeps each caller's root private.
+    if Path("/private/tmp").is_dir():
+        root = Path(tempfile.mkdtemp(dir="/private/tmp"))
+    else:
+        root = tmp_path
+    return root / "one" / "two" / "repo"
 
 
 def _assert_accepted_at(repo: Path, distance: int, ancestor_file: tuple[str, str]) -> None:
