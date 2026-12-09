@@ -78,7 +78,7 @@ def test_unrelated_ancestor_file_keeps_quiet_tree(tmp_path: Path, distance: int)
     try:
         assert _tree_verdict_at(repo, None) == "ACCEPTED"
     finally:
-        shutil.rmtree(repo.parents[3], ignore_errors=True)
+        shutil.rmtree(repo.parents[2], ignore_errors=True)
 
 
 def _repo_path(tmp_path: Path, distance: int) -> Path:
@@ -96,7 +96,7 @@ def _assert_accepted_at(repo: Path, distance: int, ancestor_file: tuple[str, str
     try:
         assert _tree_verdict_at(repo, None) == "ACCEPTED"
     finally:
-        shutil.rmtree(repo.parents[3], ignore_errors=True)
+        shutil.rmtree(repo.parents[2], ignore_errors=True)
 
 
 def _tree_verdict_at(repo: Path, _: tuple[str, str] | None) -> str:
