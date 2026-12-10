@@ -9,6 +9,7 @@ import re
 import tomllib
 from collections.abc import Iterable
 
+from cairnwork.candidate_launch_modules import launcher_in_files
 from cairnwork.candidate_path_write import writes_import_path
 from cairnwork.candidate_shadow import _read_source_blobs, _source_batches
 from cairnwork.git_read_cap import read_git_bytes
@@ -21,7 +22,7 @@ _CONFIGS = frozenset(name for name, _, _ in _CANDIDATES)
 
 def imports_and_launchers(repo, commits: Iterable[str | None]) -> tuple[dict[str, set[str]], bool]:
     """Read imports and process-launch calls from candidate and test trees; unreadable is unsafe."""
-    sources: dict[str, tuple[str, bool]] = {}
+    sources: dict[str, tuple[str, bool, bool]] = {}
     commit_list = list(dict.fromkeys(filter(None, commits)))
     for index, commit in enumerate(commit_list):
         raw = read_git_bytes(repo, "ls-tree", "-r", "-z", commit)
@@ -33,14 +34,21 @@ def imports_and_launchers(repo, commits: Iterable[str | None]) -> tuple[dict[str
                 if name.casefold().endswith(".py"):
                     oid = header.split(b" ")[2].decode("ascii")
                     if not is_test_commit or name not in sources or sources[name][0] != oid:
-                        sources[name] = (oid, is_test_commit)
+                        sources[name] = (oid, is_test_commit, header.startswith(b"120000"))
     imported: dict[str, set[str]] = {}
     launchers = False
-    for batch in _source_batches(repo, list(dict.fromkeys(oid for oid, _ in sources.values()))):
+    trees: dict[str, ast.AST] = {}
+    links: dict[str, bytes] = {}
+    unique = list(dict.fromkeys(oid for oid, _, _ in sources.values()))
+    for batch in _source_batches(repo, unique):
         for oid, raw in _read_source_blobs(repo, batch).items():
-            for path, (source_oid, is_test) in sources.items():
+            for path, (source_oid, is_test, is_link) in sources.items():
                 if source_oid != oid:
                     continue
+                if is_link:
+                    links[path] = raw
+                if is_link and not _link_to_source(path, raw, sources):
+                    launchers = True  # a ``.py`` link to unreadable content is unscanned code
                 try:
                     tree = ast.parse(raw, filename=path)
                     names = set()
@@ -50,12 +58,42 @@ def imports_and_launchers(repo, commits: Iterable[str | None]) -> tuple[dict[str
                         elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
                             names.add(node.module.split(".", 1)[0])
                     imported[path] = {key for name in names for key in _keys(name)}
-                    launchers |= _has_program_launcher(tree)
+                    trees[path] = tree
                     if is_test:
                         launchers |= writes_import_path(raw)
                 except (SyntaxError, ValueError, UnicodeError, MemoryError, RecursionError):
                     return {"*": {"*"}}, True
+    for path, raw in links.items():
+        if path in trees:  # a readable link is its target's source, not its text
+            target = _link_target(path, raw, sources)
+            if target in trees:
+                trees[path] = trees[target]
+                imported[path] = imported.get(path, set()) | imported.get(target, set())
+    try:
+        launchers = launchers or launcher_in_files(trees)
+    except (RecursionError, MemoryError):
+        launchers = True  # a tree too deep to follow is unsafe
     return imported, launchers
+
+
+def _link_target(path: str, target: bytes, sources: dict) -> str | None:
+    text = target.decode("utf-8", "surrogateescape")
+    if text.startswith("/"):
+        return None
+    resolved = posixpath.normpath(posixpath.join(posixpath.dirname(path), text))
+    return resolved if resolved in sources and not resolved.startswith("..") else None
+
+
+def _link_to_source(path: str, target: bytes, sources: dict) -> bool:
+    """A ``.py`` symlink is scanned through its target only when that is another scanned file."""
+    try:
+        text = target.decode("utf-8", "surrogateescape")
+    except UnicodeError:
+        return False
+    if text.startswith("/"):
+        return False
+    resolved = posixpath.normpath(posixpath.join(posixpath.dirname(path), text))
+    return resolved in sources and not resolved.startswith("..")
 
 
 def pytest_unknown_launcher(repo, commit: str, paths: dict[str, str]) -> bool:
@@ -130,80 +168,4 @@ def _ini_pytest_options(text: str) -> list[dict]:
 
 
 def _has_program_launcher(tree: ast.AST) -> bool:
-    """Recognize Python launches; unrelated programs cannot expose a Python import root."""
-    launchers = {
-        "subprocess": {"run", "call", "check_call", "check_output", "Popen"},
-        "os": {
-            "system",
-            "popen",
-            "posix_spawn",
-            "posix_spawnp",
-            "execv",
-            "execve",
-            "execvp",
-            "execvpe",
-            "execl",
-            "execle",
-            "execlp",
-            "execlpe",
-        },
-        "runpy": {"run_module", "run_path"},
-    }
-    aliases: dict[str, tuple[str, str | None]] = {}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                module = alias.name.split(".", 1)[0]
-                if module in launchers:
-                    aliases[alias.asname or module] = (module, None)
-        elif isinstance(node, ast.ImportFrom) and node.module in launchers:
-            for alias in node.names:
-                if alias.name in launchers[node.module]:
-                    aliases[alias.asname or alias.name] = (node.module, alias.name)
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        if isinstance(node.func, ast.Name):
-            if node.func.id in aliases:
-                module, function = aliases[node.func.id]
-                if module == "runpy" or _call_launches_python(node, module, function):
-                    return True
-        elif isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
-            module = aliases.get(node.func.value.id)
-            if module and module[1] is None and node.func.attr in launchers[module[0]]:
-                if module[0] == "runpy" or _call_launches_python(node, *module):
-                    return True
-    return False
-
-
-def _call_launches_python(call: ast.Call, module: str, function: str | None) -> bool:
-    """Explicit non-Python executables are irrelevant; unknown commands fail closed."""
-    if module == "os" and function in {"system", "popen"}:
-        arg = call.args[0] if call.args else None
-        if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
-            words = arg.value.strip().split(None, 1)
-            if not words:
-                return True
-            command = words[0].strip("'\";")
-            return _is_python(command)
-        return True
-    arg = call.args[0] if call.args else None
-    if isinstance(arg, (ast.List, ast.Tuple)) and arg.elts:
-        first = arg.elts[0]
-        if isinstance(first, ast.Constant) and isinstance(first.value, str):
-            # Any Python launch may put a package directory on sys.path
-            # (script dir, cwd for -m/-c), so it stays fail-closed.
-            return _is_python(first.value)
-        return True
-    if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
-        words = arg.value.strip().split(None, 1)
-        if not words:
-            return True
-        command = words[0].strip("'\";")
-        return _is_python(command)
-    return True
-
-
-def _is_python(command: str) -> bool:
-    name = posixpath.basename(command).casefold()
-    return bool(re.fullmatch(r"python(?:\d+(?:\.\d+)*)?", name))
+    return launcher_in_files({"<source>.py": tree})
