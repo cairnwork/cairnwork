@@ -62,6 +62,7 @@ from pathlib import Path
 
 from cairnwork.gitcmd import GitCommandError, run_git, run_git_bytes
 from cairnwork.sys_path_benign import benign_imports, is_import_module
+from cairnwork.sys_path_formatter import FORMATTER_WORDS, uses_string_formatter
 from cairnwork.sys_path_names import (
     DYNAMIC_ATTRS,
     DYNAMIC_NAMES,
@@ -89,6 +90,7 @@ _PLAIN_ENCODINGS = frozenset({"utf-8", "utf-8-sig", "iso8859-1", "ascii"})  # co
 _PARSE_NAMES = (
     {"sys", "environ"} | _OS_MODULES | DYNAMIC_NAMES | DYNAMIC_ATTRS | HELD | HELD_IF_IMPORTED
     | {part for module in IMPORT_MODULES for part in module.split(".")} | set(RUNNERS)
+    | FORMATTER_WORDS
 )  # fmt: skip
 # Files worth parsing: those that may name one of the above (see the module docstring).
 _MAY_NAME = re.compile(
@@ -269,7 +271,7 @@ def _uses_import_system(tree: ast.AST) -> bool:
                 if any(name in {"*", "environ"} or _starts_programs(name) for name in names):
                     return True
         runners.note(node)
-    if runners.run_in_process(nodes):
+    if runners.run_in_process(nodes) or uses_string_formatter(nodes):
         return True
     roots |= modules | sys_names | os_names
     own = param_reads(tree, _PARSE_NAMES)  # a parameter is not the module (#1941)

@@ -11,6 +11,7 @@ import pytest
 from cairnwork import report_guard
 from cairnwork.bytecode_hook import HOOK_SOURCE
 from cairnwork.data_exec_hook import FIELD, normalise, plugin_source
+from cairnwork.formatter_guard import GUARD_SOURCE
 
 NONCE = "n0nce"
 DATA = "tests/data/x.py"
@@ -37,7 +38,7 @@ def test_ac_h1_no_declared_data_leaves_the_plugin_byte_identical(tmp_path):
         (tmp_path / name).mkdir()
         report_guard.install_plugin(tmp_path / name, *args)
     texts = {(tmp_path / n / f"{report_guard.MODULE}.py").read_bytes() for n in "abc"}
-    assert texts == {(HOOK_SOURCE + report_guard._PLUGIN_SOURCE).encode()}
+    assert texts == {(HOOK_SOURCE + report_guard._PLUGIN_SOURCE + GUARD_SOURCE).encode()}
     assert plugin_source(()) == "" and FIELD not in (HOOK_SOURCE + report_guard._PLUGIN_SOURCE)
 
 

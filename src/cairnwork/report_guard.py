@@ -63,6 +63,7 @@ from cairnwork.bytecode_hook import HOOK_SOURCE
 from cairnwork.confined import MAX_REPORT_BYTES
 from cairnwork.data_exec_hook import plugin_source
 from cairnwork.env_failure import ENV_SOURCE
+from cairnwork.formatter_guard import GUARD_SOURCE
 from cairnwork.report_guard_exposed import EXPOSED_SOURCE
 from cairnwork.report_guard_parts import PARTS_SOURCE
 from cairnwork.verdict_build import PLUGIN_KINDS as PLUGIN_KINDS
@@ -318,11 +319,12 @@ def install_plugin(directory: Path, data_paths=()) -> None:
     sandbox read root, and must not be writable by the candidate). The bytecode hook comes first
     (bytecode_hook.py): installed and probed before the plugin reads its hand-over, so a run
     whose hook is not live has no record and fails. ``data_paths`` (#850) adds the data-exec
-    hook at the end (data_exec_hook.py); none adds nothing."""
+    hook (data_exec_hook.py); none adds nothing. The formatter guard (formatter_guard.py, #2033)
+    always comes last."""
     path = directory / f"{MODULE}.py"
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640)
     with os.fdopen(fd, "w") as handle:
-        handle.write(HOOK_SOURCE + _PLUGIN_SOURCE + plugin_source(data_paths))
+        handle.write(HOOK_SOURCE + _PLUGIN_SOURCE + plugin_source(data_paths) + GUARD_SOURCE)
     os.chmod(path, 0o640)  # not the umask-masked open() mode: the verifier account reads by group
 
 
