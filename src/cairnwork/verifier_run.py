@@ -48,6 +48,7 @@ class VerifierRun:
     setup_denied: dict[str, tuple[str, str, int]] = field(default_factory=dict)  # #962; unhashed
     eperm_paths: dict[str, str] = field(default_factory=dict)  # #1781: node -> EPERM path
     data_refused: tuple[str, ...] = ()  # #850: declared data was executed: never a pass
+    launch_refused: tuple[str, ...] = ()  # #2095: a process launch was refused: never a pass
     not_run: tuple[str, ...] = ()  # #962 R0b: named targets or skipped collectors missing
     renamed: tuple[str, ...] = ()  # #962 R0b: items changed after collection
     uncollected_exposed: tuple[str, ...] | None = None

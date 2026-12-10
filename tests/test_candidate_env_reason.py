@@ -143,6 +143,7 @@ def test_ac4_a_base_run_gets_no_denied_path_wording():
         denied={"a": "/private/tmp/x"},
         renamed=(),
         data_refused=(),
+        launch_refused=(),
     )
     assert (
         _denial(cast(Any, SimpleNamespace(deny=True)), verdict, Path("/w/c"), Path("/r")) == ""

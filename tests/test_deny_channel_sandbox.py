@@ -132,7 +132,7 @@ def _run(repo, tmp_path, test, deny=True, account=None):
     root, python = (
         (tmp_path / "runs", sys.executable) if account is None else (account.run_root, None)
     )
-    ctx = VerifyContext(repo, root, python=python, account=account)
+    ctx = VerifyContext(repo, root, python=python, account=account, base_commit=head)
     (run,) = run_verifiers(ctx, head, (spec,), "r" + os.urandom(6).hex(), deny=deny)
     if account is not None:  # the account's run root is shared: leave nothing behind
         shutil.rmtree(run.log_path.parent, ignore_errors=True)

@@ -37,9 +37,8 @@ def project(repo):
 def verify(project, tmp_path, files, target):
     head = commit_change(project, files) if files else git(project, "rev-parse", "HEAD")
     spec = parse_verifier("pytest", ["python3", "-m", "pytest", target])
-    runs = run_verifiers(
-        VerifyContext(project, tmp_path / "runs", python=sys.executable), head, (spec,), "r1"
-    )
+    ctx = VerifyContext(project, tmp_path / "runs", python=sys.executable, base_commit=head)
+    runs = run_verifiers(ctx, head, (spec,), "r1")
     return runs[0]
 
 

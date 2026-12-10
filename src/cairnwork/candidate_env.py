@@ -93,6 +93,7 @@ def _clean(run, *, failure: bool = False) -> bool:
         and not run.log_too_big
         and not run.report_too_big
         and not run.data_refused
+        and not getattr(run, "launch_refused", ())
         and not run.not_run
         and not run.renamed
         and not run.teardown_errors

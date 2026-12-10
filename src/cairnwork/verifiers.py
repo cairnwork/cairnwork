@@ -216,7 +216,7 @@ def _run_all(batch: _Batch, specs, run_id) -> tuple[VerifierRun, ...]:
     return tuple(runs)
 
 
-def _prepare_run(private: Path, ini: Path, ini_text: bytes, channel=None, hash_seed=""):
+def _prepare_run(private, ini, ini_text, channel=None, hash_seed="", launch_lock=True):
     """Create the per-run directory (the only place besides the checkout the child may
     write), its HOME and TMPDIR, and the scrubbed environment."""
     run_dir = private / "run"
@@ -225,7 +225,7 @@ def _prepare_run(private: Path, ini: Path, ini_text: bytes, channel=None, hash_s
         directory.mkdir()
     guard = private / "guard"
     guard.mkdir()
-    report_guard.install_plugin(guard)  # the trusted plugin, read-only to the sandbox
+    report_guard.install_plugin(guard, launch_lock=launch_lock)  # trusted, read-only to the sandbox
     guard.chmod(0o750)
     _write_new(ini, ini_text)
     env = {key: os.environ[key] for key in _ENV_KEEP if key in os.environ}
@@ -300,7 +300,7 @@ def _denial(batch: _Batch, verdict, checkout, run_dir, clean=True) -> str:
     BASE_ENV_ERROR, base_teeth.py), nor a run with any other failure of its own (``clean``: no
     checkout change, forged bytecode, survivors, size cap or target not run; no renamed item and
     no refused data execution)."""
-    if batch.deny or not clean or verdict.renamed or verdict.data_refused:
+    if batch.deny or not clean or verdict.renamed or verdict.data_refused or verdict.launch_refused:
         return ""
     return candidate_denial(verdict.outcomes, verdict.denied, (checkout.parent, run_dir))
 
@@ -322,7 +322,7 @@ def _run_one_in(batch: _Batch, spec, checkout, plugins, ini_text, private, chann
     account, python, attempt_id = ctx.account, batch.python, ctx.attempt_id
     log_path, ini, profile_path = map(private.joinpath, _RUN_FILES)
     run_dir, home, tmp, env, verdict_path, verdict_nonce = _prepare_run(
-        private, ini, ini_text, channel, ctx.hash_seed
+        private, ini, ini_text, channel, ctx.hash_seed, ctx.launch_lock(candidate_commit)
     )
     stop = collect_stop.watcher(spec, channel, verdict_path, verdict_nonce)  # quiet run only
     if account is not None:
@@ -364,20 +364,14 @@ def _run_one_in(batch: _Batch, spec, checkout, plugins, ini_text, private, chann
         )  # fmt: skip
         why = labelled_why(batch, reason, spec, verdict, log_path, returncode, timed_out)
     digest = _record_digest(
-        candidate_commit=candidate_commit,
-        verifier_id=spec.verifier_id,
-        argv=argv,
+        candidate_commit=candidate_commit, verifier_id=spec.verifier_id, argv=argv,
         pytest_ini_sha256=hashlib.sha256(ini_text).hexdigest(),
-        sandbox_profile_sha256=profile.sha256 if profile else None,
-        returncode=returncode,
-        timed_out=timed_out,
-        mutated=mutated,
+        sandbox_profile_sha256=profile.sha256 if profile else None, returncode=returncode,
+        timed_out=timed_out, mutated=mutated,
         **({"forged_bytecode": list(forged)} if forged else {}),
-        tests_passed=ran,
-        survivors=survivors,
-        log_sha256=_file_sha256(log_path),
+        tests_passed=ran, survivors=survivors, log_sha256=_file_sha256(log_path),
         **({"note": batch.note} if batch.note else {}),
-    )
+    )  # fmt: skip
     observation = VerifierObservation(
         spec.verifier_id, f"{private.name}/verifier.log", f"sha256:{digest}", passed
     )
@@ -394,4 +388,5 @@ def _run_one_in(batch: _Batch, spec, checkout, plugins, ini_text, private, chann
         deny_evidence=str(evidence) if evidence else "", data_refused=verdict.data_refused,
         deny_denials=evidence.denials if evidence else frozenset(), recorded=verdict.recorded,
         setup_denied=verdict.setup_denied, not_run=tuple(not_run), renamed=verdict.renamed,
+        launch_refused=verdict.launch_refused,
     )  # fmt: skip

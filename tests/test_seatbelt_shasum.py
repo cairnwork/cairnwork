@@ -28,7 +28,10 @@ def _verify(repo, tmp_path, code):
     head = commit_change(repo, {"tests/test_c1.py": code})
     spec = parse_verifier("pytest", ["python3", "-m", "pytest", "tests/test_c1.py"])
     runs = run_verifiers(
-        VerifyContext(repo, tmp_path / "runs", python=sys.executable), head, (spec,), "r1"
+        VerifyContext(repo, tmp_path / "runs", python=sys.executable, base_commit=head),
+        head,
+        (spec,),
+        "r1",
     )
     return runs[0]
 

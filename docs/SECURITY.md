@@ -111,6 +111,20 @@ Candidate code runs confined by an OS sandbox; when no working backend exists no
   gives no new power: the test commit is trusted, and candidate code already runs in-process and
   can change test outcomes or exec the file's text under another name. Honest code it refuses with
   data declared: an argv entry that is a path object rather than text.
+- **Armed runs may not launch a process** (`src/cairnwork/launch_hook.py`, #2095): when the
+  change set adds a standard-library-named import member, deletes a package marker or moves a
+  stdlib-named file through a link (or cannot be read: unknown means armed), the per-run plugin
+  adds a third audit hook that refuses `subprocess.Popen`, `_posixsubprocess.fork_exec`,
+  `os.system`, `os.exec*`, `os.spawn*`, `os.posix_spawn`, `os.fork`, `os.forkpty`, `pty.spawn`,
+  every `ctypes.*` event and the import of `_ctypes` and cffi, however the launcher was named.
+  The refusal is a latched `BaseException`; the run is not a pass even when the test caught it,
+  and a base run is UNCOMPARABLE `LAUNCH_REFUSED`. An unarmed plugin is byte for byte unchanged.
+  Residuals: only Python 3.14 audits a direct `_posixsubprocess.fork_exec` call (older versions
+  emit `subprocess.Popen` only, so a direct `_posixsubprocess.fork_exec` call is not refused there,
+  until the OS layer lands);
+  native code that forks or execs without an audit event; and code that reaches the latch
+  through `gc` or a caught refusal's traceback frames can clear it after the refusal already
+  stopped the launch.
 - **Linux bubblewrap** (`src/cairnwork_sandbox/bwrap.py`): a read-only bind of the whole root,
   read-write binds for the write roots only, every namespace unshared (no network), all
   capabilities dropped, nested user namespaces disabled. `/run`, `/tmp`, `/var/tmp` (and `/var/run` where

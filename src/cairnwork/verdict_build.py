@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from cairnwork.collect_import import import_hints
 from cairnwork.data_exec_hook import refused
+from cairnwork.launch_hook import refused as launch_refused_in
 from cairnwork.pytest_config import PLUGINS
 from cairnwork.report_guard_exposed import exposed_values
 from cairnwork.skip_hint import module_names as _module_names
@@ -38,11 +39,13 @@ def build_verdict(data: dict) -> Verdict:
     if any(node not in outcomes for node in skips):
         return Verdict(False, {})
     shape, data_refused = well_formed(data, collected, outcomes, PLUGIN_KINDS), refused(data)
-    if shape is None or data_refused is None:
+    launched = launch_refused_in(data)
+    if shape is None or data_refused is None or launched is None:
         return Verdict(False, {})
     errors, skipped, renamed, teardown, files, kind, file_of, status = shape
     ran = (
         not data_refused  # #850: a declared data file was executed, refused or not
+        and not launched  # #2095: an armed run started a process, refused or not
         and bool(collected)
         and not errors
         and not skipped
@@ -72,5 +75,6 @@ def build_verdict(data: dict) -> Verdict:
         collected=tuple(collected),
         collection_finished=data.get("collection_finished") is True,
         data_refused=data_refused,
+        launch_refused=launched,
         uncollected_exposed=exposed_values(data),
     )
