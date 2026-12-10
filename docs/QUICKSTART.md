@@ -10,8 +10,10 @@ a verified fix in a couple of minutes.
 The main path is one command — no `curl | sh`:
 
 ```sh
-uv tool install --from git+https://github.com/cairnwork/cairnwork.git cairnwork
+uv tool install --from git+https://github.com/cairnwork/cairnwork.git@e9694bf700ebd0423b87cc1112148798870bfc3f cairnwork
 ```
+
+This pins a tested commit (there is no formal release). For the full self-service walkthrough see [QUICKSTART-SELF-SERVICE.md](QUICKSTART-SELF-SERVICE.md).
 
 That puts `cairnwork`, `cairnwork-route`, `cairnwork-issues` and `cairnwork-verify` on your
 `PATH`. ([uv](https://docs.astral.sh/uv/) is a single static binary; install it first if you do
@@ -51,6 +53,10 @@ The demo verifies a ready-made (deterministic) candidate so it is repeatable and
 worker. In the **real** Issue flow (below) the worker fixes the bug against **deferred tests it
 never sees** (only with `test_source: "bundle"`; the default `auto` makes no such claim) — the
 governance Cairnwork adds — and only a Core VERIFIED verdict marks the task done. The demo shows that verification machinery, not the test-hiding, which the real flow adds.
+
+For a step-by-step run you can reproduce from this repository alone (fixed version, example
+target, signed receipt, offline check, known limits), see
+[QUICKSTART-SELF-SERVICE.md](QUICKSTART-SELF-SERVICE.md).
 
 ## 3. Point it at a real repository
 
