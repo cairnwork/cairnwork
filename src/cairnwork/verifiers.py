@@ -74,6 +74,7 @@ from cairnwork.account_checkout import remove_checkout as _remove_checkout
 from cairnwork.account_prelude import locked_prelude
 from cairnwork.bytecode_hook import host_notes
 from cairnwork.bytecode_roots import bytecode_findings
+from cairnwork.candidate_doctest_signal import doctest_lock_armed
 from cairnwork.confined import ATTEMPT_ENV, MAX_LOG_BYTES, RUN_TOKEN_VAR
 from cairnwork.core_request import VerifierObservation
 from cairnwork.import_path_tree import require_plain_dirs
@@ -113,8 +114,7 @@ __all__ = [
 ]
 
 DEFAULT_TIMEOUT_SECONDS = 600
-# Kept here (not in verifier_exec) because tests monkeypatch verifiers._ENV_KEEP to inject env vars,
-# and _prepare_run below must read the patched value.
+# Here, not in verifier_exec: tests monkeypatch verifiers._ENV_KEEP; _prepare_run must read it.
 _ENV_KEEP = ("PATH", "LANG", "LC_ALL")
 
 
@@ -148,16 +148,17 @@ def run_verifiers(
         require_plain_dirs(ctx.repo, candidate_commit, settings.pythonpath)
     account = ctx.account
     keep = bool(ctx.attempt_id) and run_id == f"{ctx.attempt_id}-v"  # the Core run's own id
+    lock = label_candidate and doctest_lock_armed(ctx.repo, ctx.base_commit, candidate_commit)
     rest = (candidate_commit, timeout, settings, note, deny, keep, label_candidate, discard_private)
     if account is not None:
         python = verifier_interpreter(ctx)
         ctx = replace(ctx, run_root=account.run_root)
         # a prelude refusal is AccountUnusableBeforeRun (#803)
         with locked_prelude(account, python, lock_wait_seconds(len(specs), timeout), ctx.repo):
-            batch = _Batch(ctx, python, *rest)
+            batch = _Batch(ctx, python, *rest, doctest_lock=lock)
             return _run_all(batch, specs, run_id)
     python = verifier_interpreter(ctx)
-    batch = _Batch(ctx, python, *rest)
+    batch = _Batch(ctx, python, *rest, doctest_lock=lock)
     return _run_all(batch, specs, run_id)
 
 
@@ -177,6 +178,7 @@ class _Batch:
     keep_log: bool = False  # the Core run's: recovery keeps its verify log (EVIDENCE_MARK)
     label_candidate: bool = False  # #2015: candidate runs only (pipeline_judge._candidate_runs)
     discard_private: bool = False  # the extra recorder run has no Core evidence to retain
+    doctest_lock: bool = False  # #2113: the runtime doctest lock (a stdlib-named add)
 
 
 def _run_all(batch: _Batch, specs, run_id) -> tuple[VerifierRun, ...]:
@@ -216,7 +218,7 @@ def _run_all(batch: _Batch, specs, run_id) -> tuple[VerifierRun, ...]:
     return tuple(runs)
 
 
-def _prepare_run(private: Path, ini: Path, ini_text: bytes, channel=None, hash_seed=""):
+def _prepare_run(private, ini, ini_text, channel=None, hash_seed="", doctest_lock=False):
     """Create the per-run directory (the only place besides the checkout the child may
     write), its HOME and TMPDIR, and the scrubbed environment."""
     run_dir = private / "run"
@@ -225,7 +227,7 @@ def _prepare_run(private: Path, ini: Path, ini_text: bytes, channel=None, hash_s
         directory.mkdir()
     guard = private / "guard"
     guard.mkdir()
-    report_guard.install_plugin(guard)  # the trusted plugin, read-only to the sandbox
+    report_guard.install_plugin(guard, doctest_lock=doctest_lock)  # read-only to the sandbox
     guard.chmod(0o750)
     _write_new(ini, ini_text)
     env = {key: os.environ[key] for key in _ENV_KEEP if key in os.environ}
@@ -322,7 +324,7 @@ def _run_one_in(batch: _Batch, spec, checkout, plugins, ini_text, private, chann
     account, python, attempt_id = ctx.account, batch.python, ctx.attempt_id
     log_path, ini, profile_path = map(private.joinpath, _RUN_FILES)
     run_dir, home, tmp, env, verdict_path, verdict_nonce = _prepare_run(
-        private, ini, ini_text, channel, ctx.hash_seed
+        private, ini, ini_text, channel, ctx.hash_seed, batch.doctest_lock
     )
     stop = collect_stop.watcher(spec, channel, verdict_path, verdict_nonce)  # quiet run only
     if account is not None:
