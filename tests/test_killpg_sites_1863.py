@@ -17,7 +17,6 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 SITES = (
-    "experimental/acceptance_casebook/replay_runner.py",
     "experimental/local_relay/process.py",
     "experimental/local_worker/agy_shim.py",
     "experimental/local_worker/tools.py",

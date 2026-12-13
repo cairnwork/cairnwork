@@ -16,16 +16,7 @@ TEST_MODULES = frozenset(
     test_1039_1353_c10_control test_1039_1353_launch test_1039_1353_product_reach
     test_1039_1353_recipes test_1039_1353_reflection test_1039_1353_runner test_1039_1353_static
     test_1039_1353_variants_1468 test_1039_1353_witnesses test_1454_b2_lock_trust
-    test_1454_pr2a_source test_232_core_followups test_acceptance_casebook
-    test_acceptance_casebook_confirm test_acceptance_casebook_crash
-    test_acceptance_casebook_identity test_acceptance_casebook_origin
-    test_acceptance_casebook_origin_935 test_acceptance_casebook_real_core_refusal
-    test_acceptance_casebook_replay test_acceptance_casebook_replay_1453
-    test_acceptance_casebook_replay_binding test_acceptance_casebook_replay_env
-    test_acceptance_casebook_replay_failures test_acceptance_casebook_replay_hardening
-    test_acceptance_casebook_replay_mustblock test_acceptance_casebook_replay_out
-    test_acceptance_casebook_replay_runner test_acceptance_casebook_replay_runner_e2e
-    test_acceptance_casebook_reread test_acceptance_casebook_retain test_acceptance_casebook_rows
+    test_1454_pr2a_source test_232_core_followups
     test_account_checkout
     test_account_prelude_busy test_account_prelude_order test_account_probe_lock
     test_account_remove_timeout test_agy_cleanup_509_1345_1360 test_agy_cwd_fence
