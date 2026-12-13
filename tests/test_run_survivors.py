@@ -13,7 +13,7 @@ import sys
 
 import pytest
 
-from cairnwork import confined, proc_cwd, proc_start
+from cairnwork import confined, darwin_ps, proc_cwd, proc_start
 from cairnwork.confined import Sweep
 
 TOKEN = "run578-token"
@@ -196,17 +196,11 @@ def test_a_checkout_swapped_for_a_symlink_keeps_the_sweep_where_the_run_started(
 
 
 def _only(pid: int, monkeypatch) -> list:
-    """The real ps row of this test's own child, as the only process the sweep can see; skips
+    """The real kernel row of this test's own child, as the only process the sweep can see; skips
     where macOS shows the child's environment (some CI runners), so the cwd path is not used."""
     if not proc_cwd.environment_withheld(pid):
         pytest.skip("this host shows platform binaries' environment")
-    done = subprocess.run(  # noqa: S603 - fixed argv, an integer pid
-        ["/bin/ps", "-wwE", "-o", confined._PS_COLUMNS, "-p", str(pid)],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    rows = confined._parse_ps(done.stdout)
+    rows = [row for row in darwin_ps.table() or [] if row[0] == pid]
     assert [r[0] for r in rows] == [pid]
     monkeypatch.setattr(confined, "_processes_with_environment", lambda: rows)
     return rows
