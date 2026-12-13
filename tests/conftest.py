@@ -32,8 +32,8 @@ def real_info(exc):
 #   #727): its tests (test_publish*.py,
 #   test_on_verified.py, test_check_run_gh.py) use the production_git_env fixture below.
 # - experimental/local_worker's git queries run under ``env -i``.
-# - scripts/measure_p2p.py (clone, commit, push) and the scripts/drill_*.py demos (init, commit)
-#   are not run by any test; scripts/env_smoke.py (run by test_env_smoke) only reads refs/config.
+# - the scripts/drill_*.py demos (init, commit) are not run by any test; scripts/env_smoke.py
+#   (run by test_env_smoke) only reads refs/config.
 # No other src code runs git with the inherited environment.
 # A commit may start git's auto maintenance detached; its lock files under .git/objects then
 # appear and vanish while a test walks that directory (#565, #578): the tests' git runs none.
