@@ -36,20 +36,90 @@ import json
 import shlex
 import sys
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn
 
-import cairnwork_sandbox
-from cairnwork import blackbox, blackbox_entropy, protection, runlock
-from cairnwork.blackbox_exec import account_can_read
-from cairnwork.deferred_tests import TestCommitRejected
-from cairnwork.intake import Intake, IntakeRefused
-from cairnwork.notary import NotarySchemaMismatch
-from cairnwork.notary_migrate import NotaryMissing, migrate_notary
-from cairnwork.pipeline import TaskRejected
-from cairnwork.runlock import RunLockBusy
-from cairnwork.textclean import shown
-from cairnwork.verifier_select import SelectedIntake, select_account
-from cairnwork.verify_candidate import cleanup, tests_consumed, verify_candidate
+from cairnwork import lazy_names
+
+if TYPE_CHECKING:  # bound on first use (lazy_names.py): --help needs none of them
+    import cairnwork_sandbox
+    from cairnwork import blackbox, blackbox_entropy, protection, runlock
+    from cairnwork.blackbox_exec import account_can_read
+    from cairnwork.deferred_tests import TestCommitRejected
+    from cairnwork.intake import Intake, IntakeRefused
+    from cairnwork.notary import NotarySchemaMismatch
+    from cairnwork.notary_migrate import NotaryMissing, migrate_notary
+    from cairnwork.pipeline import TaskRejected
+    from cairnwork.runlock import RunLockBusy
+    from cairnwork.textclean import shown
+    from cairnwork.verifier_select import SelectedIntake, select_account
+    from cairnwork.verify_candidate import cleanup, tests_consumed, verify_candidate
+
+
+def _imports() -> dict[str, Any]:
+    """Literal imports of every lazy name, so the deny-absence guard (#995) reads each one."""
+    import cairnwork_sandbox
+    from cairnwork import blackbox, blackbox_entropy, protection, runlock
+    from cairnwork.blackbox_exec import account_can_read
+    from cairnwork.deferred_tests import TestCommitRejected
+    from cairnwork.intake import Intake, IntakeRefused
+    from cairnwork.notary import NotarySchemaMismatch
+    from cairnwork.notary_migrate import NotaryMissing, migrate_notary
+    from cairnwork.pipeline import TaskRejected
+    from cairnwork.runlock import RunLockBusy
+    from cairnwork.textclean import shown
+    from cairnwork.verifier_select import SelectedIntake, select_account
+    from cairnwork.verify_candidate import cleanup, tests_consumed, verify_candidate
+
+    return {
+        "account_can_read": account_can_read,
+        "TestCommitRejected": TestCommitRejected,
+        "Intake": Intake,
+        "IntakeRefused": IntakeRefused,
+        "NotarySchemaMismatch": NotarySchemaMismatch,
+        "NotaryMissing": NotaryMissing,
+        "migrate_notary": migrate_notary,
+        "TaskRejected": TaskRejected,
+        "RunLockBusy": RunLockBusy,
+        "shown": shown,
+        "SelectedIntake": SelectedIntake,
+        "select_account": select_account,
+        "cleanup": cleanup,
+        "tests_consumed": tests_consumed,
+        "verify_candidate": verify_candidate,
+        "cairnwork_sandbox": cairnwork_sandbox,
+        "blackbox": blackbox,
+        "blackbox_entropy": blackbox_entropy,
+        "protection": protection,
+        "runlock": runlock,
+    }
+
+
+__getattr__, _load = lazy_names.bind(
+    globals(),
+    (
+        "account_can_read",
+        "TestCommitRejected",
+        "Intake",
+        "IntakeRefused",
+        "NotarySchemaMismatch",
+        "NotaryMissing",
+        "migrate_notary",
+        "TaskRejected",
+        "RunLockBusy",
+        "shown",
+        "SelectedIntake",
+        "select_account",
+        "cleanup",
+        "tests_consumed",
+        "verify_candidate",
+        "cairnwork_sandbox",
+        "blackbox",
+        "blackbox_entropy",
+        "protection",
+        "runlock",
+    ),
+    _imports,
+)
 
 
 class _Parser(argparse.ArgumentParser):
@@ -61,6 +131,7 @@ class _Parser(argparse.ArgumentParser):
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    _load()  # the engine, after argparse has handled --help and usage errors
     try:
         intake = _intake(args)
     except IntakeRefused as exc:  # a bad --verifier-account: nothing ran, no fallback account
@@ -112,6 +183,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _intake(args) -> Intake:
+    _load()
     state = Path(args.state).resolve()
     if args.verifier_account is None:
         return Intake(state)
@@ -131,6 +203,7 @@ def _intake(args) -> Intake:
 def _migrate(intake: Intake) -> dict[str, Any]:
     """Only on a state directory we own (BAD_STATE otherwise) and with no run, recovery or other
     migration under way: the exclusive run lock, never waited for (RUN_LOCK_BUSY)."""
+    _load()
     try:
         intake.check_state()
     except FileNotFoundError as exc:  # no state directory, so no notary either (#356)
@@ -143,6 +216,7 @@ def _migrate(intake: Intake) -> dict[str, Any]:
 
 
 def _import_tests(intake: Intake, args) -> int:
+    _load()
     intake.prepare()
     repo = Path(args.repo_path).resolve()
     try:
@@ -159,6 +233,7 @@ def _require_unmasked_state(intake: Intake) -> None:
     so pytest fails at getcwd and the deferred tests are burned for nothing (#324). With a
     verifier account every sandboxed run lives under the account's own run root, never under
     the state, so only the mode without one refuses."""
+    _load()
     backend = cairnwork_sandbox.platform_backend()
     if backend is None or intake.verifier_account() is not None:
         return
@@ -192,6 +267,7 @@ def _same_dir_above(path: Path, masked: Path, follow: bool = False) -> bool:
 
 
 def _run(intake: Intake, args) -> dict[str, Any]:
+    _load()
     _require_unmasked_state(intake)
     try:
         verifiers = tuple(

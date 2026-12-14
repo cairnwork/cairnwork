@@ -30,33 +30,123 @@ import re
 import sys
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from cairnwork.attempt_gate import attempt_gate
-from cairnwork.intake import Intake, IntakeRefused, task_from_payload
-from cairnwork.issue_runner import DEFAULT_GH, TRUST_CHANGED, GitHub
-from cairnwork.journal import JournalIntegrityViolation
-from cairnwork.notary import NotarySchemaMismatch
-from cairnwork.notary_migrate import refuse_unmigrated
-from cairnwork.ownership import (
-    DuplicateLogicalTask,
-    KeyReusedWithDifferentRequest,
-    OwnerMismatch,
-    OwnershipUnknown,
-    ReconciliationRequired,
-    ReplayForbidden,
-    TakeoverRefused,
+from cairnwork import lazy_names
+
+if TYPE_CHECKING:  # bound on first use (lazy_names.py): --help needs none of them
+    from cairnwork.attempt_gate import attempt_gate
+    from cairnwork.intake import Intake, IntakeRefused, task_from_payload
+    from cairnwork.issue_runner import DEFAULT_GH, TRUST_CHANGED, GitHub
+    from cairnwork.journal import JournalIntegrityViolation
+    from cairnwork.notary import NotarySchemaMismatch
+    from cairnwork.notary_migrate import refuse_unmigrated
+    from cairnwork.ownership import (
+        DuplicateLogicalTask,
+        KeyReusedWithDifferentRequest,
+        OwnerMismatch,
+        OwnershipUnknown,
+        ReconciliationRequired,
+        ReplayForbidden,
+        TakeoverRefused,
+    )
+    from cairnwork.pipeline import TaskRejected, check_task, run_bound_task
+    from cairnwork.recovery import recover
+    from cairnwork.runlock import RunLockBusy
+    from cairnwork.taskpaths import check_submitted_paths
+    from cairnwork.workers.agy import AgyWorker
+    from cairnwork.workers.agy_dispatch import Dispatch
+
+
+def _imports() -> dict[str, Any]:
+    """Literal imports of every lazy name, so the deny-absence guard (#995) reads each one."""
+    from cairnwork.attempt_gate import attempt_gate
+    from cairnwork.intake import Intake, IntakeRefused, task_from_payload
+    from cairnwork.issue_runner import DEFAULT_GH, TRUST_CHANGED, GitHub
+    from cairnwork.journal import JournalIntegrityViolation
+    from cairnwork.notary import NotarySchemaMismatch
+    from cairnwork.notary_migrate import refuse_unmigrated
+    from cairnwork.ownership import (
+        DuplicateLogicalTask,
+        KeyReusedWithDifferentRequest,
+        OwnerMismatch,
+        OwnershipUnknown,
+        ReconciliationRequired,
+        ReplayForbidden,
+        TakeoverRefused,
+    )
+    from cairnwork.pipeline import TaskRejected, check_task, run_bound_task
+    from cairnwork.recovery import recover
+    from cairnwork.runlock import RunLockBusy
+    from cairnwork.taskpaths import check_submitted_paths
+    from cairnwork.workers.agy import AgyWorker
+    from cairnwork.workers.agy_dispatch import Dispatch
+
+    return {
+        "attempt_gate": attempt_gate,
+        "Intake": Intake,
+        "IntakeRefused": IntakeRefused,
+        "task_from_payload": task_from_payload,
+        "DEFAULT_GH": DEFAULT_GH,
+        "TRUST_CHANGED": TRUST_CHANGED,
+        "GitHub": GitHub,
+        "JournalIntegrityViolation": JournalIntegrityViolation,
+        "NotarySchemaMismatch": NotarySchemaMismatch,
+        "refuse_unmigrated": refuse_unmigrated,
+        "DuplicateLogicalTask": DuplicateLogicalTask,
+        "KeyReusedWithDifferentRequest": KeyReusedWithDifferentRequest,
+        "OwnerMismatch": OwnerMismatch,
+        "OwnershipUnknown": OwnershipUnknown,
+        "ReconciliationRequired": ReconciliationRequired,
+        "ReplayForbidden": ReplayForbidden,
+        "TakeoverRefused": TakeoverRefused,
+        "TaskRejected": TaskRejected,
+        "check_task": check_task,
+        "run_bound_task": run_bound_task,
+        "recover": recover,
+        "RunLockBusy": RunLockBusy,
+        "check_submitted_paths": check_submitted_paths,
+        "AgyWorker": AgyWorker,
+        "Dispatch": Dispatch,
+    }
+
+
+__getattr__, _load = lazy_names.bind(
+    globals(),
+    (
+        "attempt_gate",
+        "Intake",
+        "IntakeRefused",
+        "task_from_payload",
+        "DEFAULT_GH",
+        "TRUST_CHANGED",
+        "GitHub",
+        "JournalIntegrityViolation",
+        "NotarySchemaMismatch",
+        "refuse_unmigrated",
+        "DuplicateLogicalTask",
+        "KeyReusedWithDifferentRequest",
+        "OwnerMismatch",
+        "OwnershipUnknown",
+        "ReconciliationRequired",
+        "ReplayForbidden",
+        "TakeoverRefused",
+        "TaskRejected",
+        "check_task",
+        "run_bound_task",
+        "recover",
+        "RunLockBusy",
+        "check_submitted_paths",
+        "AgyWorker",
+        "Dispatch",
+    ),
+    _imports,
 )
-from cairnwork.pipeline import TaskRejected, check_task, run_bound_task
-from cairnwork.recovery import recover
-from cairnwork.runlock import RunLockBusy
-from cairnwork.taskpaths import check_submitted_paths
-from cairnwork.workers.agy import AgyWorker
-from cairnwork.workers.agy_dispatch import Dispatch
 
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    _load()  # the engine, after argparse has handled --help and usage errors
     intake = Intake(Path(args.state).resolve())
     try:
         result = _dispatch(intake, args)
@@ -103,6 +193,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _dispatch(intake: Intake, args) -> Any:
+    _load()
     if args.command in ("check", "submit"):
         try:
             payload = json.loads(sys.stdin.read())
@@ -148,6 +239,7 @@ def _dispatch(intake: Intake, args) -> Any:
 
 
 def agy_dispatch(config: dict[str, Any]) -> Dispatch | None:
+    _load()
     if config["agy_dispatch"] is None:
         return None
     return Dispatch(
@@ -161,6 +253,7 @@ def agy_dispatch(config: dict[str, Any]) -> Dispatch | None:
 
 def _run(intake: Intake, task_id: str) -> dict[str, Any]:
     """The runner submit starts. It keeps the inherited lock fd open until it exits."""
+    _load()
     config, account = intake.config(), intake.verifier_account()
     task = intake.load_request(task_id)
     gate = None
