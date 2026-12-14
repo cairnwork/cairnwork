@@ -19,6 +19,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from cairnwork import gitconfig_reuse
 from cairnwork.gitcmd_capped import capped
 from cairnwork.gitversion import GitVersionError, git_executable, require_no_lazy_fetch
 from cairnwork.textclean import replace_hidden
@@ -99,31 +100,31 @@ def _safe_transport_args(args: tuple[str, ...]) -> tuple[str, ...]:
 # The name may also be empty (``[hook ""]``) or hold bytes that are not UTF-8.
 _HOOK_KEY = re.compile(r"hook\.(.*)\.[a-z][a-z0-9-]*", re.DOTALL)
 _FILTER_KEY = re.compile(r"filter\.(.*)\.(clean|smudge|process)", re.DOTALL)
+_LISTING_FAILED = "git config (hook listing for safety options) failed; refusing to run git"
 
 
 def config_execution_off(repo: Path | str, env: dict[str, str]) -> tuple[str, ...]:
     """Return ``-c`` overrides disabling declared hooks and filters from one config listing.
 
-    A name that ``-c`` cannot carry (it holds ``=``) is refused, and so is a listing that does
-    not finish (timeout, git not started). The listing is every key, filtered here (a regex in
-    git, under a UTF-8 locale, skips a key that is not UTF-8). A non-zero exit means the
-    configuration could not be enumerated, so the command is refused. Names are decoded with
-    surrogateescape, so ``-c`` carries the same bytes back. Listing runs no hook.
+    Refused: a name ``-c`` cannot carry (it holds ``=``), a listing that does not finish or exits
+    non-zero. Keys are filtered here, not by a git regex (which skips non-UTF-8 keys), and
+    decoded with surrogateescape so ``-c`` carries the same bytes back. Listing runs no hook; it
+    is reused while every file it read is unchanged (gitconfig_reuse).
     """
+    exe, env = git_executable(), {**env, "LC_ALL": "C"}
+    if (kept := gitconfig_reuse.reuse(exe, repo, env)) is not None:
+        return kept
+    before = gitconfig_reuse.watch(exe, repo, env)
     try:
         done = subprocess.run(  # noqa: S603 - fixed git argv, no shell
-            [git_executable(), "-C", str(repo), "config", "--null", "--name-only", "--list"],
-            capture_output=True, timeout=GIT_TIMEOUT_SECONDS, env={**env, "LC_ALL": "C"},
+            [exe, "-C", str(repo), "config", "--show-origin", "--null", "--name-only", "--list"],
+            capture_output=True, timeout=GIT_TIMEOUT_SECONDS, env=env,
         )  # fmt: skip
     except (OSError, subprocess.SubprocessError) as exc:
-        raise GitCommandError(
-            "git config (hook listing for safety options) failed; refusing to run git"
-        ) from exc
+        raise GitCommandError(_LISTING_FAILED) from exc
     if done.returncode != 0:
-        raise GitCommandError(
-            "git config (hook listing for safety options) failed; refusing to run git"
-        )
-    keys = done.stdout.decode("utf-8", "surrogateescape").split("\0")
+        raise GitCommandError(_LISTING_FAILED)
+    keys = done.stdout.decode("utf-8", "surrogateescape").split("\0")  # origins match no key
     hooks = sorted({m.group(1) for k in keys if (m := _HOOK_KEY.fullmatch(k))})
     filters = sorted(
         {m.groups() for k in keys if (m := _FILTER_KEY.fullmatch(k))},
@@ -136,6 +137,7 @@ def config_execution_off(repo: Path | str, env: dict[str, str]) -> tuple[str, ..
     options = [x for n in hooks for x in ("-c", f"hook.{n}.enabled=false")]
     options.extend(x for n, key in filters for x in ("-c", f"filter.{n}.{key}="))
     options.extend(x for n in sorted(names) for x in ("-c", f"filter.{n}.required=false"))
+    gitconfig_reuse.keep(before, exe, repo, env, keys, options)
     return tuple(options)
 
 

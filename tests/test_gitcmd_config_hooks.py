@@ -145,6 +145,7 @@ def test_a_listing_that_cannot_run_refuses(tmp_path: Path, monkeypatch: pytest.M
         return real(argv, **kw)
 
     monkeypatch.setattr(gitcmd.subprocess, "run", no_listing)
+    monkeypatch.setattr(gitcmd.gitconfig_reuse, "reuse", lambda *a: None)  # _repo's listing
     with pytest.raises(GitCommandError, match="hook listing"):
         run_git(repo, "update-ref", "refs/x", head)
     assert subprocess.run(["git", "-C", str(repo), "rev-parse", "-q", "--verify", "refs/x"],
