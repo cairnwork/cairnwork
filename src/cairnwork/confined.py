@@ -18,7 +18,7 @@ from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass, replace
 
-from cairnwork import proc_cwd, proc_restrict, proc_start, proc_wait, survivor_argv
+from cairnwork import darwin_ps, proc_cwd, proc_restrict, proc_start, proc_wait, survivor_argv
 from cairnwork.pipe_copy import MAX_LOG_BYTES as MAX_LOG_BYTES  # re-exported (verifiers)
 from cairnwork.pipe_copy import MAX_REPORT_BYTES as MAX_REPORT_BYTES  # re-exported (report_guard)
 from cairnwork.pipe_copy import _limit_file_size, copy_capped
@@ -239,7 +239,7 @@ def sweep_marked(
     # and a listed pid may meanwhile be reused by an unrelated process (#244 NIT).
     seen: dict[int, str] = {}
     killed, denied, vanished = _kill_marked([r for r in ours if r[3] is not None], marker, seen)
-    plain = [r for r in ours if r[3] is not None and marker not in r[3]] if cwd_dirs else []
+    plain = [r for r in ours if r[3] is not None and marker not in (r[3] or ())] if cwd_dirs else []
     by_cwd = ([], [], 0)
     if cwd_dirs:
         by_cwd = proc_cwd.kill_withheld_in(plain, cwd_dirs, mine, seen, cwd_roots, cwd_since)
@@ -323,21 +323,7 @@ def _reread(pids: set[int]) -> dict[int, set[str] | None] | None:
             except (FileNotFoundError, ProcessLookupError):
                 continue  # gone
         return found
-    try:
-        done = subprocess.run(  # noqa: S603 - fixed argv, pids are integers
-            ["/bin/ps", "-wwE", "-o", _PS_COLUMNS, "-p", ",".join(map(str, sorted(pids)))],
-            capture_output=True,
-            text=True,
-            timeout=PS_TIMEOUT_SECONDS,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if done.returncode == 1 and not done.stdout.strip() and not done.stderr.strip():
-        return {}  # none of them is running any more
-    if done.returncode != 0:
-        return None
-    return {pid: env for pid, _pgid, _uid, env in _parse_ps(done.stdout) if pid in pids}
+    return darwin_ps.reread(pids)
 
 
 def _restricted() -> str:
@@ -358,38 +344,9 @@ def _processes_with_environment():
     tables leave it out. A process with a live thread stays, whatever its main thread shows."""
     if sys.platform.startswith("linux"):
         return _linux_processes()
-    # One attempt, no retry: a second wait would let an escaped process undo its traces; a
-    # slow or failed read stays unknown, which counts as a survivor (Issue #114).
-    try:
-        done = subprocess.run(  # noqa: S603 - fixed argv
-            ["/bin/ps", "-axwwE", "-o", _PS_COLUMNS],
-            capture_output=True,
-            text=True,
-            timeout=PS_TIMEOUT_SECONDS,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if done.returncode != 0 or not done.stdout.strip():
-        return None
-    return _parse_ps(done.stdout)
-
-
-_PS_COLUMNS = "pid=,pgid=,uid=,stat=,command="
-
-
-def _parse_ps(stdout: str):
-    rows = []
-    for line in stdout.splitlines():
-        fields = line.split(None, 4)
-        if len(fields) < 4 or not all(f.isdigit() for f in fields[:3]) or "Z" in fields[3]:
-            continue
-        command = fields[4] if len(fields) == 5 else ""
-        # ps prints "(name)" when it cannot read a process's arguments and environment
-        hidden = command.startswith("(") and command.endswith(")")
-        rows.append((int(fields[0]), int(fields[1]), int(fields[2]),
-                     None if hidden else set(command.split())))  # fmt: skip
-    return rows
+    # One read, no retry: a second wait would let an escaped process undo its traces; a
+    # table that cannot be read stays unknown, which counts as a survivor (Issue #114).
+    return darwin_ps.table()
 
 
 def _kill_group(pgid: int) -> bool:

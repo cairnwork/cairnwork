@@ -7,7 +7,6 @@ and the kill are faked; no other account and no sudo are used."""
 import os
 import signal
 import subprocess
-from types import SimpleNamespace
 
 import pytest
 from test_recovery import crash, settle
@@ -204,51 +203,6 @@ def test_recovery_fences_a_kill_not_seen_through(project, tmp_path, monkeypatch,
     if fenced:
         assert held is not None and held.attempt_id == decision.attempt_id
         assert decision.detail.startswith("SURVIVORS_REMAIN")
-
-
-def _ps(monkeypatch, *answers):
-    calls = []
-
-    def run(argv, **_kw):
-        calls.append(argv)
-        code, out, err = answers[min(len(calls), len(answers)) - 1]
-        return SimpleNamespace(returncode=code, stdout=out, stderr=err)
-
-    monkeypatch.setattr(confined.subprocess, "run", run)
-    return calls
-
-
-@pytest.mark.skipif(os.uname().sysname != "Darwin", reason="ps output (macOS)")
-def test_ps_rows_carry_the_uid_and_a_hidden_environment(monkeypatch):
-    out = (
-        f"  10   10 {ME} Ss   /bin/sleep 9 CAIRNWORK_ATTEMPT=a1\n"
-        f"  11   11 {ME} R    (git)\n"
-        f"  12   12 {ME} Z    (zombie)\n"
-        f"  13   13 0 S    /sbin/launchd\n"
-        "garbage line\n"
-    )
-    _ps(monkeypatch, (0, out, ""))
-    rows = confined._processes_with_environment()
-    assert rows is not None
-    assert [(r[0], r[2]) for r in rows] == [(10, ME), (11, ME), (13, 0)]
-    assert "CAIRNWORK_ATTEMPT=a1" in rows[0][3] and rows[1][3] is None
-
-
-@pytest.mark.skipif(os.uname().sysname != "Darwin", reason="ps -p (macOS)")
-def test_re_reading_hidden_pids(monkeypatch):
-    calls = _ps(monkeypatch, (0, f" 11 11 {ME} S /bin/sh CAIRNWORK_ATTEMPT=a1\n", ""))
-    assert confined._reread({11, 12}) == {11: {"/bin/sh", "CAIRNWORK_ATTEMPT=a1"}}
-    assert calls[0][-2:] == ["-p", "11,12"]
-    _ps(monkeypatch, (1, "", ""))
-    assert confined._reread({11}) == {}  # none running
-    _ps(monkeypatch, (1, "", "ps: illegal option"))
-    assert confined._reread({11}) is None  # an error is not "gone"
-
-    def timeout(argv, **kw):
-        raise subprocess.TimeoutExpired(argv, 1)
-
-    monkeypatch.setattr(confined.subprocess, "run", timeout)
-    assert confined._reread({11}) is None
 
 
 def _proc(root, pid, uid, *, environ=b"A=1\0", pgid=None, stat_comm="sleep", real=None):
