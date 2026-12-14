@@ -69,7 +69,8 @@ def require_test_source(task: Any, python: str | None = None) -> None:
     """Before the test commit is burned (#332, #2042): a strict store refuses a commit it does not
     hold, and a commit with no source (preburn_source.py) can only fail to arrive after the burn.
     That is a setup fault, not a verdict on the candidate: refuse it now, while the commit is still
-    unused (the caller has checked it is not local)."""
+    unused (the caller has checked it is not local). ``python`` None: no runner check here; a
+    verifier account's own Python is probed as the account by account_check.precheck."""
     store = task.test_store
     if store:
         store.require_imported(task.test_commit)

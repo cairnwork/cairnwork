@@ -10,10 +10,12 @@ from types import SimpleNamespace
 import pytest
 from conftest import commit_change, git
 from test_deferred_tests import CHECK, REGRESSION, SeeingWorker, make_test_commit, run
-from verify_helpers import FIX, candidate, make_mirror, verify
+from verify_helpers import FIX, candidate, configure_origin, make_mirror, verify
 
 from cairnwork import gitprobe
+from cairnwork import verify_candidate as vc
 from cairnwork.deferred_store import DeferredStore
+from cairnwork.intake import Intake
 
 pytestmark = pytest.mark.sandbox
 WORKER_FIX = {"src/calc.py": "def add(a, b):\n    return a + b\n"}
@@ -130,6 +132,35 @@ def test_verify_with_a_python_lacking_pytest_is_refused_before_the_burn(project,
     (state / "config.json").write_text(json.dumps(config))
     code, out = verify(state, project, base, cand, "--test-commit", test_commit, tests=VERIFY_TESTS)
     assert code == 0 and out["status"] == "VERIFIED", json.dumps(out)
+
+
+def test_with_a_verifier_account_the_runner_is_probed_as_the_account_not_the_caller(
+    project, state, tmp_path, monkeypatch
+):
+    """The real run is sudo -u the account: a caller-side ``import pytest`` would refuse a Python
+    only the account can use. The account case is left to precheck (available() as the account)."""
+    base, test_commit = make_test_commit(project, {"tests/test_regression.py": REGRESSION})
+    cand = candidate(project, base, {"src/calc.py": FIX})
+    venv = tmp_path / "venv"  # the caller cannot import pytest with it
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True)
+    python = str(venv / "bin" / "python")
+    _verify_config(state, project, tmp_path, verifier_python=python)
+    configure_origin(state, project)
+    prechecked = []
+    monkeypatch.setattr(Intake, "verifier_account", lambda self: SimpleNamespace(python=None))
+    monkeypatch.setattr(vc, "precheck", lambda account, py: prechecked.append(py))
+
+    def past_the_preburn_checks(*args, **kwargs):
+        raise RuntimeError("past the pre-burn checks")
+
+    monkeypatch.setattr(vc, "_scratch", past_the_preburn_checks)
+    with pytest.raises(RuntimeError, match="past the pre-burn checks"):
+        vc.verify_candidate(
+            Intake(state), repo=project, base=base, candidate=cand,
+            allowed_files=("src/calc.py",), verifiers=(("v", CHECK[0][1]),),
+            test_commit=test_commit,
+        )  # fmt: skip
+    assert prechecked == [python]  # the account's probe ran, before the burn
 
 
 class _Held:
