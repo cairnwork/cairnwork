@@ -31,8 +31,8 @@ TEST_MODULES = frozenset(
     test_blackbox_hashseed test_blackbox_kinds test_blackbox_once_1353 test_blackbox_probe
     test_blackbox_suggest test_blackbox_suggest_aliases test_blackbox_suggest_output
     test_blackbox_suggest_review test_blackbox_suggest_review2 test_blackbox_suggest_review3
-    test_blackbox_suggest_scope test_blackbox_suggest_scope2 test_blackbox_verify test_blind_warn
-    test_blind_warn_classes test_blind_warn_context test_bracket_nodeid_1276 test_bwrap_482
+    test_blackbox_suggest_scope test_blackbox_suggest_scope2 test_blackbox_verify
+    test_bracket_nodeid_1276 test_bwrap_482
     test_bwrap_482_real test_bwrap_inner_links test_bwrap_link_chars_423 test_bwrap_link_real_423
     test_bwrap_link_scan_1314 test_bwrap_mask_roots test_bwrap_private_trees test_bwrap_probe
     test_bwrap_symlink_masks test_bwrap_two_hop_427 test_bytecode_by_content test_bytecode_hook
