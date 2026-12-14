@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import stat
 import subprocess
 from collections import OrderedDict
@@ -25,6 +26,13 @@ _ENTRIES = 256
 _MAX_FILE = 1 << 20
 _MAX_MORE = 16
 _VAR_ENV = ("HOME", "XDG_CONFIG_HOME")  # with every GIT_* variable: what git var reads
+# GIT_* variables that leave alone which repository git finds; any other (GIT_DIR,
+# GIT_COMMON_DIR, GIT_OBJECT_DIRECTORY, GIT_CEILING_DIRECTORIES, ...) means no plan
+_PLAIN_GIT_ENV = frozenset(
+    ("GIT_TERMINAL_PROMPT", "GIT_ALLOW_PROTOCOL", "GIT_NO_LAZY_FETCH", "GIT_SSH_COMMAND")
+    + ("GIT_INDEX_FILE", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM")
+)
+_HEX_HEAD = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 _lock = Lock()
 _listings: OrderedDict[tuple, tuple[tuple[str, ...], tuple, tuple[str, ...]]] = OrderedDict()
 _config_files: dict[tuple, tuple[str, ...]] = {}  # git var: system and global, per environment
@@ -118,6 +126,8 @@ def _plan(exe: str, repo: Path, env: dict[str, str]) -> tuple[str, ...] | None:
     with _lock:
         files = _config_files.get(_var_key(exe, env))
         more = tuple(sorted(_more))
+    if any(k.startswith("GIT_") and k not in _PLAIN_GIT_ENV for k in env):
+        return None
     local = _local(repo)
     if files is None or local is None:
         return None
@@ -138,10 +148,23 @@ def _local(repo: Path) -> tuple[str, ...] | None:
         common = gitdir
         if (gitdir / "commondir").exists():
             common = gitdir / os.fsdecode(_content(gitdir / "commondir")).rstrip()
+        if not _a_repository(gitdir, common):  # git would look elsewhere: the root, a parent
+            return None
     except (OSError, _Unknown):
         return None
     paths = (dot, gitdir / "commondir", gitdir / "HEAD", gitdir / "config.worktree", gitdir)
     return tuple(map(str, (*paths, common / "config", common / "objects", common / "refs", repo)))
+
+
+def _a_repository(gitdir: Path, common: Path) -> bool:
+    """What git asks of a directory before it reads its config (setup.c is_git_directory).
+
+    Its mode, owner and access are fingerprinted (see _one), so a change ends any reuse."""
+    head = gitdir / "HEAD"
+    if head.is_symlink() or not all(os.access(common / d, os.X_OK) for d in ("objects", "refs")):
+        return False
+    text = os.fsdecode(_content(head)).rstrip("\n")
+    return text.startswith("ref: refs/") or _HEX_HEAD.fullmatch(text) is not None
 
 
 def _content(path: Path) -> bytes:
@@ -181,7 +204,8 @@ def _one(path: str) -> tuple | None:
     try:
         st = os.fstat(fd)
         if stat.S_ISDIR(st.st_mode):
-            return ("dir", st.st_dev, st.st_ino, st.st_uid)
+            access = tuple(os.access(path, m) for m in (os.R_OK, os.W_OK, os.X_OK))  # ACLs
+            return ("dir", st.st_dev, st.st_ino, st.st_uid, st.st_mode, access)
         if path == os.devnull and stat.S_ISCHR(st.st_mode):
             return ("null", st.st_rdev)
         if not stat.S_ISREG(st.st_mode):

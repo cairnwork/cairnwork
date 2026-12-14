@@ -232,3 +232,69 @@ def test_output_that_is_not_file_origin_pairs_is_not_kept(tmp_path, output) -> N
     assert before is not None
     gitconfig_reuse.keep(before, exe, repo, env, output, ())
     assert not gitconfig_reuse._listings
+
+
+def _root_repository(repo: Path, env: dict[str, str]) -> None:
+    for name in ("objects", "refs"):
+        (repo / name).mkdir()
+    (repo / "HEAD").write_text("ref: refs/heads/main\n")
+    _hook(repo / "config")  # git reads it once .git stops being a repository
+
+
+def _parent_repository(repo: Path, env: dict[str, str]) -> None:
+    _git(env, "init", "-q", "--template=", str(repo.parent))
+    _hook(repo.parent / ".git" / "config")
+
+
+def _deny_search(path: Path) -> None:
+    if sys.platform != "darwin":
+        pytest.skip("macOS ACL")
+    subprocess.run(["/bin/chmod", "+a", "everyone deny search", str(path)], check=True)
+
+
+FOUND = {"the worktree root": _root_repository, "a parent repository": _parent_repository}
+UNFIT = {  # each leaves .git no longer a repository to git, so it looks elsewhere
+    "objects mode 0600": lambda dot: (dot / "objects").chmod(0o600),
+    "refs mode 0600": lambda dot: (dot / "refs").chmod(0o600),
+    ".git mode 0600": lambda dot: dot.chmod(0o600),
+    "objects ACL denies search": lambda dot: _deny_search(dot / "objects"),
+}
+
+
+@pytest.mark.parametrize("found", sorted(FOUND))
+@pytest.mark.parametrize("unfit", sorted(UNFIT))
+def test_git_finding_another_repository_is_seen(tmp_path, request, unfit, found) -> None:
+    repo, env = _repo(tmp_path)
+    dot = repo / ".git"
+    FOUND[found](repo, env)  # present while .git is a repository: git does not read it yet
+    assert HOOK not in _cached(repo, env)
+    request.addfinalizer(lambda: _restore(dot))
+    UNFIT[unfit](dot)
+    got = gitcmd.config_execution_off(repo, env)
+    assert HOOK in got and got == _fresh(repo, env)
+
+
+def _restore(dot: Path) -> None:
+    for path in (dot, dot / "objects", dot / "refs"):
+        path.chmod(0o755)
+        if sys.platform == "darwin":
+            subprocess.run(["/bin/chmod", "-N", str(path)], check=False)
+
+
+@pytest.mark.parametrize("name", ["GIT_DIR", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY"])
+def test_an_environment_that_moves_the_repository_is_never_planned(tmp_path, name) -> None:
+    repo, env = _repo(tmp_path)
+    exe, env = gitcmd.git_executable(), {**env, "LC_ALL": "C", name: str(tmp_path / "x")}
+    gitconfig_reuse._learn_files(exe, env)
+    assert gitconfig_reuse.watch(exe, repo, env) is None
+
+
+@pytest.mark.parametrize("unfit", sorted(UNFIT))
+def test_a_listing_from_another_repository_is_never_reused(tmp_path, request, listings, unfit):
+    repo, env = _repo(tmp_path)  # what that repository's own discovery reads is not watched
+    _root_repository(repo, env)
+    request.addfinalizer(lambda: _restore(repo / ".git"))
+    UNFIT[unfit](repo / ".git")
+    for _ in range(5):  # learn git var's files, learn an origin, then would keep
+        assert HOOK in gitcmd.config_execution_off(repo, env)
+    assert len(listings) == 5
