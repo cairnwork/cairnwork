@@ -78,8 +78,9 @@ def main(argv: list[str] | None = None) -> int:
             ids = sorted(check.id for check in declared.checks)  # only the ids: no answers or salt
             return _emit({"blackbox_commitment": declared.commitment(), "blackbox_checks": ids}, 0)
         result = _run(intake, args)
-    except IntakeRefused as exc:
-        return _emit({"error": exc.code, "detail": exc.detail}, 2)
+    except IntakeRefused as exc:  # nothing judged; say whether the tests were used (#2042)
+        used = tests_consumed(intake, getattr(args, "test_commit", ""))
+        return _emit({"error": exc.code, "detail": exc.detail, "tests_consumed": used}, 2)
     except (TaskRejected, blackbox.BlackboxRejected) as exc:
         return _emit(
             {
