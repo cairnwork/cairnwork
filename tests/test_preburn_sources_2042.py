@@ -1,0 +1,159 @@
+"""#2042: a test commit whose source is missing or unreachable is refused before it is burned, on
+the worker path and the verify path. A verify with a test commit on a broken base is refused
+before the burn too. Each refusal leaves the commit unused, so a retry with the same one works."""
+
+import json
+import subprocess
+import sys
+from types import SimpleNamespace
+
+import pytest
+from conftest import commit_change, git
+from test_deferred_tests import CHECK, REGRESSION, SeeingWorker, make_test_commit, run
+from verify_helpers import FIX, candidate, make_mirror, verify
+
+from cairnwork import gitprobe
+from cairnwork.deferred_store import DeferredStore
+
+pytestmark = pytest.mark.sandbox
+WORKER_FIX = {"src/calc.py": "def add(a, b):\n    return a + b\n"}
+TC = "a" * 40
+VERIFY_TESTS = (" ".join(CHECK[0][1]),)
+
+
+@pytest.fixture
+def worker_repo(repo):
+    """The worker-path project of tests/test_deferred_tests.py, built the same way."""
+    commit_change(
+        repo,
+        {
+            "src/calc.py": "def add(a, b):\n    return a + b + 1\n",
+            "tests/conftest.py": (
+                "import sys, pathlib\n"
+                "sys.path.insert(0, str(pathlib.Path(__file__).parent.parent / 'src'))\n"
+            ),
+        },
+    )
+    return repo
+
+
+def _store(tmp_path):
+    """A deferred store that holds nothing: the test commit was never imported into it."""
+    return DeferredStore.for_state(tmp_path / "state", None)
+
+
+def _burnt(store, test_commit):
+    return (store.used / test_commit).exists()
+
+
+def test_worker_without_any_source_is_refused_before_the_worker_and_the_burn(worker_repo, tmp_path):
+    base, test_commit = make_test_commit(worker_repo, {"tests/test_regression.py": REGRESSION})
+    store, worker = _store(tmp_path), SeeingWorker(WORKER_FIX)
+    result = run(worker_repo, tmp_path, base, test_commit, worker, origin_url=None, test_store=store)
+    assert result.reason.startswith("TEST_ORIGIN_NOT_CONFIGURED"), result.reason
+    assert not hasattr(worker, "saw_test"), "the worker ran before the source was checked"
+    assert not _burnt(store, test_commit), "the test commit was burned"
+    retry = run(worker_repo, tmp_path, base, test_commit, SeeingWorker(WORKER_FIX), key="k2",
+                test_store=store)  # origin_url now defaults to the repo's origin: same commit
+    assert retry.status == "COMPLETED", retry.reason
+
+
+def test_worker_with_an_unreachable_origin_is_refused_before_the_burn(worker_repo, tmp_path):
+    base, test_commit = make_test_commit(worker_repo, {"tests/test_regression.py": REGRESSION})
+    store, worker = _store(tmp_path), SeeingWorker(WORKER_FIX)
+    dead = str(tmp_path / "gone.git")
+    result = run(worker_repo, tmp_path, base, test_commit, worker, origin_url=dead, test_store=store)
+    assert result.reason.startswith("TEST_ORIGIN_UNREACHABLE"), result.reason
+    assert "gone.git" not in result.reason, "the origin address leaked into the reason"
+    assert not hasattr(worker, "saw_test"), "the worker ran before origin was probed"
+    assert not _burnt(store, test_commit), "the test commit was burned"
+    retry = run(worker_repo, tmp_path, base, test_commit, SeeingWorker(WORKER_FIX), key="k2",
+                test_store=store)
+    assert retry.status == "COMPLETED", retry.reason
+
+
+def _verify_config(state, project, tmp_path, **extra):
+    config = {"verifier_account": False, "mirror": str(make_mirror(project, tmp_path)), **extra}
+    (state / "config.json").write_text(json.dumps(config))
+    return config
+
+
+def test_verify_with_an_unreachable_origin_is_refused_before_the_burn(project, state, tmp_path):
+    base, test_commit = make_test_commit(project, {"tests/test_regression.py": REGRESSION})
+    cand = candidate(project, base, {"src/calc.py": FIX})
+    dead = tmp_path / "gone.git"
+    config = _verify_config(state, project, tmp_path, origin_url=str(dead))
+    code, out = verify(state, project, base, cand, "--test-commit", test_commit,
+                       tests=VERIFY_TESTS)
+    assert code == 2 and out["error"] == "TEST_ORIGIN_UNREACHABLE", json.dumps(out)
+    assert "status" not in out and out["tests_consumed"] is False, json.dumps(out)
+    assert "gone.git" not in json.dumps(out), "the origin address leaked into the output"
+    config["origin_url"] = git(project, "remote", "get-url", "origin").strip()
+    (state / "config.json").write_text(json.dumps(config))
+    code, out = verify(state, project, base, cand, "--test-commit", test_commit,
+                       tests=VERIFY_TESTS)
+    assert code == 0 and out["status"] == "VERIFIED", json.dumps(out)  # same commit still usable
+
+
+def test_verify_on_a_broken_base_python_is_uncomparable_before_the_burn(project, state, tmp_path):
+    base, test_commit = make_test_commit(project, {"tests/test_regression.py": REGRESSION})
+    cand = candidate(project, base, {"src/calc.py": FIX})
+    venv = tmp_path / "venv"  # a venv with no pytest in it
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True)
+    config = _verify_config(state, project, tmp_path, verifier_python=str(venv / "bin" / "python"))
+    code, out = verify(state, project, base, cand, "--test-commit", test_commit,
+                       tests=VERIFY_TESTS)
+    assert out.get("status") == "UNCOMPARABLE", json.dumps(out)
+    assert out["tests_consumed"] is False, json.dumps(out)
+    config["verifier_python"] = sys.executable  # a python that has pytest: the same commit runs
+    (state / "config.json").write_text(json.dumps(config))
+    code, out = verify(state, project, base, cand, "--test-commit", test_commit,
+                       tests=VERIFY_TESTS)
+    assert code == 0 and out["status"] == "VERIFIED", json.dumps(out)
+
+
+class _Held:
+    """A deferred store that holds the test commit."""
+
+    def has(self, sha: str) -> bool:
+        return True
+
+
+def _task(origin, store):
+    return SimpleNamespace(test_commit=TC, origin_url=origin, test_store=store)
+
+
+def test_a_commit_the_store_holds_needs_no_probe_of_origin(monkeypatch, tmp_path):
+    from cairnwork.preburn_source import source_problem
+
+    def probed(*_args):
+        raise AssertionError("origin probed although the store holds the commit")
+
+    monkeypatch.setattr(gitprobe, "origin_reachable", probed)
+    assert source_problem(_task(str(tmp_path / "gone.git"), _Held())) is None
+
+
+def test_no_origin_and_no_stored_copy_is_not_configured():
+    from cairnwork.preburn_source import source_problem
+
+    code, detail = source_problem(_task(None, None))
+    assert code == "TEST_ORIGIN_NOT_CONFIGURED"
+    assert "origin_url" in detail and "import-tests" in detail
+    assert "not consumed" in detail
+
+
+def test_a_reachable_origin_is_a_source(tmp_path):
+    from cairnwork.preburn_source import source_problem
+
+    git(tmp_path, "init", "-q", "--bare", "origin.git")
+    assert source_problem(_task(str(tmp_path / "origin.git"), None)) is None
+
+
+def test_an_unreachable_origin_is_refused_without_its_address(tmp_path):
+    from cairnwork.preburn_source import source_problem
+
+    gone = str(tmp_path / "gone.git")
+    code, detail = source_problem(_task(gone, None))
+    assert code == "TEST_ORIGIN_UNREACHABLE"
+    assert gone not in detail and "gone.git" not in detail  # git's text may carry credentials
+    assert "not consumed" in detail and "origin_url" in detail
