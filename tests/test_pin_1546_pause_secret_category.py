@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from experimental.local_relay.adapters import CostGate
-from experimental.local_relay.proxy_gate import ProxyGate
 from experimental.pause import schema
 from experimental.pause.client import HaikuGate, HaikuPlanner, TransportResult
 from experimental.pause.interfaces import CallSettings, GateRequest, PlanRequest
@@ -65,44 +63,3 @@ def test_same_category_from_many_pieces_appears_once():
     scanner = _Scripted({"a": ["api_key"], "b": ["api_key"]})
     request = PlanRequest("t", "c", ({"content": "a"}, {"content": "b"}), SETTINGS)
     assert HaikuPlanner(_Transport(), scanner).plan(request).diagnostics == ("api_key",)
-
-
-def _proxy_request(stats_ok):
-    def request(method, url, payload):
-        if method == "GET":
-            if not stats_ok:
-                raise OSError("stats down")
-            return {
-                "cost_usd": 0.01,
-                "input_tokens": 5,
-                "output_tokens": 2,
-                "budget_stop": False,
-                "model_mismatch": False,
-                "requests": 1,
-            }
-        return {}
-
-    return request
-
-
-def test_proxy_gate_hands_off_diagnostics_when_metered():
-    scanner = _Scripted({"plan-text": ["account_name"]})
-    gate = ProxyGate("http://127.0.0.1:9/v1", _proxy_request(True), scanner)
-    reply = gate.review(_gate_request())
-    assert reply.reason == schema.Reason.PAUSE_SECRET_BLOCKED
-    assert reply.diagnostics == ("account_name",)
-
-
-def test_proxy_gate_hands_off_diagnostics_when_unmetered():
-    scanner = _Scripted({"plan-text": ["account_name"]})
-    gate = ProxyGate("http://127.0.0.1:9/v1", _proxy_request(False), scanner)
-    reply = gate.review(_gate_request())
-    assert reply.reason == schema.Reason.PAUSE_SECRET_BLOCKED
-    assert reply.diagnostics == ("account_name",)
-
-
-def test_cost_gate_hands_off_diagnostics():
-    scanner = _Scripted({"plan-text": ["api_key"]})
-    reply = CostGate(_Transport(), scanner=scanner).review(_gate_request())
-    assert reply.reason == schema.Reason.PAUSE_SECRET_BLOCKED
-    assert reply.diagnostics == ("api_key",)

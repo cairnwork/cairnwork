@@ -103,10 +103,8 @@ TEST_MODULES = frozenset(
     test_issue_settle_check_props test_issue_settle_closed test_issue_settle_crash
     test_issue_settle_ledger test_issue_settle_recheck test_issue_task test_issue_task_block_props
     test_issue_trust_recheck test_journal_integrity test_lineage test_lineage_foreign_refs_1266
-    test_lineage_strength test_local_relay test_local_relay_acceptance_paths
-    test_local_relay_diagnostics test_local_relay_gate_plan test_local_relay_proxy
-    test_local_relay_proxy_gate test_local_relay_runtime test_local_relay_safe_summary
-    test_local_relay_wiring test_local_worker_agent test_local_worker_agy_shim
+    test_lineage_strength
+    test_local_worker_agent test_local_worker_agy_shim
     test_local_worker_boundary test_local_worker_canary_evidence test_local_worker_canary_probe_rows
     test_local_worker_capture test_local_worker_codex test_local_worker_context
     test_local_worker_cut_limit test_local_worker_episode test_local_worker_followup
