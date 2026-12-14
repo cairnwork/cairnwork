@@ -35,6 +35,7 @@ SRC_PLATFORM_MODULES = {
     "src/cairnwork/bytecode_hook.py",
     "src/cairnwork/confined.py",
     "src/cairnwork/conftest_reach.py",
+    "src/cairnwork/gitversion.py",
     "src/cairnwork/old_python_probe.py",
     "src/cairnwork/proc_cwd.py",
     "src/cairnwork/proc_start.py",
