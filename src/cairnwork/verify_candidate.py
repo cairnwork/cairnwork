@@ -94,7 +94,7 @@ def verify_candidate(
     with deferred tests the tree that ran and its ``binding`` (#229). ``status`` is VERIFIED,
     FAILED, REFUSED or UNCOMPARABLE (#234: the base could not be compared; ``uncomparable`` says
     why, Core is never asked). The account precheck precedes burn; ``tests_consumed``: used up.
-    Raises TaskRejected for malformed input and IntakeRefused when drained or mirror unusable.
+    Raises TaskRejected on bad input; IntakeRefused when drained, mirror unusable, no test source.
     ``import_paths`` (#283) are directories prepended to the verifiers' import path for a
     src-layout repo; BAD_IMPORT_PATH when malformed or inside a test root. Config's are not read.
     Environment failures before the test commit is burned are explicit refusals. The shadow rules
