@@ -155,7 +155,7 @@ TEST_MODULES = frozenset(
     test_pause_tree_metadata test_pause_window test_pause_winner test_pin_1546_pause_secret_category
     test_pin_1566_reason_text test_pin_1578_binding_cap test_pin_guard test_pin_guard_bytecode
     test_pin_guard_status test_pin_guard_wiring test_pipeline test_pipeline_blackbox_verify_only
-    test_pipeline_judge_strength_1273 test_pipeline_reason test_plain_result test_plain_result_card
+    test_pipeline_judge_strength_1273 test_pipeline_reason
     test_post_verified test_post_verified_orphan_1125 test_post_verified_process
     test_pra1353_base_record_1450 test_pra1353_base_record_1450_syspath
     test_pra1353_trusted_hardening test_pra1353_trusted_isolation test_pra1353_trusted_symlink
@@ -211,17 +211,6 @@ TEST_MODULES = frozenset(
     test_workspace_shown_1257 test_wrapped_dns_env test_xdist_groups trusted_checks_rules
     trusted_checks_syntax verify_helpers workflow_yaml xdist_groups""".split()
     )
-    # Built from parts so this core file never spells the experimental package name.
-    | {
-        f"test_acceptance_{tail}"
-        for tail in (
-            "outcomes",
-            "outcomes_809",
-            "outcomes_core",
-            "outcomes_identity",
-            "outcomes_order",
-        )
-    }
 )
 
 
