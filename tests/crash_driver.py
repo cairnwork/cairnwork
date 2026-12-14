@@ -64,6 +64,8 @@ task = TaskSpec(
     ("src/calc.py",),
     (("pytest", ("python3", "-m", "pytest", "-q", "tests/test_calc.py")),),
     test_commit=os.environ.get("CRASH_TEST_COMMIT", ""),
+    # #2042: a test commit needs a source before the worker runs
+    origin_url=str(repo) if os.environ.get("CRASH_TEST_COMMIT") else None,
 )
 run_task(
     task,

@@ -40,6 +40,14 @@ FIXED_HINTS = {
         "rerunning will not change this result and the cause is not in your change; it may be a"
         " problem of the verification environment"
     ),
+    "TEST_ORIGIN_NOT_CONFIGURED": (
+        "the test commit was not used up: set origin_url or import the tests, then retry with the"
+        " same commit"
+    ),
+    "TEST_ORIGIN_UNREACHABLE": (
+        "the test commit was not used up: fix origin_url or the network to the verifier's origin,"
+        " then retry with the same commit"
+    ),
 }
 
 
