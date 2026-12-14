@@ -59,8 +59,7 @@ TEST_MODULES = frozenset(
     test_ci_macos_shard test_cli test_clone_history test_clone_templates test_collect_exposed_1413
     test_collect_import_record test_collect_import_teeth test_collect_reader
     test_collect_submodule_record test_collect_submodule_teeth test_commit_candidate_1394
-    test_committed_sys_path test_committed_sys_path_1198 test_committed_sys_path_git
-    test_committed_sys_path_r1 test_completion_ceiling test_confined_group_1163
+    test_completion_ceiling test_confined_group_1163
     test_confined_pipe_499 test_conftest_base_unreadable_1089 test_conftest_check_recursion
     test_conftest_git_env test_conftest_import_e2e test_conftest_names
     test_conftest_names_alias_source_1020 test_conftest_names_fixture_forms
