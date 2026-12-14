@@ -155,12 +155,15 @@ def _until(predicate, limit: float = 10.0) -> bool:
 def test_a_live_child_reads_as_ps_shows_it():
     child = _child(CAIRNWORK_ATTEMPT="a1-darwin-ps", PLAIN="x y")
     try:
-        assert _until(
-            lambda: (
-                "CAIRNWORK_ATTEMPT=a1-darwin-ps"
-                in ((darwin_ps.reread({child.pid}) or {}).get(child.pid) or ())
-            )
-        )
+        marker = "CAIRNWORK_ATTEMPT=a1-darwin-ps"
+
+        def settled() -> bool:
+            # A framework-Python venv stub re-execs Python.app after the marker is already
+            # visible, so wait until the table and ps both show the final image.
+            words = (darwin_ps.reread({child.pid}) or {}).get(child.pid) or ()
+            return marker in words and set(words) == _ps_words(child.pid)
+
+        _until(settled)  # on timeout the asserts below fail with the real diff
         (row,) = [r for r in darwin_ps.table() or [] if r[0] == child.pid]
         assert row[:3] == (child.pid, child.pid, ME)
         assert row[3] == _ps_words(child.pid)
