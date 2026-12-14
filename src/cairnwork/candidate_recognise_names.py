@@ -160,9 +160,8 @@ TEST_MODULES = frozenset(
     test_pra1353_trusted_hardening test_pra1353_trusted_isolation test_pra1353_trusted_symlink
     test_pra1353_trusted_workflow test_pra1353_v4 test_prechecks test_preflight
     test_prepend_shadow_names test_probe_retry test_proc_cwd test_proc_cwd_residuals
-    test_proc_restrict test_proc_start test_production_git_env_fixture test_protected_accept
-    test_protected_accept_attempts test_protected_accept_corpus test_protected_accept_measure
-    test_protected_accept_measure_account test_protected_paths test_protected_policy_text
+    test_proc_restrict test_proc_start test_production_git_env_fixture
+    test_protected_paths test_protected_policy_text
     test_protection test_protection_account test_protection_strength
     test_protection_strict_failures_1353 test_provenance test_provenance_strength test_pycache_guard
     test_pycache_prefix test_pycache_redirect test_pycache_redirect_spellings test_pyright_gate
