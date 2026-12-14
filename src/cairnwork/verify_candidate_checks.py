@@ -4,6 +4,7 @@ from typing import Any
 
 from cairnwork.deferred_tests import check_roots_on_base
 from cairnwork.import_path_tree import ImportPathError, require_plain_dirs
+from cairnwork.intake_request import IntakeRefused
 from cairnwork.issue_task import check_verify_import_paths
 from cairnwork.pipeline import TaskRejected, check_task
 from cairnwork.workspace import Attempt, check_candidate_commit
@@ -39,3 +40,21 @@ def check_before_clone(task, candidate, python):
     check_roots_on_base(task.repo, task.base_commit, task.test_roots)
     no_clone: Any = Attempt("", task.base_commit, None, ())  # type: ignore[arg-type]
     check_candidate_commit(task.repo, no_clone, candidate, task.allowed_files, python=python)
+
+
+def require_test_source(task: Any) -> None:
+    """Before the test commit is burned (#332, #2042): a strict store refuses a commit it does not
+    hold, and a commit that is neither imported nor fetchable from a verifier-owned origin can
+    only fail to arrive after the burn. That is a setup fault, not a verdict on the candidate:
+    refuse it now, while the commit is still unused (the caller has checked it is not local)."""
+    store = task.test_store
+    if store:
+        store.require_imported(task.test_commit)
+    if task.origin_url or (store and store.has(task.test_commit)):
+        return
+    raise IntakeRefused(
+        "TEST_ORIGIN_NOT_CONFIGURED",
+        "no verifier-owned origin configured: set origin_url in the state config.json, or "
+        "import the tests first (cairnwork-verify import-tests); the repo's own remote is not "
+        "used. The test commit was not consumed: retry with the same one.",
+    )

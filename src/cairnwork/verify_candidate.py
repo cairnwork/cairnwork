@@ -54,6 +54,7 @@ from cairnwork.verify_candidate_checks import (
     check_before_clone,
     check_task_for_verify,
     require_core_ids,
+    require_test_source,
     validate_import_paths,
 )
 from cairnwork.verify_cleanup import (
@@ -93,7 +94,7 @@ def verify_candidate(
     with deferred tests the tree that ran and its ``binding`` (#229). ``status`` is VERIFIED,
     FAILED, REFUSED or UNCOMPARABLE (#234: the base could not be compared; ``uncomparable`` says
     why, Core is never asked). The account precheck precedes burn; ``tests_consumed``: used up.
-    Raises TaskRejected for malformed input and IntakeRefused when drained or mirror unusable.
+    Raises TaskRejected on bad input; IntakeRefused when drained, mirror unusable, no test source.
     ``import_paths`` (#283) are directories prepended to the verifiers' import path for a
     src-layout repo; BAD_IMPORT_PATH when malformed or inside a test root. Config's are not read.
     Environment failures before the test commit is burned are explicit refusals. The shadow rules
@@ -267,8 +268,7 @@ def _judge(intake, task, source, specs, candidate, notary, result, ctx) -> dict 
     if task.test_commit:
         never_seen(source, task.test_commit)  # the object store the worker path checks
         _burn(intake, task.test_commit, record=False)
-        if task.test_store:  # #332: an unimported commit is refused before it is burned
-            task.test_store.require_imported(task.test_commit)
+        require_test_source(task)  # #332, #2042: before the commit is burned
     with _scratch(intake, source, task.repo, task, candidate, result.attempt_id) as scratch:
         task, ctx = replace(task, repo=scratch), replace(ctx, repo=scratch)
         return _judge_in(intake, task, specs, candidate, notary, result, ctx, source=source)
