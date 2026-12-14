@@ -34,16 +34,43 @@ def _tree(name: str) -> ast.Module:
     return ast.parse((SRC / f"{name}.py").read_text())
 
 
-def _bind_maps(tree: ast.Module) -> tuple[dict[str, str], dict[str, str]]:
+def _classify(body: list[ast.stmt]) -> tuple[dict[str, str], dict[str, str]]:
+    """(name -> home module, module name -> module) for the import statements in ``body``."""
+    seen_names: dict[str, str] = {}
+    seen_modules: dict[str, str] = {}
+    for node in body:
+        if isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if node.module == "cairnwork" and node.level == 0 and "." not in alias.name:
+                    seen_modules[alias.asname or alias.name] = f"cairnwork.{alias.name}"
+                else:
+                    seen_names[alias.asname or alias.name] = str(node.module)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                seen_modules[alias.asname or alias.name] = alias.name
+    return seen_names, seen_modules
+
+
+def _imports_fn(tree: ast.Module) -> ast.FunctionDef:
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name == "_imports":
+            return node
+    raise AssertionError("no module-level _imports()")
+
+
+def _bind_call(tree: ast.Module) -> ast.Call:
     for node in ast.walk(tree):
         if (
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Attribute)
             and node.func.attr == "bind"
         ):
-            maps = [ast.literal_eval(arg) for arg in node.args[1:]]
-            return maps[0], maps[1] if len(maps) > 1 else {}
+            return node
     raise AssertionError("no lazy_names.bind(...) call")
+
+
+def _bind_maps(tree: ast.Module) -> tuple[dict[str, str], dict[str, str]]:
+    return _classify(_imports_fn(tree).body)
 
 
 def _type_checking(tree: ast.Module) -> ast.If:
@@ -58,25 +85,30 @@ def _is_bind(node: ast.stmt) -> bool:
 
 
 @pytest.mark.parametrize("name", MODULES)
-def test_type_checking_imports_equal_bind_maps(name: str) -> None:
+def test_type_checking_imports_equal_imports_function_and_bind_names(name: str) -> None:
     tree = _tree(name)
-    names, modules = _bind_maps(tree)
-    seen_names: dict[str, str] = {}
-    seen_modules: dict[str, str] = {}
     for node in _type_checking(tree).body:
-        if isinstance(node, ast.ImportFrom):
-            for alias in node.names:
-                if node.module == "cairnwork" and node.level == 0 and "." not in alias.name:
-                    seen_modules[alias.asname or alias.name] = f"cairnwork.{alias.name}"
-                else:
-                    seen_names[alias.asname or alias.name] = str(node.module)
-        elif isinstance(node, ast.Import):
-            for alias in node.names:
-                seen_modules[alias.asname or alias.name] = alias.name
-        else:
+        if not isinstance(node, ast.Import | ast.ImportFrom):
             raise AssertionError(f"unexpected statement under TYPE_CHECKING: {ast.unparse(node)}")
-    assert seen_names == names
-    assert seen_modules == modules
+    names, modules = _bind_maps(tree)
+    assert _classify(_type_checking(tree).body) == (names, modules)
+    returned = [
+        n
+        for n in _imports_fn(tree).body
+        if isinstance(n, ast.Return) and isinstance(n.value, ast.Dict)
+    ]
+    assert len(returned) == 1
+    ret = returned[0].value
+    assert isinstance(ret, ast.Dict)
+    keys = [ast.literal_eval(k) for k in ret.keys if k is not None]
+    values = [ast.unparse(v) for v in ret.values]
+    assert keys == values  # each name maps to the local of the same name
+    assert set(keys) == set(names) | set(modules)
+    assert len(keys) == len(set(keys))
+    bound = ast.literal_eval(_bind_call(tree).args[1])
+    assert isinstance(bound, tuple)
+    assert set(bound) == set(keys)
+    assert len(bound) == len(set(bound))
 
 
 def _loads(node: ast.AST, lazy: set[str]) -> list[int]:
@@ -94,6 +126,8 @@ def test_every_reader_calls_load_first(name: str) -> None:
     lazy = set(names) | set(modules)
     for func in ast.walk(tree):
         if not isinstance(func, ast.FunctionDef | ast.AsyncFunctionDef):
+            continue
+        if func.name == "_imports":  # the loader's importer: it defines the names, not reads them
             continue
         reads: list[int] = []
         calls: list[int] = []
@@ -178,27 +212,65 @@ def _namespace() -> dict[str, Any]:
     return {"__name__": "fake_lazy"}
 
 
+def _os_path_importer() -> dict[str, Any]:
+    import posixpath
+    from os.path import join, sep
+
+    return {"sep": sep, "join": join, "posixpath": posixpath}
+
+
+_OS_PATH_NAMES = ("sep", "join", "posixpath")
+
+
 def test_bind_keeps_a_name_already_in_the_namespace() -> None:
     ns = _namespace()
     ns["sep"] = "mine"
-    _, load = lazy_names.bind(ns, {"sep": "os.path"}, {"posixpath": "posixpath"})
+    _, load = lazy_names.bind(ns, _OS_PATH_NAMES, _os_path_importer)
     load()
     assert ns["sep"] == "mine"
     assert ns["posixpath"].__name__ == "posixpath"
 
 
-def test_bind_names_load_from_home_module_through_getattr() -> None:
+def test_bind_names_load_through_getattr() -> None:
     ns = _namespace()
-    getattr_, _ = lazy_names.bind(ns, {"join": "os.path"})
+    getattr_, _ = lazy_names.bind(ns, _OS_PATH_NAMES, _os_path_importer)
     assert getattr_("join") is ns["join"]
 
 
-def test_bind_unknown_name_is_attribute_error_and_missing_home_attribute_import_error() -> None:
-    getattr_, load = lazy_names.bind(_namespace(), {"no_such_name": "os.path"})
+def test_bind_unknown_name_is_attribute_error_without_loading() -> None:
+    calls: list[int] = []
+
+    def importer() -> dict[str, Any]:
+        calls.append(1)
+        return _os_path_importer()
+
+    getattr_, _ = lazy_names.bind(_namespace(), _OS_PATH_NAMES, importer)
     with pytest.raises(AttributeError):
         getattr_("nope")
+    assert calls == []
+
+
+def test_bind_missing_home_attribute_is_import_error() -> None:
+    def importer() -> dict[str, Any]:
+        from os.path import no_such_name  # type: ignore[attr-defined]
+
+        return {"no_such_name": no_such_name}
+
+    _, load = lazy_names.bind(_namespace(), ("no_such_name",), importer)
     with pytest.raises(ImportError):
         load()
+
+
+def test_bind_importer_and_names_that_disagree_is_runtime_error() -> None:
+    _, load = lazy_names.bind(_namespace(), ("sep", "extra"), _os_path_importer)
+    with pytest.raises(RuntimeError):
+        load()
+
+
+def test_lazy_names_source_has_no_dynamic_import() -> None:
+    source = (SRC / "lazy_names.py").read_text()
+    assert "import_module" not in source
+    assert "__import__" not in source
 
 
 def test_a_module_attribute_patch_wins_over_load(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -54,32 +54,71 @@ if TYPE_CHECKING:  # bound on first use (lazy_names.py): --help needs none of th
     from cairnwork.verifier_select import SelectedIntake, select_account
     from cairnwork.verify_candidate import cleanup, tests_consumed, verify_candidate
 
+
+def _imports() -> dict[str, Any]:
+    """Literal imports of every lazy name, so the deny-absence guard (#995) reads each one."""
+    import cairnwork_sandbox
+    from cairnwork import blackbox, blackbox_entropy, protection, runlock
+    from cairnwork.blackbox_exec import account_can_read
+    from cairnwork.deferred_tests import TestCommitRejected
+    from cairnwork.intake import Intake, IntakeRefused
+    from cairnwork.notary import NotarySchemaMismatch
+    from cairnwork.notary_migrate import NotaryMissing, migrate_notary
+    from cairnwork.pipeline import TaskRejected
+    from cairnwork.runlock import RunLockBusy
+    from cairnwork.textclean import shown
+    from cairnwork.verifier_select import SelectedIntake, select_account
+    from cairnwork.verify_candidate import cleanup, tests_consumed, verify_candidate
+
+    return {
+        "account_can_read": account_can_read,
+        "TestCommitRejected": TestCommitRejected,
+        "Intake": Intake,
+        "IntakeRefused": IntakeRefused,
+        "NotarySchemaMismatch": NotarySchemaMismatch,
+        "NotaryMissing": NotaryMissing,
+        "migrate_notary": migrate_notary,
+        "TaskRejected": TaskRejected,
+        "RunLockBusy": RunLockBusy,
+        "shown": shown,
+        "SelectedIntake": SelectedIntake,
+        "select_account": select_account,
+        "cleanup": cleanup,
+        "tests_consumed": tests_consumed,
+        "verify_candidate": verify_candidate,
+        "cairnwork_sandbox": cairnwork_sandbox,
+        "blackbox": blackbox,
+        "blackbox_entropy": blackbox_entropy,
+        "protection": protection,
+        "runlock": runlock,
+    }
+
+
 __getattr__, _load = lazy_names.bind(
     globals(),
-    {
-        "account_can_read": "cairnwork.blackbox_exec",
-        "TestCommitRejected": "cairnwork.deferred_tests",
-        "Intake": "cairnwork.intake",
-        "IntakeRefused": "cairnwork.intake",
-        "NotarySchemaMismatch": "cairnwork.notary",
-        "NotaryMissing": "cairnwork.notary_migrate",
-        "migrate_notary": "cairnwork.notary_migrate",
-        "TaskRejected": "cairnwork.pipeline",
-        "RunLockBusy": "cairnwork.runlock",
-        "shown": "cairnwork.textclean",
-        "SelectedIntake": "cairnwork.verifier_select",
-        "select_account": "cairnwork.verifier_select",
-        "cleanup": "cairnwork.verify_candidate",
-        "tests_consumed": "cairnwork.verify_candidate",
-        "verify_candidate": "cairnwork.verify_candidate",
-    },
-    {
-        "cairnwork_sandbox": "cairnwork_sandbox",
-        "blackbox": "cairnwork.blackbox",
-        "blackbox_entropy": "cairnwork.blackbox_entropy",
-        "protection": "cairnwork.protection",
-        "runlock": "cairnwork.runlock",
-    },
+    (
+        "account_can_read",
+        "TestCommitRejected",
+        "Intake",
+        "IntakeRefused",
+        "NotarySchemaMismatch",
+        "NotaryMissing",
+        "migrate_notary",
+        "TaskRejected",
+        "RunLockBusy",
+        "shown",
+        "SelectedIntake",
+        "select_account",
+        "cleanup",
+        "tests_consumed",
+        "verify_candidate",
+        "cairnwork_sandbox",
+        "blackbox",
+        "blackbox_entropy",
+        "protection",
+        "runlock",
+    ),
+    _imports,
 )
 
 

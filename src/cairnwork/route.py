@@ -57,35 +57,90 @@ if TYPE_CHECKING:  # bound on first use (lazy_names.py): --help needs none of th
     from cairnwork.workers.agy import AgyWorker
     from cairnwork.workers.agy_dispatch import Dispatch
 
+
+def _imports() -> dict[str, Any]:
+    """Literal imports of every lazy name, so the deny-absence guard (#995) reads each one."""
+    from cairnwork.attempt_gate import attempt_gate
+    from cairnwork.intake import Intake, IntakeRefused, task_from_payload
+    from cairnwork.issue_runner import DEFAULT_GH, TRUST_CHANGED, GitHub
+    from cairnwork.journal import JournalIntegrityViolation
+    from cairnwork.notary import NotarySchemaMismatch
+    from cairnwork.notary_migrate import refuse_unmigrated
+    from cairnwork.ownership import (
+        DuplicateLogicalTask,
+        KeyReusedWithDifferentRequest,
+        OwnerMismatch,
+        OwnershipUnknown,
+        ReconciliationRequired,
+        ReplayForbidden,
+        TakeoverRefused,
+    )
+    from cairnwork.pipeline import TaskRejected, check_task, run_bound_task
+    from cairnwork.recovery import recover
+    from cairnwork.runlock import RunLockBusy
+    from cairnwork.taskpaths import check_submitted_paths
+    from cairnwork.workers.agy import AgyWorker
+    from cairnwork.workers.agy_dispatch import Dispatch
+
+    return {
+        "attempt_gate": attempt_gate,
+        "Intake": Intake,
+        "IntakeRefused": IntakeRefused,
+        "task_from_payload": task_from_payload,
+        "DEFAULT_GH": DEFAULT_GH,
+        "TRUST_CHANGED": TRUST_CHANGED,
+        "GitHub": GitHub,
+        "JournalIntegrityViolation": JournalIntegrityViolation,
+        "NotarySchemaMismatch": NotarySchemaMismatch,
+        "refuse_unmigrated": refuse_unmigrated,
+        "DuplicateLogicalTask": DuplicateLogicalTask,
+        "KeyReusedWithDifferentRequest": KeyReusedWithDifferentRequest,
+        "OwnerMismatch": OwnerMismatch,
+        "OwnershipUnknown": OwnershipUnknown,
+        "ReconciliationRequired": ReconciliationRequired,
+        "ReplayForbidden": ReplayForbidden,
+        "TakeoverRefused": TakeoverRefused,
+        "TaskRejected": TaskRejected,
+        "check_task": check_task,
+        "run_bound_task": run_bound_task,
+        "recover": recover,
+        "RunLockBusy": RunLockBusy,
+        "check_submitted_paths": check_submitted_paths,
+        "AgyWorker": AgyWorker,
+        "Dispatch": Dispatch,
+    }
+
+
 __getattr__, _load = lazy_names.bind(
     globals(),
-    {
-        "attempt_gate": "cairnwork.attempt_gate",
-        "Intake": "cairnwork.intake",
-        "IntakeRefused": "cairnwork.intake",
-        "task_from_payload": "cairnwork.intake",
-        "DEFAULT_GH": "cairnwork.issue_runner",
-        "TRUST_CHANGED": "cairnwork.issue_runner",
-        "GitHub": "cairnwork.issue_runner",
-        "JournalIntegrityViolation": "cairnwork.journal",
-        "NotarySchemaMismatch": "cairnwork.notary",
-        "refuse_unmigrated": "cairnwork.notary_migrate",
-        "DuplicateLogicalTask": "cairnwork.ownership",
-        "KeyReusedWithDifferentRequest": "cairnwork.ownership",
-        "OwnerMismatch": "cairnwork.ownership",
-        "OwnershipUnknown": "cairnwork.ownership",
-        "ReconciliationRequired": "cairnwork.ownership",
-        "ReplayForbidden": "cairnwork.ownership",
-        "TakeoverRefused": "cairnwork.ownership",
-        "TaskRejected": "cairnwork.pipeline",
-        "check_task": "cairnwork.pipeline",
-        "run_bound_task": "cairnwork.pipeline",
-        "recover": "cairnwork.recovery",
-        "RunLockBusy": "cairnwork.runlock",
-        "check_submitted_paths": "cairnwork.taskpaths",
-        "AgyWorker": "cairnwork.workers.agy",
-        "Dispatch": "cairnwork.workers.agy_dispatch",
-    },
+    (
+        "attempt_gate",
+        "Intake",
+        "IntakeRefused",
+        "task_from_payload",
+        "DEFAULT_GH",
+        "TRUST_CHANGED",
+        "GitHub",
+        "JournalIntegrityViolation",
+        "NotarySchemaMismatch",
+        "refuse_unmigrated",
+        "DuplicateLogicalTask",
+        "KeyReusedWithDifferentRequest",
+        "OwnerMismatch",
+        "OwnershipUnknown",
+        "ReconciliationRequired",
+        "ReplayForbidden",
+        "TakeoverRefused",
+        "TaskRejected",
+        "check_task",
+        "run_bound_task",
+        "recover",
+        "RunLockBusy",
+        "check_submitted_paths",
+        "AgyWorker",
+        "Dispatch",
+    ),
+    _imports,
 )
 
 
