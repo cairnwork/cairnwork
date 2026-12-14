@@ -11,8 +11,8 @@ import pytest
 from cairnwork import blackbox, blackbox_entropy, protection, verify_cli
 from cairnwork.intake import Intake
 from cairnwork.pipeline import TaskRejected
-from experimental.protected_accept.corpus import ENTRIES, TASKS
-from experimental.protected_accept.corpus import declaration as corpus_declaration
+from tests.protected_accept_corpus import ENTRIES, TASKS
+from tests.protected_accept_corpus import declaration as corpus_declaration
 
 
 def _declaration(values: list[dict]):
