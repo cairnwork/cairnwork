@@ -1,8 +1,10 @@
 """route.py and verify_cli.py bind engine names on first use (src/cairnwork/lazy_names.py)."""
 
 import ast
+import json
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -13,11 +15,9 @@ from cairnwork import route, verify_cli
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "src" / "cairnwork"
-MODULES = {
-    "route": (route, "cairnwork.pipeline"),
-    "verify_cli": (verify_cli, "cairnwork.verify_candidate"),
-}
-# (test file, lazy name) pairs that patch a home module but never run route/verify_cli in-process.
+MODULES = {"route": route, "verify_cli": verify_cli}
+# (path under tests/, lazy name) pairs that patch a home module but never run route/verify_cli
+# in-process, so no first _load() can capture the patched object.
 ALLOWED = {
     ("test_pause_failures.py", "Dispatch"),  # pause flow only; route is never imported or called
     ("test_pause_failures_real.py", "Dispatch"),  # same: experimental.pause, no route call
@@ -25,6 +25,8 @@ ALLOWED = {
     ("test_issue_settle_ledger.py", "GitHub"),  # issue_runner API only, route never called
     ("test_notary_older_callers.py", "GitHub"),  # route runs in a subprocess here
     ("test_post_verified.py", "GitHub"),  # issue_runner API only, route never called
+    ("property/inv_recover_run.py", "check_task"),  # drives pipeline directly, no route
+    ("property/_inv2_sm_common.py", "check_task"),  # same: pipeline state machine, no route
 }
 
 
@@ -136,7 +138,7 @@ def test_no_module_level_read_of_a_lazy_name(name: str) -> None:
 
 
 _HELP = """
-import contextlib, io, sys
+import contextlib, io, json, sys
 {pre}
 from cairnwork import {mod}
 buf = io.StringIO()
@@ -145,17 +147,18 @@ with contextlib.redirect_stdout(buf):
         {mod}.main(["--help"])
     except SystemExit:
         pass
-print("engine" if "{engine}" in sys.modules else "lazy")
+print(json.dumps(sorted(m for m in {homes!r} if m in sys.modules)))
 print(buf.getvalue())
 """
 
 
 @pytest.mark.parametrize("name", MODULES)
 def test_help_imports_no_engine_and_prints_the_same_text(name: str) -> None:
-    engine = MODULES[name][1]
+    names, modules = _bind_maps(_tree(name))
+    homes = sorted(set(names.values()) | set(modules.values()))
 
     def run(pre: str) -> list[str]:
-        code = _HELP.format(pre=pre, mod=name, engine=engine)
+        code = _HELP.format(pre=pre, mod=name, homes=homes)
         done = subprocess.run(
             [sys.executable, "-I", "-c", code],
             capture_output=True, text=True, timeout=120, check=False, cwd=ROOT,
@@ -164,9 +167,9 @@ def test_help_imports_no_engine_and_prints_the_same_text(name: str) -> None:
         return done.stdout.split("\n", 1)
 
     lazy_run = run("")
-    eager_run = run("import cairnwork.pipeline, cairnwork.verify_candidate")
-    assert lazy_run[0] == "lazy"
-    assert eager_run[0] == "engine"
+    eager_run = run("import " + ", ".join(homes))
+    assert json.loads(lazy_run[0]) == []  # no home module of any bound name is imported
+    assert json.loads(eager_run[0]) == homes
     assert "usage:" in lazy_run[1]
     assert lazy_run[1] == eager_run[1]
 
@@ -205,11 +208,12 @@ def test_a_module_attribute_patch_wins_over_load(monkeypatch: pytest.MonkeyPatch
     assert route.check_task is fake
 
 
-def _lazy_homes() -> dict[str, str]:
-    homes: dict[str, str] = {}
+def _lazy_homes() -> dict[str, set[str]]:
+    homes: dict[str, set[str]] = {}
     for name in MODULES:
         names, modules = _bind_maps(_tree(name))
-        homes |= names | modules
+        for bound, home in (names | modules).items():
+            homes.setdefault(bound, set()).add(home)
     return homes
 
 
@@ -225,26 +229,41 @@ def _aliases(tree: ast.Module) -> dict[str, str]:
     return out
 
 
+def _patches(tree: ast.Module, aliases: dict[str, str]) -> Iterator[tuple[int, str, str, str]]:
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        fname = getattr(func, "attr", getattr(func, "id", ""))
+        first = node.args[0] if node.args else None
+        if (
+            fname in ("setattr", "patch")
+            and isinstance(first, ast.Constant)
+            and isinstance(first.value, str)
+            and "." in first.value
+        ):
+            mod, _, attr = first.value.rpartition(".")
+            yield node.lineno, mod, mod, attr
+        elif fname in ("setattr", "object") and len(node.args) >= 2:
+            name = node.args[1]
+            if isinstance(name, ast.Constant) and isinstance(name.value, str):
+                target = ast.unparse(node.args[0])
+                head, _, rest = target.partition(".")
+                resolved = ".".join(filter(None, [aliases.get(head, head), rest]))
+                yield node.lineno, target, resolved, name.value
+
+
 def test_no_test_patches_a_home_module_attribute_a_lazy_module_binds() -> None:
     homes = _lazy_homes()
     offenders: list[str] = []
-    for path in sorted((ROOT / "tests").glob("*.py")):
+    for path in sorted((ROOT / "tests").rglob("*.py")):
+        rel = path.relative_to(ROOT / "tests").as_posix()
         tree = ast.parse(path.read_text())
-        aliases = _aliases(tree)
-        for node in ast.walk(tree):
-            if not (isinstance(node, ast.Call) and len(node.args) >= 2):
-                continue
-            func = node.func
-            if getattr(func, "attr", getattr(func, "id", "")) != "setattr":
-                continue
-            attr = node.args[1]
-            if not (isinstance(attr, ast.Constant) and attr.value in homes):
-                continue
-            target = ast.unparse(node.args[0])
-            head, _, rest = target.partition(".")
-            resolved = ".".join(filter(None, [aliases.get(head, head), rest]))
-            home = homes[attr.value]
-            if home in (resolved, target) or home.rsplit(".", 1)[-1] == target.rsplit(".", 1)[-1]:
-                if (path.name, attr.value) not in ALLOWED:
-                    offenders.append(f"{path.name}:{node.lineno} setattr({target}, {attr.value!r})")
+        for lineno, target, resolved, attr in _patches(tree, _aliases(tree)):
+            hit = any(
+                h in (resolved, target) or h.rsplit(".", 1)[-1] == target.rsplit(".", 1)[-1]
+                for h in homes.get(attr, ())
+            )
+            if hit and (rel, attr) not in ALLOWED:
+                offenders.append(f"{rel}:{lineno} patch({target}, {attr!r})")
     assert offenders == []
