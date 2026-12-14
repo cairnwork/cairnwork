@@ -43,6 +43,7 @@ from cairnwork.deferred_tests import (
 )
 from cairnwork.node_ids import unmatched_note, without_case
 from cairnwork.p2p import P2PPlan, run_plan
+from cairnwork.preburn_source import source_problem
 from cairnwork.pytest_config import PytestConfigError, gate_import_paths, test_file_rule
 from cairnwork.reasons import explain, verdict_reason
 from cairnwork.runtime_source import recorded_refusal
@@ -63,12 +64,9 @@ def second_seed(seed: str) -> str:
 
 
 def tests_unused(task, *, claim: bool) -> None:
-    """A worker run's half of the single-use rule (deferred_store.consume). Before the worker:
-    the test commit is on no clone here and no run, verify or worker, has used it. Right before
-    the fetch (claim=True) this run registers it, so of two runs racing for one commit only one
-    gets it. The store is checked before the worker too, as verify does (#332/#337/#339): an
-    unimported commit or an unsafe store is refused while nothing is recorded yet. A TaskSpec
-    with no store (library use, no state directory) keeps the mirror check."""
+    """A worker run's half of the single-use rule (deferred_store.consume). Before the worker
+    (claim=False) the commit must be on no clone, unused and sourced (#2042). Right before the
+    fetch (claim=True) this run registers it, so of two racing runs only one gets it (#332/#337)."""
     if not task.test_commit:
         return
     if not claim:
@@ -77,6 +75,8 @@ def tests_unused(task, *, claim: bool) -> None:
         consume(task.test_store.used, task.test_commit, record=claim)
         if not claim:
             task.test_store.require_imported(task.test_commit)
+    if not claim and (problem := source_problem(task)):
+        raise TestCommitRejected(*problem)
 
 
 def _sealing_with_tests(task, ctx: VerifyContext, candidate: str) -> None:

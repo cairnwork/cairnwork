@@ -7,6 +7,7 @@ from cairnwork.import_path_tree import ImportPathError, require_plain_dirs
 from cairnwork.intake_request import IntakeRefused
 from cairnwork.issue_task import check_verify_import_paths
 from cairnwork.pipeline import TaskRejected, check_task
+from cairnwork.preburn_source import source_problem
 from cairnwork.workspace import Attempt, check_candidate_commit
 from cairnwork_protocol.ids import ID_RULE, core_ids
 
@@ -44,17 +45,11 @@ def check_before_clone(task, candidate, python):
 
 def require_test_source(task: Any) -> None:
     """Before the test commit is burned (#332, #2042): a strict store refuses a commit it does not
-    hold, and a commit that is neither imported nor fetchable from a verifier-owned origin can
-    only fail to arrive after the burn. That is a setup fault, not a verdict on the candidate:
-    refuse it now, while the commit is still unused (the caller has checked it is not local)."""
+    hold, and a commit with no source (preburn_source.py) can only fail to arrive after the burn.
+    That is a setup fault, not a verdict on the candidate: refuse it now, while the commit is still
+    unused (the caller has checked it is not local)."""
     store = task.test_store
     if store:
         store.require_imported(task.test_commit)
-    if task.origin_url or (store and store.has(task.test_commit)):
-        return
-    raise IntakeRefused(
-        "TEST_ORIGIN_NOT_CONFIGURED",
-        "no verifier-owned origin configured: set origin_url in the state config.json, or "
-        "import the tests first (cairnwork-verify import-tests); the repo's own remote is not "
-        "used. The test commit was not consumed: retry with the same one.",
-    )
+    if problem := source_problem(task):
+        raise IntakeRefused(*problem)

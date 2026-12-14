@@ -10,6 +10,7 @@ from conftest import git
 from test_deferred_tests import CHECK, REGRESSION, make_test_commit
 from verify_helpers import FIX, candidate, make_mirror, verify
 
+from cairnwork import gitprobe
 from cairnwork.intake_request import IntakeRefused
 from cairnwork.verify_candidate_checks import require_test_source
 
@@ -64,7 +65,8 @@ def _task(origin: Any, store: Any) -> Any:
     ("origin", "store"),
     [("https://example.invalid/r.git", None), ("/srv/r.git", _Store(False)), (None, _Store(True))],
 )
-def test_a_test_commit_with_a_source_is_let_through(origin, store):
+def test_a_test_commit_with_a_source_is_let_through(origin, store, monkeypatch):
+    monkeypatch.setattr(gitprobe, "origin_reachable", lambda *_: True)  # #2042: no network here
     require_test_source(_task(origin, store))  # origin configured, or the tests imported
     assert store is None or store.checked == [TC]  # the strict-store check still runs first
 
