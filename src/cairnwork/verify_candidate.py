@@ -268,7 +268,7 @@ def _judge(intake, task, source, specs, candidate, notary, result, ctx) -> dict 
     if task.test_commit:
         never_seen(source, task.test_commit)  # the object store the worker path checks
         _burn(intake, task.test_commit, record=False)
-        require_test_source(task)  # #332, #2042: before the commit is burned
+        require_test_source(task, verifier_interpreter(ctx))  # #332, #2042: before the burn
     with _scratch(intake, source, task.repo, task, candidate, result.attempt_id) as scratch:
         task, ctx = replace(task, repo=scratch), replace(ctx, repo=scratch)
         return _judge_in(intake, task, specs, candidate, notary, result, ctx, source=source)

@@ -1,5 +1,6 @@
 """Small pre-burn checks for the external candidate verification entry point."""
 
+import subprocess
 from typing import Any
 
 from cairnwork.deferred_tests import check_roots_on_base
@@ -43,7 +44,28 @@ def check_before_clone(task, candidate, python):
     check_candidate_commit(task.repo, no_clone, candidate, task.allowed_files, python=python)
 
 
-def require_test_source(task: Any) -> None:
+def require_test_runner(python: str) -> None:
+    """#2042: before the test commit is burned, the verifier's own Python must import pytest. A
+    missing runner is a setup fault; the base run that would report it comes only after the burn.
+    The probe runs -I, so it reads neither the base nor the candidate."""
+    try:  # noqa: S603 - the verifier's interpreter, as the base run would use
+        ok = (
+            subprocess.run(
+                [python, "-I", "-c", "import pytest"], capture_output=True, timeout=60, check=False
+            ).returncode
+            == 0
+        )
+    except (OSError, subprocess.SubprocessError):
+        ok = False
+    if not ok:
+        raise IntakeRefused(
+            "TEST_RUNNER_UNAVAILABLE",
+            "the verifier's Python cannot import pytest: install pytest in the verifier "
+            "environment. The test commit was not consumed: retry with the same one.",
+        )
+
+
+def require_test_source(task: Any, python: str | None = None) -> None:
     """Before the test commit is burned (#332, #2042): a strict store refuses a commit it does not
     hold, and a commit with no source (preburn_source.py) can only fail to arrive after the burn.
     That is a setup fault, not a verdict on the candidate: refuse it now, while the commit is still
@@ -53,3 +75,5 @@ def require_test_source(task: Any) -> None:
         store.require_imported(task.test_commit)
     if problem := source_problem(task):
         raise IntakeRefused(*problem)
+    if python is not None:  # the runner, also before the burn (#2042)
+        require_test_runner(python)

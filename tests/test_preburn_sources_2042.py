@@ -18,6 +18,7 @@ from cairnwork.deferred_store import DeferredStore
 pytestmark = pytest.mark.sandbox
 WORKER_FIX = {"src/calc.py": "def add(a, b):\n    return a + b\n"}
 TC = "a" * 40
+CRASH = "import nonexistent_xyz\ndef add(a, b):\n    return a + b + 1\n"  # base cannot import
 PINNED_DELETE_STATUS = "UNCOMPARABLE"  # the base verdict (measured on 445a7014)
 VERIFY_TESTS = (" ".join(CHECK[0][1]),)
 
@@ -116,21 +117,15 @@ def test_verify_with_an_unreachable_origin_is_refused_before_the_burn(project, s
     assert code == 0 and out["status"] == "VERIFIED", json.dumps(out)  # same commit still usable
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="#2042 (e) pending: a pre-burn base probe conflicts with "
-    "tests/test_verify_base_env.py::test_with_deferred_tests_the_base_runs_decide_"
-    "and_nothing_extra_is_probed, a pinned invariant; decision with the coordinator",
-)
-def test_verify_on_a_broken_base_python_is_uncomparable_before_the_burn(project, state, tmp_path):
+def test_verify_with_a_python_lacking_pytest_is_refused_before_the_burn(project, state, tmp_path):
     base, test_commit = make_test_commit(project, {"tests/test_regression.py": REGRESSION})
     cand = candidate(project, base, {"src/calc.py": FIX})
     venv = tmp_path / "venv"  # a venv with no pytest in it
     subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True)
     config = _verify_config(state, project, tmp_path, verifier_python=str(venv / "bin" / "python"))
     code, out = verify(state, project, base, cand, "--test-commit", test_commit, tests=VERIFY_TESTS)
-    assert out.get("status") == "UNCOMPARABLE", json.dumps(out)
-    assert out["tests_consumed"] is False, json.dumps(out)
+    assert code == 2 and out.get("error") == "TEST_RUNNER_UNAVAILABLE", json.dumps(out)
+    assert "status" not in out and out["tests_consumed"] is False, json.dumps(out)
     config["verifier_python"] = sys.executable  # a python that has pytest: the same commit runs
     (state / "config.json").write_text(json.dumps(config))
     code, out = verify(state, project, base, cand, "--test-commit", test_commit, tests=VERIFY_TESTS)
@@ -204,3 +199,19 @@ def test_a_commit_deleting_an_untargetable_base_file_is_judged_not_refused(
     code, out = verify(state, project, base, cand, "--test-commit", test_commit, tests=VERIFY_TESTS)
     assert "error" not in out and out["tests_consumed"] is True, json.dumps(out)
     assert out["status"] == PINNED_DELETE_STATUS, json.dumps(out)
+
+
+def test_verify_with_a_test_commit_and_a_base_crashing_at_import_is_verified(
+    worker_repo, state, tmp_path
+):
+    """A legitimate fix: the base cannot import calc, the deferred test fails there, and the
+    candidate fixes the import. Refusing it before the burn would be a regression (#2042). The
+    the deferred test imports calc inside the function, so the base collects it and it fails."""
+    base = commit_change(worker_repo, {"src/calc.py": CRASH})
+    lazy = "def test_regression():\n    from calc import add\n    assert add(1, 1) == 2\n"
+    base, test_commit = make_test_commit(worker_repo, {"tests/test_regression.py": lazy})
+    cand = candidate(worker_repo, base, {"src/calc.py": FIX})
+    _verify_config(state, worker_repo, tmp_path)
+    code, out = verify(state, worker_repo, base, cand, "--test-commit", test_commit,
+                       tests=VERIFY_TESTS)  # fmt: skip
+    assert code == 0 and out["status"] == "VERIFIED", json.dumps(out)
