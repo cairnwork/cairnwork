@@ -36,6 +36,7 @@ def both(repo):
     return TaskSpec(
         "k1", "card-k1", "fix add", "add", repo, git(repo, "rev-parse", "HEAD"),
         ("src/calc.py",), VERIFY, test_commit="a" * 40, blackbox=DECLARED,
+        origin_url=str(repo),
     )  # fmt: skip
 
 
