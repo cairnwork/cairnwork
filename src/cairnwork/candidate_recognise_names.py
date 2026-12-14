@@ -11,7 +11,7 @@ TEST_MODULES = frozenset(
     local_worker_allow_fakes local_worker_fakes namespace_site p2p_crash_driver p2p_side_stub
     pause_fakes pra1353_base_record pra1353_c10 pra1353_consume pra1353_derive pra1353_extra
     pra1353_gate pra1353_launch pra1353_probe pra1353_receipt pra1353_recipes pra1353_runner
-    pra1353_seal property run_root_scope second_observer_support shared_broker_report
+    pra1353_seal property run_root_scope shared_broker_report
     socket_inventory survivor_child test_1039_1353_attacks test_1039_1353_audit
     test_1039_1353_c10_control test_1039_1353_launch test_1039_1353_product_reach
     test_1039_1353_recipes test_1039_1353_reflection test_1039_1353_runner test_1039_1353_static
@@ -80,7 +80,7 @@ TEST_MODULES = frozenset(
     test_gitcmd_no_lazy_fetch_489 test_gitcmd_prompt_off_759 test_gitcmd_show_signature_1126
     test_gitcmd_transport_programs test_grant_read_fallback_1361 test_grant_read_nofollow_1361
     test_grant_read_symlink test_hidden_deferred_tests test_hypothesis_storage
-    test_import_origin_1065 test_import_path_normalizer test_import_path_shadow
+    test_import_path_normalizer test_import_path_shadow
     test_import_path_tree test_import_paths test_import_shadow test_ingress test_ingress_deadline
     test_ingress_limits test_init_change_pins_866 test_intake test_intake_1244
     test_intake_config_read_1576 test_intake_config_symlink_1381 test_intake_empty_verifiers
@@ -173,8 +173,7 @@ TEST_MODULES = frozenset(
     test_sandbox_backend test_sandbox_decision_1458 test_sandbox_ipc test_sandbox_ipc_account
     test_sealed_packages test_sealed_packages_scope test_seatbelt_env_802 test_seatbelt_profile
     test_seatbelt_pyc test_seatbelt_sem test_seatbelt_shasum test_seatbelt_user_record
-    test_second_observer_a test_second_observer_na test_second_observer_round1
-    test_second_observer_round4 test_second_observer_unknown test_seed_record_941
+    test_seed_record_941
     test_session_status test_setup_denied_record test_share_walk test_shared_broker_report
     test_skip_evidence test_skip_origins test_skipped_dependency_hint test_snapshot
     test_socket_paths_blind test_state_location test_stderr_tail_cost_1145 test_subtest_outcomes
