@@ -3,6 +3,7 @@ gap between the guard's look at the family and the kill is orphaned unseen, and 
 later kills it was refused as a stranger (CI flake of test_sigkill_during_p2p_*). The guard now
 stops the family before it looks. Real processes, but only ones this test starts."""
 
+import errno
 import os
 import signal
 import subprocess
@@ -165,3 +166,77 @@ def test_sigkill_of_a_live_child_stops_it_then_kills_it(monkeypatch):
     guard, sent = _recording_guard(monkeypatch, 987654)
     guard.kill(987654, signal.SIGKILL)
     assert sent == [(987654, signal.SIGSTOP), (987654, signal.SIGKILL)]
+
+
+ROOT = 987654
+
+
+def _growing_guard(monkeypatch, born, fail=None):
+    """A guard whose family keeps growing: look number ``k`` (k <= born) shows one more
+    descendant under ROOT, as if a forker kept spawning during the freeze. ``fail`` maps a pid
+    to the errno its SIGSTOP raises."""
+    sent, looks = [], []
+    fail = fail or {}
+
+    def real_kill(pid, sig):
+        sent.append((pid, sig))
+        if sig == signal.SIGSTOP and pid in fail:
+            raise OSError(fail[pid], os.strerror(fail[pid]))
+
+    def look(self):
+        looks.append(1)
+        table = {os.getpid(): (1, 1), ROOT: (os.getpid(), 1)}
+        for k in range(1, min(len(looks), born) + 1):
+            table[ROOT + k] = (ROOT + k - 1, 1)  # a chain: each born under the last
+        return table
+
+    guard = Guard(real_kill, os.killpg)
+    monkeypatch.setattr(Guard, "_live_started", lambda self: {ROOT})
+    monkeypatch.setattr(Guard, "_look", look)
+    return guard, sent
+
+
+@pytest.mark.parametrize("born", [1, 4, 5, 8, 20])
+def test_a_descendant_born_after_the_old_pass_limit_is_still_stopped(monkeypatch, born):
+    guard, sent = _growing_guard(monkeypatch, born)
+    guard.kill(ROOT, signal.SIGKILL)
+    stops = [p for p, s in sent if s == signal.SIGSTOP]
+    assert set(stops) >= {ROOT + k for k in range(0, born + 1)}
+    assert sent.index((ROOT, signal.SIGKILL)) > max(
+        i for i, (_p, s) in enumerate(sent) if s == signal.SIGSTOP
+    )
+    assert guard.freeze_gaps == []  # it converged: nothing left unfrozen
+
+
+def test_a_family_that_never_stops_growing_is_reported_not_silently_cut(monkeypatch):
+    guard, sent = _growing_guard(monkeypatch, born=10**6)
+    guard.kill(ROOT, signal.SIGKILL)  # bounded: it must return, kill and release
+    assert (ROOT, signal.SIGKILL) in sent
+    assert guard.freeze_gaps == [("passes", kill_guard.MAX_FREEZE_PASSES)]
+    stopped = {p for p, s in sent if s == signal.SIGSTOP}
+    assert {p for p, s in sent if s == signal.SIGCONT} == stopped - {ROOT}
+
+
+@pytest.mark.parametrize("err", [errno.EPERM, errno.ESRCH])
+def test_a_member_whose_sigstop_fails_is_recorded_and_the_kill_still_lands(monkeypatch, err):
+    guard, sent = _growing_guard(monkeypatch, born=2, fail={ROOT + 1: err})
+    guard.kill(ROOT, signal.SIGKILL)
+    assert ("sigstop", ROOT + 1, err) in guard.freeze_gaps
+    assert (ROOT, signal.SIGKILL) in sent
+    assert (ROOT + 2, signal.SIGSTOP) in sent  # the rest of the family was still stopped
+
+
+def test_a_stranger_is_still_refused_after_a_freeze(monkeypatch):
+    guard, sent = _growing_guard(monkeypatch, born=3)
+    real_look = Guard._look
+
+    def with_stranger(self):
+        table = real_look(self)
+        table[4242] = (1, 4242)  # a process of someone else, under launchd
+        return table
+
+    monkeypatch.setattr(Guard, "_look", with_stranger)
+    sent.clear()
+    with pytest.raises(kill_guard.KillGuardError):
+        guard.kill(4242, signal.SIGKILL)
+    assert (4242, signal.SIGKILL) not in sent
