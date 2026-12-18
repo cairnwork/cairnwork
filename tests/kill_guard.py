@@ -209,36 +209,36 @@ class Guard:
         led = {table[p][1] for p in own if p in table} | self._led_numbers(table)
         return pid in own or table[pid][1] in led - {os.getpgrp()}  # never our own group
 
-    def _freeze(self, pid: int) -> set[int]:
+    def _freeze(self, pid: int, stopped: set[int]) -> None:
         """Stop ``pid`` and what runs below it, so nothing forks between the look at the family
         and the kill: a child started in that gap is orphaned unseen and then refused as a
         stranger (a SIGKILLed test driver, its sweep). A stopped process still takes SIGKILL.
-        Returns the stopped descendants, which the caller sets running again."""
-        stopped: set[int] = set()
+        ``stopped`` is the caller's: it names everything stopped even if this is interrupted."""
         for _ in range(FREEZE_PASSES):
             try:
                 table = self._look()
             except KillGuardError:
-                break
+                return
             fresh = _below(table, pid) - stopped - {os.getpid()}
             if not fresh:
-                break
+                return
             for member in fresh:
+                stopped.add(member)  # before the signal: an interrupt in between still resumes it
                 with suppress(OSError):  # gone, or not ours to stop (sudo): the look still counts
                     self.real_kill(member, signal.SIGSTOP)
-            stopped |= fresh
-        return stopped - {pid}
 
     def kill(self, pid, sig):
-        frozen: set[int] = set()
-        if sig == signal.SIGKILL and isinstance(pid, int) and pid in self._live_started():
-            frozen = self._freeze(pid)
+        stopped: set[int] = set()
+        sent = False
         try:
+            if sig == signal.SIGKILL and isinstance(pid, int) and pid in self._live_started():
+                self._freeze(pid, stopped)
             if sig != 0 and (not isinstance(pid, int) or pid <= 1 or not self._mine(pid)):
                 raise KillGuardError(f"test signalled pid {pid!r} (signal {sig}): not its own")
+            sent = True  # from here the signal is delivered (or raises): pid is not resumed
             return self.real_kill(pid, sig)
         finally:
-            for member in frozen:
+            for member in stopped if not sent else stopped - {pid}:
                 with suppress(OSError):
                     self.real_kill(member, signal.SIGCONT)
 
