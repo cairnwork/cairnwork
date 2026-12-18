@@ -128,8 +128,17 @@ def test_the_words_are_those_ps_prints(raw, words):
 
 def _child(**extra: str) -> subprocess.Popen:
     env = {"PATH": "/usr/bin:/bin", **extra}
-    code = "import time; time.sleep(60)"
-    return subprocess.Popen([sys.executable, "-c", code], env=env, start_new_session=True)  # noqa: S603
+    # A framework-Python venv stub execs Python.app first: the pre-exec image already shows the
+    # marker, and the table and ps agree on it. The child says "up" only once Python code runs,
+    # that is, once the final image is in place.
+    code = "import sys, time; print('up', flush=True); sys.stdout.close(); time.sleep(60)"
+    child = subprocess.Popen(  # noqa: S603
+        [sys.executable, "-c", code], env=env, start_new_session=True, stdout=subprocess.PIPE
+    )
+    assert child.stdout is not None
+    assert child.stdout.readline() == b"up\n"
+    child.stdout.close()
+    return child
 
 
 def _ps_words(pid: int) -> set[str]:
@@ -158,8 +167,7 @@ def test_a_live_child_reads_as_ps_shows_it():
         marker = "CAIRNWORK_ATTEMPT=a1-darwin-ps"
 
         def settled() -> bool:
-            # A framework-Python venv stub re-execs Python.app after the marker is already
-            # visible, so wait until the table and ps both show the final image.
+            # _child returned after the final image is in place; wait for the table to show it.
             words = (darwin_ps.reread({child.pid}) or {}).get(child.pid) or ()
             return marker in words and set(words) == _ps_words(child.pid)
 
