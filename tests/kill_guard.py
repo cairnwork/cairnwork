@@ -23,7 +23,7 @@ import time
 from contextlib import suppress
 
 _PS = "/bin/ps"
-FREEZE_PASSES = 4  # looks taken while freezing a family that is about to be SIGKILLed
+MAX_FREEZE_PASSES = 64  # looks taken at most while freezing a family about to be SIGKILLed
 
 
 class KillGuardError(BaseException):  # noqa: N818 - BaseException: `except Exception` must not eat it
@@ -162,6 +162,9 @@ class Guard:
         # pid reused by a stranger has another start time and no longer matches)
         self.lineage: dict[int, int] = {}
         self._now: dict[int, int] = {}  # start times as of the last look
+        # what the last freeze could not guarantee: ("passes", n) when the family was still
+        # growing after n looks, ("sigstop", pid, errno) for a member that could not be stopped
+        self.freeze_gaps: list[tuple] = []
 
     def adopt(self, pid: int) -> None:
         """Remember a detached process of this test; only one that started after the test began
@@ -214,18 +217,22 @@ class Guard:
         and the kill: a child started in that gap is orphaned unseen and then refused as a
         stranger (a SIGKILLed test driver, its sweep). A stopped process still takes SIGKILL.
         ``stopped`` is the caller's: it names everything stopped even if this is interrupted."""
-        for _ in range(FREEZE_PASSES):
+        self.freeze_gaps = []
+        for _ in range(MAX_FREEZE_PASSES):
             try:
                 table = self._look()
             except KillGuardError:
                 return
             fresh = _below(table, pid) - stopped - {os.getpid()}
             if not fresh:
-                return
+                return  # a whole look found nobody new: the family is stopped
             for member in fresh:
                 stopped.add(member)  # before the signal: an interrupt in between still resumes it
-                with suppress(OSError):  # gone, or not ours to stop (sudo): the look still counts
+                try:
                     self.real_kill(member, signal.SIGSTOP)
+                except OSError as exc:  # gone (ESRCH) or not ours to stop (EPERM): say so
+                    self.freeze_gaps.append(("sigstop", member, exc.errno))
+        self.freeze_gaps.append(("passes", MAX_FREEZE_PASSES))  # still growing: not frozen
 
     def kill(self, pid, sig):
         stopped: set[int] = set()
