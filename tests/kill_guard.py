@@ -17,11 +17,13 @@ from __future__ import annotations
 
 import calendar
 import os
+import signal
 import subprocess
 import time
 from contextlib import suppress
 
 _PS = "/bin/ps"
+FREEZE_PASSES = 4  # looks taken while freezing a family that is about to be SIGKILLed
 
 
 class KillGuardError(BaseException):  # noqa: N818 - BaseException: `except Exception` must not eat it
@@ -127,6 +129,19 @@ def _descendants(table: dict[int, tuple[int, int]]) -> set[int]:
     return found
 
 
+def _below(table: dict[int, tuple[int, int]], root: int) -> set[int]:
+    """``root`` and everything under it in ``table``."""
+    found = {root}
+    grew = True
+    while grew:
+        grew = False
+        for pid, (ppid, _pgid) in table.items():
+            if ppid in found and pid not in found:
+                found.add(pid)
+                grew = True
+    return found
+
+
 ACTIVE: list = []  # the guard installed for the running test (conftest)
 
 
@@ -194,10 +209,38 @@ class Guard:
         led = {table[p][1] for p in own if p in table} | self._led_numbers(table)
         return pid in own or table[pid][1] in led - {os.getpgrp()}  # never our own group
 
+    def _freeze(self, pid: int) -> set[int]:
+        """Stop ``pid`` and what runs below it, so nothing forks between the look at the family
+        and the kill: a child started in that gap is orphaned unseen and then refused as a
+        stranger (a SIGKILLed test driver, its sweep). A stopped process still takes SIGKILL.
+        Returns the stopped descendants, which the caller sets running again."""
+        stopped: set[int] = set()
+        for _ in range(FREEZE_PASSES):
+            try:
+                table = self._look()
+            except KillGuardError:
+                break
+            fresh = _below(table, pid) - stopped - {os.getpid()}
+            if not fresh:
+                break
+            for member in fresh:
+                with suppress(OSError):  # gone, or not ours to stop (sudo): the look still counts
+                    self.real_kill(member, signal.SIGSTOP)
+            stopped |= fresh
+        return stopped - {pid}
+
     def kill(self, pid, sig):
-        if sig != 0 and (not isinstance(pid, int) or pid <= 1 or not self._mine(pid)):
-            raise KillGuardError(f"test signalled pid {pid!r} (signal {sig}): not its own")
-        return self.real_kill(pid, sig)
+        frozen: set[int] = set()
+        if sig == signal.SIGKILL and isinstance(pid, int) and pid in self._live_started():
+            frozen = self._freeze(pid)
+        try:
+            if sig != 0 and (not isinstance(pid, int) or pid <= 1 or not self._mine(pid)):
+                raise KillGuardError(f"test signalled pid {pid!r} (signal {sig}): not its own")
+            return self.real_kill(pid, sig)
+        finally:
+            for member in frozen:
+                with suppress(OSError):
+                    self.real_kill(member, signal.SIGCONT)
 
     def killpg(self, group, sig):
         if sig != 0:
