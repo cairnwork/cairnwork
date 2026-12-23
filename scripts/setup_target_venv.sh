@@ -10,10 +10,11 @@
 # /Users/Shared/cairnwork/venvs/<name>, plus pytest if the lock has none. Files are
 # owner-written and group-readable (umask 027), so the account can run but not change
 # them. Point the intake at it with config.json {"verifier_python": ".../bin/python"}.
-# Rebuild after the target's lock changes; a missing package makes verifiers fail.
+# Rebuild after the target's lock changes; a missing package makes verifiers fail. A rebuild
+# starts from an empty venv: do not run it while verifications are running.
 set -euo pipefail
 
-ROOT="/Users/Shared/cairnwork"
+ROOT="${CAIRNWORK_VERIFIER_ROOT:-/Users/Shared/cairnwork}"
 CLONE="${1:?usage: setup_target_venv.sh <repo clone> <name>}"
 NAME="${2:?usage: setup_target_venv.sh <repo clone> <name>}"
 PYVER="${3:-3.13}"
@@ -25,6 +26,10 @@ WANT=$(awk -F'"' '/^requires-python/ {print $2; exit}' "$CLONE/pyproject.toml")
 echo "target requires-python: ${WANT:-unknown}"
 
 umask 027
+# uv's default link mode keeps a file's mode (a hard link: its group too) from uv's cache, so what
+# the account could read depended on who had filled the cache. Copies into a fresh venv are this
+# script's own files, and the chmod below cannot reach the cache.
+export UV_LINK_MODE=copy
 mkdir -p "$ROOT/venvs"
 uv python install "$PYVER" --install-dir "$ROOT/python"
 PY=$(ls -d "$ROOT"/python/cpython-"$PYVER".*/bin/python"$PYVER" | tail -1)
@@ -33,7 +38,21 @@ REQS=$(mktemp -t cairnwork-reqs)
 trap 'rm -f "$REQS"' EXIT
 uv export --directory "$CLONE" --frozen --all-groups --all-extras --no-hashes \
     --no-emit-project --no-header --no-annotate --format requirements-txt > "$REQS"
-uv venv --allow-existing --python "$PY" "$VENV"
+uv venv --clear --python "$PY" "$VENV"
 uv pip install --python "$VENV/bin/python" -r "$REQS"
 "$VENV/bin/python" -c "import pytest" 2>/dev/null || uv pip install --python "$VENV/bin/python" pytest
+# A copy on macOS keeps the cache's group, and every copy keeps the cache's mode: set both.
+# (Not named GID: in zsh that sets the group of this process.)
+VGID=$(ls -ldn "$ROOT" | awk '{print $4}')
+chgrp -R "$VGID" "$VENV"
+chmod -R g+rX,g-w,o-rwx "$VENV"
+# Fail here rather than in the first verification: the import below runs as the owner.
+BAD=$(find "$ROOT/python" "$VENV" ! -type l \( ! -group "$VGID" -o ! -perm -040 -o -type d ! -perm -010 \))
+if [[ -n "$BAD" ]]; then
+    echo "error: the verifier account (group $VGID) cannot read these files (first 5):" >&2
+    LINES_=("${(@f)BAD}")
+    print -rl -- "${(@)LINES_[1,5]}" >&2
+    echo "Is $ROOT setgid and in that group? See scripts/setup_verifier_user*.sh." >&2
+    exit 1
+fi
 "$VENV/bin/python" -I -c "import pytest, sys; print(sys.executable, 'pytest', pytest.__version__)"
