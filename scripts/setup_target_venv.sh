@@ -34,7 +34,7 @@ mkdir -p "$ROOT/venvs"
 uv python install "$PYVER" --install-dir "$ROOT/python"
 PY=$(ls -d "$ROOT"/python/cpython-"$PYVER".*/bin/python"$PYVER" | tail -1)
 [[ -x "$PY" ]] || { echo "no Python $PYVER under $ROOT/python"; exit 1; }
-REQS=$(mktemp -t cairnwork-reqs)
+REQS=$(mktemp "${TMPDIR:-/tmp}/cairnwork-reqs.XXXXXX")
 trap 'rm -f "$REQS"' EXIT
 uv export --directory "$CLONE" --frozen --all-groups --all-extras --no-hashes \
     --no-emit-project --no-header --no-annotate --format requirements-txt > "$REQS"
@@ -44,10 +44,13 @@ uv pip install --python "$VENV/bin/python" -r "$REQS"
 # A copy on macOS keeps the cache's group, and every copy keeps the cache's mode: set both.
 # (Not named GID: in zsh that sets the group of this process.)
 VGID=$(ls -ldn "$ROOT" | awk '{print $4}')
-chgrp -R "$VGID" "$VENV"
-chmod -R g+rX,g-w,o-rwx "$VENV"
+# No recursive chmod: on Linux, chmod by a shell that has not picked up the group yet strips a
+# directory's setgid. Directories are already right from umask 027.
+find "$VENV" ! -type l ! -group "$VGID" -exec chgrp "$VGID" {} +
+find "$VENV" -type f -exec chmod g+rX,g-w,o-rwx {} +
 # Fail here rather than in the first verification: the import below runs as the owner.
-BAD=$(find "$ROOT/python" "$VENV" ! -type l \( ! -group "$VGID" -o ! -perm -040 -o -type d ! -perm -010 \))
+# __pycache__ is left out: Python falls back to the source when it cannot read the bytecode.
+BAD=$(find "$ROOT/python" "$VENV" -name __pycache__ -prune -o ! -type l \( ! -group "$VGID" -o ! -perm -040 -o -type d ! -perm -010 \) -print)
 if [[ -n "$BAD" ]]; then
     echo "error: the verifier account (group $VGID) cannot read these files (first 5):" >&2
     LINES_=("${(@f)BAD}")

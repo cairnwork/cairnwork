@@ -31,10 +31,13 @@ uv pip install --python "$ROOT/venv/bin/python" -c "$CONS" "pytest==$PYTEST"
 # A copy on macOS keeps the cache's group, and every copy keeps the cache's mode: set both.
 # (Not named GID: in zsh that sets the group of this process.)
 VGID=$(ls -ldn "$ROOT" | awk '{print $4}')
-chgrp -R "$VGID" "$ROOT/venv"
-chmod -R g+rX,g-w,o-rwx "$ROOT/venv"
+# No recursive chmod: on Linux, chmod by a shell that has not picked up the group yet strips a
+# directory's setgid. Directories are already right from umask 027.
+find "$ROOT/venv" ! -type l ! -group "$VGID" -exec chgrp "$VGID" {} +
+find "$ROOT/venv" -type f -exec chmod g+rX,g-w,o-rwx {} +
 # Fail here rather than in the first verification: the import below runs as the owner.
-BAD=$(find "$ROOT/python" "$ROOT/venv" ! -type l \( ! -group "$VGID" -o ! -perm -040 -o -type d ! -perm -010 \))
+# __pycache__ is left out: Python falls back to the source when it cannot read the bytecode.
+BAD=$(find "$ROOT/python" "$ROOT/venv" -name __pycache__ -prune -o ! -type l \( ! -group "$VGID" -o ! -perm -040 -o -type d ! -perm -010 \) -print)
 if [[ -n "$BAD" ]]; then
     echo "error: the verifier account (group $VGID) cannot read these files (first 5):" >&2
     LINES_=("${(@f)BAD}")

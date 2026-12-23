@@ -83,6 +83,12 @@ def test_a_file_the_account_cannot_read_fails_the_setup(tmp_path, root):
     script = ["zsh", str(SCRIPTS / "setup_verifier_python.sh")]
     assert run(script, env).returncode == 0
     broken = next((root / "python").rglob("os.py"))
+    # bytecode the owner wrote under a strict umask is not a reason to fail
+    private = broken.parent / "__pycache__" / "private.pyc"
+    private.parent.mkdir(exist_ok=True)
+    private.write_bytes(b"")
+    private.chmod(0o600)
+    assert run(script, env).returncode == 0
     broken.chmod(0o600)
     again = run(script, env)
     assert again.returncode == 1
