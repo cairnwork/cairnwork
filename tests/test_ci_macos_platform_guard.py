@@ -58,9 +58,9 @@ _FULL_SUITE = "${{ matrix.python-version == '3.11' || github.event_name != 'pull
 _MACOS = (
     f"github.event_name == 'pull_request' || github.event_name == 'schedule' || {_MAIN_DISPATCH}"
 )
-# Every job condition is pinned exactly: an extra "or" branch must turn the guard red. The report
-# job fires on 'failure' only: a run cancelled by a newer run is not a red run, a timeout is a
-# failure (accepted trade-off; a cancel with no replacement leaves no Issue).
+# Every job condition is pinned exactly: an extra "or" branch must turn the guard red. A report job
+# fires on any result but success and skipped: a timeout is 'cancelled' (#2125), a job no runner
+# picked up can be 'abandoned' (#2111). A run cancelled by a newer one reports too (accepted).
 EXPECTED_IF = {
     "test": _LINUX_TEST,
     "test-linux-sandbox": _PR_PUSH,
@@ -73,11 +73,13 @@ EXPECTED_IF = {
     "test-macos": "${{ always() && (" + _MACOS + ") }}",
     "macos-nightly-report": (
         "${{ always() && (github.event_name == 'schedule' || " + _MAIN_DISPATCH + ")"
-        " && needs.test-macos-shard.result == 'failure' }}"
+        " && needs.test-macos-shard.result != 'success'"
+        " && needs.test-macos-shard.result != 'skipped' }}"
     ),
     "linux-nightly-report": (
         "${{ always() && (github.event_name == 'schedule' || " + _MAIN_DISPATCH + ")"
-        " && needs.test.result == 'failure' }}"
+        " && needs.test.result != 'success'"
+        " && needs.test.result != 'skipped' }}"
     ),
 }
 REPORTS = {
@@ -348,8 +350,13 @@ def test_ci_yml_gives_the_subset_to_pull_requests_only_and_keeps_the_check_names
         ("  workflow_dispatch:\n", ""),
         ("  macos-nightly-report:", "  macos-nightly-report-off:"),
         (
-            "needs.test-macos-shard.result == 'failure'",
+            "needs.test-macos-shard.result != 'success'",
             "needs.test-macos-shard.result == 'success'",
+        ),
+        (
+            "needs.test-macos-shard.result != 'success' && "
+            "needs.test-macos-shard.result != 'skipped'",
+            "needs.test-macos-shard.result == 'failure'",
         ),
         ("      issues: write\n    steps:\n      - name: Open", "    steps:\n      - name: Open"),
         (
@@ -370,7 +377,10 @@ def test_ci_yml_gives_the_subset_to_pull_requests_only_and_keeps_the_check_names
             "      - if: env.FULL_SUITE == 'true'\n        run: uv run lint-imports",
             "      - run: uv run lint-imports",
         ),
-        ("&& needs.test.result == 'failure' }}", "&& needs.test.result != 'success' }}"),
+        (
+            "needs.test.result != 'success' && needs.test.result != 'skipped'",
+            "needs.test.result == 'failure'",
+        ),
         ("  linux-nightly-report:", "  linux-nightly-report-off:"),
         (
             "(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) }}\n"
