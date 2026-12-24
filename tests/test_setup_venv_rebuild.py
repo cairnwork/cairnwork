@@ -239,16 +239,16 @@ def test_a_signal_keeps_the_old_venv(kept, name, code):
 
 
 def stderr_gone(s: Setup, env: dict[str, str], how: str) -> int:
-    """Run with a stderr that is closed, or a pipe whose reader has left. uv's own output is
-    dropped so that it gets as far as with a working stderr."""
+    """With stderr closed or unread; uv's output is dropped so it gets as far as normally."""
     env = env | {"HUSH": "1"}
     if how == "closed":
         return run(["sh", "-c", 'exec "$@" 2>&-', "sh", *s.script], env).returncode
     reader, writer = os.pipe()
     os.close(reader)
     try:
-        quiet = {"stdout": subprocess.DEVNULL, "stderr": writer}
-        return subprocess.run(s.script, env=env, timeout=600, check=False, **quiet).returncode
+        return subprocess.run(
+            s.script, env=env, stdout=subprocess.DEVNULL, stderr=writer, timeout=600, check=False
+        ).returncode
     finally:
         os.close(writer)
 
@@ -315,8 +315,9 @@ def test_ctrl_c_on_a_piped_run_keeps_the_old_venv(kept, tmp_path):
 
 def test_a_second_signal_does_not_stop_the_restore(kept):
     env = kept.env | {"SIGNAL": "TERM", "SECOND": "TERM"}
-    own_group = {"start_new_session": True, "capture_output": True, "text": True}
-    again = subprocess.run(kept.script, env=env, timeout=600, check=False, **own_group)
+    again = subprocess.run(
+        kept.script, env=env, start_new_session=True, capture_output=True, text=True, check=False
+    )
     unchanged(kept)
     assert again.returncode == 143, again.stderr
 
