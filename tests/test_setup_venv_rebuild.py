@@ -98,7 +98,7 @@ def wheel(folder: Path, name: str, version: str, requires: str = "") -> None:
 @pytest.fixture(scope="module")
 def python_seed(tmp_path_factory) -> Path:
     """A managed Python 3.13: this host's, or (on a bare runner) one downloaded once."""
-    find = ["uv", "python", "find", "--managed-python", "--no-project", "3.13"]
+    find = ["uv", "python", "find", "--system", "--managed-python", "--no-project", "3.13"]
     found = subprocess.run(find, capture_output=True, text=True, check=False)
     if found.returncode == 0:
         return Path(found.stdout.strip()).resolve().parent.parent
