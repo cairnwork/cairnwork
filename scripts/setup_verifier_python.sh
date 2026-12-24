@@ -3,7 +3,8 @@
 #
 # The verifier account cannot read the owner's home, so it needs its own interpreter
 # and pytest under the shared root. Files are owner-written, group-readable (0750).
-# The venv is rebuilt from nothing each time: do not run this while verifications are running.
+# The venv is rebuilt from nothing each time: do not run this while verifications are running, or
+# twice at once. A rebuild that fails puts the old venv back (scripts/venv_swap.sh).
 # Run as the owner, without sudo: zsh scripts/setup_verifier_python.sh
 set -euo pipefail
 
@@ -12,6 +13,8 @@ ROOT="${CAIRNWORK_VERIFIER_ROOT:-/Users/Shared/cairnwork}"
 HERE="${0:A:h}"
 PYTEST=$(awk '/^name = "pytest"$/ {getline; gsub(/[^0-9.]/, ""); print; exit}' "$HERE/../uv.lock")
 [[ -n "$PYTEST" ]] || { echo "pytest version not found in uv.lock"; exit 1; }
+source "$HERE/venv_swap.sh"
+venv_recover "$ROOT/venv"
 
 umask 027
 # uv's default link mode keeps a file's mode (a hard link: its group too) from uv's cache, so what
@@ -23,10 +26,11 @@ PY=$(uv python find 3.13 --managed-python --no-project 2>/dev/null | grep "^$ROO
 [[ -n "$PY" ]] || PY=$(ls -d "$ROOT"/python/cpython-3.13*/bin/python3.13 | tail -1)
 # pytest's own dependencies follow uv.lock too, not whatever was released last.
 CONS=$(mktemp "${TMPDIR:-/tmp}/cairnwork-constraints.XXXXXX")
-trap 'rm -f "$CONS"' EXIT
+VENV_TMP="$CONS"
 uv export --directory "$HERE/.." --frozen --only-dev --no-hashes --no-emit-project \
     --no-header --no-annotate --format requirements-txt > "$CONS"
-uv venv --clear --python "$PY" "$ROOT/venv"
+venv_aside "$ROOT/venv"
+uv venv --python "$PY" "$ROOT/venv"
 uv pip install --python "$ROOT/venv/bin/python" -c "$CONS" "pytest==$PYTEST"
 # A copy on macOS keeps the cache's group, and every copy keeps the cache's mode: set both.
 # (Not named GID: in zsh that sets the group of this process.)
@@ -46,3 +50,4 @@ if [[ -n "$BAD" ]]; then
     exit 1
 fi
 "$ROOT/venv/bin/python" -c "import pytest, sys; print(sys.executable, 'pytest', pytest.__version__)"
+venv_keep

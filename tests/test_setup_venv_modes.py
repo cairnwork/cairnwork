@@ -24,6 +24,10 @@ SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 
 @pytest.fixture
 def root(tmp_path: Path) -> Path:
+    return setgid_root(tmp_path)
+
+
+def setgid_root(tmp_path: Path) -> Path:
     """A setgid root in a group that is not the one new files elsewhere get, as after setup."""
     spare = [g for g in os.getgroups() if g not in (os.getegid(), tmp_path.stat().st_gid)]
     assert spare, "needs a second group to tell the root's group from the cache's"
