@@ -7,10 +7,14 @@ account is never used; the mark is what puts these in the two pull-request jobs 
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import os
 import shutil
+import signal
 import subprocess
+import sys
+import time
 import tomllib
 import zipfile
 from dataclasses import dataclass, field
@@ -23,8 +27,12 @@ pytestmark = pytest.mark.verifier_account
 
 PACKAGES = tomllib.loads((SCRIPTS.parent / "uv.lock").read_text())["package"]
 LOCKED = {p["name"]: p["version"] for p in PACKAGES if p["name"] in ("pytest", "pluggy")}
-# uv, except that at `pip install` it can signal the script that called it
+# uv, except that it can fail one subcommand, hang at `pip install` (and say so in $HOLD), or
+# signal the script that called it
 SHIM = """#!/bin/sh
+[ -z "$HUSH" ] || exec 2>/dev/null
+[ "$1" != "$FAIL" ] || { [ -z "$HOLD" ] || : > "$HOLD"; exit 2; }
+if [ "$1 $2" = "pip install" ] && [ -n "$HOLD" ]; then : > "$HOLD"; exec sleep 5; fi
 "$REAL_UV" "$@" || exit $?
 if [ "$1 $2" = "pip install" ] && [ -n "$SIGNAL" ]; then kill -"$SIGNAL" "$PPID"; fi
 """
@@ -38,6 +46,34 @@ class Setup:
     venv: Path
     env: dict[str, str]
     before: dict = field(default_factory=dict)  # the built venv, in the shared setups
+
+
+# rm, except that removing the venv itself (the restore) can fail or signal the script
+RM_SHIM = """#!/bin/sh
+for last; do :; done
+case "$last" in */venv|*/venvs/t)
+    [ "$SECOND" != FAIL ] || exit 1
+    [ -z "$SECOND" ] || kill -"$SECOND" 0;;  # the whole process group, as Ctrl-C does
+esac
+exec /bin/rm "$@"
+"""
+# run the script on a terminal of its own and close that terminal once uv hangs
+TERMINAL = """import os, pty, sys, time
+hold, *script = sys.argv[1:]
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(script[0], script)
+os.set_blocking(fd, False)
+end = time.monotonic() + 120
+while not os.path.exists(hold) and time.monotonic() < end:
+    try:
+        os.read(fd, 4096)
+    except OSError:
+        pass
+    time.sleep(0.01)
+os.close(fd)
+print(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+"""
 
 
 def wheel(folder: Path, name: str, version: str, requires: str = "") -> None:
@@ -79,13 +115,18 @@ def prepare(kind: str, tmp: Path, seed: Path) -> Setup:
     shim.mkdir()
     wheel(wheels, "pytest", LOCKED["pytest"], "Requires-Dist: pluggy\n")
     wheel(wheels, "pluggy", LOCKED["pluggy"])
-    (shim / "uv").write_text(SHIM)
-    (shim / "uv").chmod(0o755)
+    for name, text in (("uv", SHIM), ("rm", RM_SHIM)):
+        (shim / name).write_text(text)
+        (shim / name).chmod(0o755)
     env = {k: v for k, v in os.environ.items() if not k.startswith("UV_")}
     env |= {
         "PATH": f"{shim}:{env['PATH']}",
         "REAL_UV": shutil.which("uv") or "uv",
         "SIGNAL": "",
+        "FAIL": "",
+        "HUSH": "",
+        "HOLD": "",
+        "SECOND": "",
         "UV_CACHE_DIR": str(tmp / "cache"),
         "UV_LINK_MODE": "hardlink",  # the scripts must override it
         "UV_OFFLINE": "1",
@@ -163,6 +204,8 @@ def test_a_failed_install_keeps_the_old_venv(kept):
     unchanged(kept)
     assert again.returncode != 0
     assert "did not finish" in again.stderr and "restored the previous" in again.stderr
+    assert run(kept.script, kept.env | {"FAIL": "pip"}).returncode == 2  # uv's own code
+    unchanged(kept)
 
 
 @pytest.mark.parametrize("broken", ["unreadable", "group", "directory"])
@@ -193,6 +236,130 @@ def test_a_signal_keeps_the_old_venv(kept, name, code):
     again = run(kept.script, kept.env | {"SIGNAL": name})
     unchanged(kept)
     assert again.returncode == code, again.stderr
+
+
+def stderr_gone(s: Setup, env: dict[str, str], how: str) -> int:
+    """Run with a stderr that is closed, or a pipe whose reader has left. uv's own output is
+    dropped so that it gets as far as with a working stderr."""
+    env = env | {"HUSH": "1"}
+    if how == "closed":
+        return run(["sh", "-c", 'exec "$@" 2>&-', "sh", *s.script], env).returncode
+    reader, writer = os.pipe()
+    os.close(reader)
+    try:
+        quiet = {"stdout": subprocess.DEVNULL, "stderr": writer}
+        return subprocess.run(s.script, env=env, timeout=600, check=False, **quiet).returncode
+    finally:
+        os.close(writer)
+
+
+@pytest.mark.parametrize("how", ["closed", "pipe"])
+def test_a_failed_install_with_stderr_gone_keeps_the_old_venv(kept, how):
+    code = stderr_gone(kept, offline_and_empty(kept), how)
+    unchanged(kept)
+    assert code != 0
+
+
+def test_a_failed_check_with_stderr_gone_keeps_the_old_venv(kept):
+    victim = next((kept.root / "python").rglob("os.py"))
+    mode = victim.stat().st_mode & 0o7777
+    try:
+        victim.chmod(0o600)
+        code = stderr_gone(kept, kept.env, "pipe")
+    finally:
+        victim.chmod(mode)
+    unchanged(kept)
+    assert code != 0
+
+
+def wait_for(happened) -> None:
+    end = time.monotonic() + 120
+    while not happened():
+        assert time.monotonic() < end, "it never happened"
+        time.sleep(0.01)
+
+
+def test_closing_the_terminal_during_install_keeps_the_old_venv(kept, tmp_path):
+    hold = tmp_path / "hold"
+    terminal = [sys.executable, "-c", TERMINAL, str(hold), *kept.script]
+    done = run(terminal, kept.env | {"HOLD": str(hold)})
+    unchanged(kept)
+    assert done.stdout.strip() == "129", done.stderr
+
+
+def test_ctrl_c_on_a_piped_run_keeps_the_old_venv(kept, tmp_path):
+    hold = tmp_path / "hold"
+    reader, writer = os.pipe()
+    cat = subprocess.Popen(["cat"], stdin=reader, stdout=subprocess.DEVNULL)
+    script = subprocess.Popen(
+        kept.script,
+        env=kept.env | {"HOLD": str(hold)},
+        stdout=writer,
+        stderr=writer,
+        start_new_session=True,
+    )
+    os.close(reader)
+    os.close(writer)
+    try:
+        wait_for(hold.exists)  # uv is running
+        cat.send_signal(signal.SIGINT)  # Ctrl-C reaches `| cat` too; let it be gone first
+        cat.wait(timeout=60)
+        os.killpg(script.pid, signal.SIGINT)
+        code = script.wait(timeout=120)
+    finally:
+        cat.kill()
+        script.kill()
+    unchanged(kept)
+    assert code != 0
+
+
+def test_a_second_signal_does_not_stop_the_restore(kept):
+    env = kept.env | {"SIGNAL": "TERM", "SECOND": "TERM"}
+    own_group = {"start_new_session": True, "capture_output": True, "text": True}
+    again = subprocess.run(kept.script, env=env, timeout=600, check=False, **own_group)
+    unchanged(kept)
+    assert again.returncode == 143, again.stderr
+
+
+def test_the_restore_does_not_wait_for_a_stderr_nobody_reads(kept, tmp_path):
+    reader, writer = os.pipe()
+    os.set_blocking(writer, False)
+    with contextlib.suppress(BlockingIOError):
+        while True:
+            os.write(writer, b"x")
+    os.set_blocking(writer, True)
+    hold = tmp_path / "hold"
+    env = kept.env | {"HUSH": "1", "FAIL": "pip", "HOLD": str(hold)}
+    script = subprocess.Popen(kept.script, env=env, stdout=subprocess.DEVNULL, stderr=writer)
+    os.close(writer)
+    try:
+        old = kept.venv.parent / f".{kept.venv.name}.old"
+        wait_for(hold.exists)  # the old venv is aside by now
+        wait_for(lambda: (kept.venv / "old-marker").exists() and not old.exists())
+    finally:
+        while os.read(reader, 65536):  # let it print and end
+            pass
+        os.close(reader)
+        script.wait(timeout=120)
+    unchanged(kept)
+
+
+def test_a_restore_that_fails_says_where_the_old_venv_is(kept):
+    again = run(kept.script, kept.env | {"FAIL": "pip", "SECOND": "FAIL"})
+    old = kept.venv.parent / f".{kept.venv.name}.old"
+    assert again.returncode == 2, again.stderr
+    assert f"the previous venv is in {old}" in again.stderr
+    assert run(kept.script, kept.env | {"FAIL": "python"}).returncode != 0  # recovers first
+    unchanged(kept)
+
+
+def test_variables_from_the_environment_are_not_removed(fresh):
+    folder, file = fresh.tmp / "keep-dir", fresh.tmp / "keep-file"
+    folder.mkdir()
+    file.write_text("keep")
+    inherited = {"VENV_AT": str(folder), "VENV_HAD": "0", "VENV_TMP": str(file)}
+    assert run(fresh.script, fresh.env | inherited | {"FAIL": "python"}).returncode == 2
+    assert folder.is_dir() and file.exists()
 
 
 def test_the_next_run_recovers_from_sigkill(kept):

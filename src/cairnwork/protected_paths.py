@@ -59,6 +59,7 @@ PROTECTED_PATHS = (
     "scripts/setup_verifier_user.sh",  # run with privilege by CI and the host setup
     "scripts/setup_verifier_python.sh",
     "scripts/setup_target_venv.sh",
+    "scripts/venv_swap.sh",  # sourced by the two setup scripts
     "src/cairnwork*",  # every src/cairnwork package, present or future (prefix match, casefolded)
 )
 PROTECTED_NAMES = (
