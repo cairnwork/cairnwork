@@ -11,7 +11,8 @@
 # owner-written and group-readable (umask 027), so the account can run but not change
 # them. Point the intake at it with config.json {"verifier_python": ".../bin/python"}.
 # Rebuild after the target's lock changes; a missing package makes verifiers fail. A rebuild
-# starts from an empty venv: do not run it while verifications are running.
+# starts from an empty venv: do not run it while verifications are running, or twice at once. A
+# rebuild that fails puts the old venv back (scripts/venv_swap.sh).
 set -euo pipefail
 
 ROOT="${CAIRNWORK_VERIFIER_ROOT:-/Users/Shared/cairnwork}"
@@ -24,6 +25,8 @@ PYVER="${3:-3.13}"
 VENV="$ROOT/venvs/$NAME"
 WANT=$(awk -F'"' '/^requires-python/ {print $2; exit}' "$CLONE/pyproject.toml")
 echo "target requires-python: ${WANT:-unknown}"
+source "${0:A:h}/venv_swap.sh"
+venv_recover "$VENV"
 
 umask 027
 # uv's default link mode keeps a file's mode (a hard link: its group too) from uv's cache, so what
@@ -35,10 +38,11 @@ uv python install "$PYVER" --install-dir "$ROOT/python"
 PY=$(ls -d "$ROOT"/python/cpython-"$PYVER".*/bin/python"$PYVER" | tail -1)
 [[ -x "$PY" ]] || { echo "no Python $PYVER under $ROOT/python"; exit 1; }
 REQS=$(mktemp "${TMPDIR:-/tmp}/cairnwork-reqs.XXXXXX")
-trap 'rm -f "$REQS"' EXIT
+VENV_TMP="$REQS"
 uv export --directory "$CLONE" --frozen --all-groups --all-extras --no-hashes \
     --no-emit-project --no-header --no-annotate --format requirements-txt > "$REQS"
-uv venv --clear --python "$PY" "$VENV"
+venv_aside "$VENV"
+uv venv --python "$PY" "$VENV"
 uv pip install --python "$VENV/bin/python" -r "$REQS"
 "$VENV/bin/python" -c "import pytest" 2>/dev/null || uv pip install --python "$VENV/bin/python" pytest
 # A copy on macOS keeps the cache's group, and every copy keeps the cache's mode: set both.
@@ -59,3 +63,4 @@ if [[ -n "$BAD" ]]; then
     exit 1
 fi
 "$VENV/bin/python" -I -c "import pytest, sys; print(sys.executable, 'pytest', pytest.__version__)"
+venv_keep
