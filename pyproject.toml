@@ -43,7 +43,7 @@ packages = [
 
 [tool.pytest.ini_options]
 # Issue #406 measurement only (trial branch, never merged).
-addopts = "-n 4 --dist loadgroup -rfEsxXp --no-fold-skipped"
+addopts = "-rfEsxXp --no-fold-skipped"
 testpaths = ["tests"]
 pythonpath = ["src", "."]
 markers = [
