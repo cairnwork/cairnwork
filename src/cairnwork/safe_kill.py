@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import os
 import signal
+import sys
 import time
+from pathlib import Path
 
 END_SECONDS, END_WAIT = 5.0, 0.002  # how long ``end_group`` tries, and its pause
 
@@ -35,13 +37,16 @@ def end_group(pgid: int) -> bool:
     One ``killpg`` can miss a member that is being forked (macOS), so its success does not mean
     the group ended. Call this once the leader is reaped: any member left keeps the id in use, and
     a reaped, empty group is ``ProcessLookupError`` at once. ``PermissionError`` is a member that
-    is exiting or is not ours: asked again, and not known gone if it stays."""
+    is exiting or is not ours: asked again, and not known gone if it stays. On Linux dead members
+    that nobody reaps (a container whose first process does not) are gone too."""
     if not group_ok(pgid):
         return False
     deadline = time.monotonic() + END_SECONDS
     while True:
         try:
             os.killpg(pgid, signal.SIGKILL)
+            if sys.platform.startswith("linux") and _only_dead(pgid):
+                return True
         except ProcessLookupError:
             return True
         except PermissionError:
@@ -49,3 +54,16 @@ def end_group(pgid: int) -> bool:
         if time.monotonic() >= deadline:
             return False
         time.sleep(END_WAIT)
+
+
+def _only_dead(pgid: int) -> bool:
+    """Linux: the group has members in /proc and each one is dead, only not reaped yet."""
+    states = []
+    for stat in Path("/proc").glob("[0-9]*/stat"):
+        try:
+            state, _parent, group = stat.read_text(errors="replace").rpartition(")")[2].split()[:3]
+        except (OSError, ValueError):  # exited while we looked
+            continue
+        if int(group) == pgid:
+            states.append(state)
+    return bool(states) and set(states) <= {"Z", "X"}

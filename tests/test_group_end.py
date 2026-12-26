@@ -3,8 +3,10 @@ group is known empty. The missed signal is simulated: the first one reaches the 
 
 from __future__ import annotations
 
+import ctypes
 import os
 import signal
+import subprocess
 import sys
 import time
 
@@ -153,3 +155,42 @@ def test_end_group_never_signals_a_group_that_is_not_a_childs(monkeypatch, group
     monkeypatch.setattr(safe_kill.os, "killpg", lambda *a: sent.append(a))
     assert safe_kill.end_group(os.getpgrp() if group == "own" else group) is False
     assert sent == []
+
+
+@pytest.fixture
+def unreaped_group():
+    """A group whose leader is reaped and whose one other member is ours to reap, as orphans are
+    for the first process of a container."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    assert libc.prctl(36, 1, 0, 0, 0) == 0  # PR_SET_CHILD_SUBREAPER
+    code = (
+        "import subprocess, sys; p = subprocess.Popen([sys.executable, '-S', '-c',"
+        " 'import time; time.sleep(60)'], stdout=subprocess.DEVNULL); print(p.pid)"
+    )
+    leader = subprocess.Popen(
+        [sys.executable, "-S", "-c", code], stdout=subprocess.PIPE, start_new_session=True
+    )
+    member = int(leader.communicate()[0])
+    try:
+        yield leader.pid, member
+    finally:
+        libc.prctl(36, 0, 0, 0, 0)
+        os.kill(member, signal.SIGKILL)
+        os.waitpid(member, 0)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="/proc and prctl are Linux")
+def test_a_group_with_only_dead_unreaped_members_is_gone(unreaped_group):
+    group, _member = unreaped_group
+    started = time.monotonic()
+    assert safe_kill.end_group(group) is True
+    assert time.monotonic() - started < safe_kill.END_SECONDS
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="/proc and prctl are Linux")
+def test_a_group_with_a_live_member_is_not_gone(unreaped_group, monkeypatch):
+    group, member = unreaped_group
+    monkeypatch.setattr(safe_kill, "END_SECONDS", 0.2)
+    monkeypatch.setattr(safe_kill.os, "killpg", lambda *_a: None)  # the signal never arrives
+    assert safe_kill.end_group(group) is False
+    os.kill(member, 0)
