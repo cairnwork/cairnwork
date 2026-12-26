@@ -16,12 +16,11 @@ from unittest.mock import patch
 
 import pytest
 from conftest import commit_change, git
-from hypothesis import given, settings
+from hypothesis import Phase, given, settings
 from hypothesis import strategies as st
 
-from cairnwork import verify_candidate, verify_cli, workspace
+from cairnwork import verify_cli, workspace
 from cairnwork.gitcmd import GitCommandError
-from cairnwork.p2p_probe_log import mask_secrets
 
 _HIDDEN = st.sampled_from(["\u200b", "\u202e", "\x1b", "\x07"])
 _WORD = st.from_regex(r"\A[a-z]{1,8}\Z")
@@ -35,6 +34,8 @@ _SECRET = st.from_regex(r"\AZq[0-9]{8}\Z")
     _SECRET,
 )
 def test_a_secret_behind_a_look_alike_key_is_masked(name: str, equals: str, secret: str) -> None:
+    from cairnwork.p2p_probe_log import mask_secrets  # absent in older source trees
+
     masked = mask_secrets(f"{name}{equals}{secret}\n")
     assert secret not in masked, masked
 
@@ -54,6 +55,8 @@ def test_task_and_test_commit_refusals_escape_hidden_characters(hidden: str, wor
 @settings(max_examples=10, deadline=None)
 @given(_HIDDEN, _WORD)
 def test_an_unreadable_candidate_refusal_escapes_the_repo_path(hidden: str, word: str) -> None:
+    from cairnwork import verify_candidate  # absent in older source trees
+
     repo = Path(f"/nonexistent-{word}{hidden}")
     with pytest.raises(workspace.WorkspaceError) as raised:
         verify_candidate._check_parent(repo, "a" * 40, "b" * 40)
@@ -95,7 +98,8 @@ def _refusal(files: dict[str, str], allowed: str) -> dict[str, Any]:
     return json.loads(out.getvalue().strip().splitlines()[-1])
 
 
-@settings(max_examples=4, deadline=None)
+# no shrinking: each example is a whole verify run
+@settings(max_examples=4, deadline=None, phases=[Phase.generate])
 @given(_HIDDEN, _WORD)
 def test_an_out_of_scope_path_is_escaped_in_the_refusal(hidden: str, word: str) -> None:
     out = _refusal({f"src/{word}{hidden}.py": "x = 1\n"}, "src/allowed.py")
