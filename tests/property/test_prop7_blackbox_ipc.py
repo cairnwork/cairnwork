@@ -8,8 +8,6 @@ import secrets
 
 import pytest
 from conftest import commit_change, git
-from hypothesis import HealthCheck, given, settings
-from hypothesis import strategies as st
 from verify_helpers import base_of, candidate, declaration, verify
 
 _CANDIDATE = """\
@@ -29,10 +27,7 @@ def add(a, b):
 
 
 @pytest.mark.sandbox
-@settings(
-    max_examples=2, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture]
-)
-@given(st.sampled_from(["/mp-cw{t}", "/cw{t}"]))
+@pytest.mark.parametrize("shape", ["/mp-cw{t}", "/cw{t}"], ids=["mp", "plain"])
 def test_a_leftover_semaphore_does_not_reach_the_blackbox(tmp_path_factory, shape: str) -> None:
     mp = __import__("_multiprocessing")
     top = tmp_path_factory.mktemp("ipc")

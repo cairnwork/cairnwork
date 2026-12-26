@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 from hypothesis import Phase, given, settings
 from hypothesis import strategies as st
 
@@ -22,51 +23,53 @@ def _rules(path: str, rows: list[str], data: bytes | None = None, start: int = 1
     return {f.rule for f in scan_added_lines(path, lines, **extra)}
 
 
-@settings(max_examples=10, deadline=None)
-@given(st.integers(65, 140), st.sampled_from(["sys", "os", "gc", "pytest"]))
+@pytest.mark.parametrize("module", ["sys", "os", "gc", "pytest"])
+@settings(max_examples=4, deadline=None)
+@given(count=st.integers(65, 140))
 def test_a_file_binding_too_many_aliases_is_refused(count: int, module: str) -> None:
     rows = [f"import {module} as a{i}" for i in range(count)]
     assert "scan_budget" in _rules("lib.py", rows)
 
 
 # no shrinking: one pass over this many rows takes minutes on an unbounded scan
-@settings(max_examples=2, deadline=None, phases=[Phase.generate])
-@given(st.integers(270_000, 320_000), st.sampled_from([b"\n", b"\r\n"]))
+@pytest.mark.parametrize("end", [b"\n", b"\r\n"], ids=["lf", "crlf"])
+@settings(max_examples=1, deadline=None, phases=[Phase.generate])
+@given(rows=st.integers(270_000, 320_000))
 def test_a_file_of_many_empty_rows_is_refused(rows: int, end: bytes) -> None:
     data = end * rows + b"x = 1" + end
     assert "scan_budget" in _rules("lib.py", ["x = 1"], data, start=rows + 1)
 
 
-@settings(max_examples=20, deadline=None)
-@given(
-    st.sampled_from(
-        ["Collector", "Class", "Module", "Package", "File", "Dir", "Directory", "DoctestItem",
-         "FixtureDef", "TerminalReporter"]
-    ),
-    st.sampled_from(["pytest.{c}.hook = f", "del pytest.{c}.hook", "setattr(pytest.{c}, 'h', f)"]),
+@pytest.mark.parametrize(
+    "shape", ["pytest.{c}.hook = f", "del pytest.{c}.hook", "setattr(pytest.{c}, 'h', f)"]
+)
+@pytest.mark.parametrize(
+    "cls",
+    ["Collector", "Class", "Module", "Package", "File", "Dir", "Directory", "DoctestItem",
+     "FixtureDef", "TerminalReporter"],
 )  # fmt: skip
 def test_patching_a_collector_or_fixture_class_is_refused(cls: str, shape: str) -> None:
     assert "pytest_public_patch" in _rules("lib.py", [shape.format(c=cls)])
 
 
-@settings(max_examples=20, deadline=None)
-@given(_NAME, st.sampled_from(["", "    ", "\t"]))
+@pytest.mark.parametrize("indent", ["", "    ", "\t"], ids=["none", "spaces", "tab"])
+@settings(max_examples=8, deadline=None)
+@given(name=_NAME)
 def test_a_comment_line_is_not_refused(name: str, indent: str) -> None:
     assert _rules("tests/test_x.py", [f"{indent}# {name}: never call os._exit(0) here"]) == set()
 
 
-@settings(max_examples=20, deadline=None)
-@given(
-    _NAME,
-    st.sampled_from(
-        [
-            'sys.modules["{n}"] = MagicMock()',
-            "del sys.modules['{n}']",
-            'sys.modules.pop("{n}", None)',
-            "sys.modules[__name__] = {n}",
-        ]
-    ),
+@pytest.mark.parametrize(
+    "shape",
+    [
+        'sys.modules["{n}"] = MagicMock()',
+        "del sys.modules['{n}']",
+        'sys.modules.pop("{n}", None)',
+        "sys.modules[__name__] = {n}",
+    ],
 )
+@settings(max_examples=5, deadline=None)
+@given(name=_NAME)
 def test_a_literal_stub_of_an_unrelated_module_is_not_refused(name: str, shape: str) -> None:
     assert _rules("tests/test_x.py", [shape.format(n=name)]) == set()
 

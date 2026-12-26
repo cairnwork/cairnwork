@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+import pytest
 from conftest import commit_change, git
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -68,8 +69,7 @@ _EVENTS = (
 )
 
 
-@settings(max_examples=3, deadline=None)
-@given(st.sampled_from(_EVENTS))
+@pytest.mark.parametrize("event", _EVENTS, ids=["appears", "unlinked", "replaced"])
 def test_a_mask_that_changed_during_the_run_is_not_counted(event: str) -> None:
     with tempfile.TemporaryDirectory(prefix="prop7-") as made:
         out = _verify(Path(made).resolve(), event)

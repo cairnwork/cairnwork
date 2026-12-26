@@ -23,8 +23,9 @@ _MAKE = {
 
 
 @pytest.mark.sandbox
-@settings(max_examples=6, deadline=None)
-@given(st.sampled_from(sorted(_MAKE)), st.integers(1, 4))
+@pytest.mark.parametrize("kind", sorted(_MAKE))
+@settings(max_examples=2, deadline=None)
+@given(size=st.integers(1, 4))
 def test_a_target_can_create_multiprocessing_primitives(kind: str, size: int) -> None:
     backend = cairnwork_sandbox.select()
     if backend is None:

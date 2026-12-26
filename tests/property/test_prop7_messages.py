@@ -22,17 +22,17 @@ from hypothesis import strategies as st
 from cairnwork import verify_cli, workspace
 from cairnwork.gitcmd import GitCommandError
 
-_HIDDEN = st.sampled_from(["\u200b", "\u202e", "\x1b", "\x07"])
+_HIDDEN = ["\u200b", "\u202e", "\x1b", "\x07"]
 _WORD = st.from_regex(r"\A[a-z]{1,8}\Z")
 _SECRET = st.from_regex(r"\AZq[0-9]{8}\Z")
 
 
-@settings(max_examples=30, deadline=None)
-@given(
-    st.sampled_from(["token", "password", "GITHUB\ufe4dTOKEN", "DB\ufe33PASSWORD"]),
-    st.sampled_from(["\u207c", "\u208c", "\ufe66", "\uff1d"]),
-    _SECRET,
+@pytest.mark.parametrize(
+    "name", ["token", "password", "GITHUB\ufe4dTOKEN", "DB\ufe33PASSWORD"], ids=ascii
 )
+@pytest.mark.parametrize("equals", ["\u207c", "\u208c", "\ufe66", "\uff1d"], ids=ascii)
+@settings(max_examples=2, deadline=None)
+@given(secret=_SECRET)
 def test_a_secret_behind_a_look_alike_key_is_masked(name: str, equals: str, secret: str) -> None:
     from cairnwork.p2p_probe_log import mask_secrets  # absent in older source trees
 
@@ -40,8 +40,9 @@ def test_a_secret_behind_a_look_alike_key_is_masked(name: str, equals: str, secr
     assert secret not in masked, masked
 
 
-@settings(max_examples=20, deadline=None)
-@given(_HIDDEN, _WORD)
+@pytest.mark.parametrize("hidden", _HIDDEN, ids=ascii)
+@settings(max_examples=5, deadline=None)
+@given(word=_WORD)
 def test_task_and_test_commit_refusals_escape_hidden_characters(hidden: str, word: str) -> None:
     from cairnwork import deferred_overlay, refusal_types  # absent in older source trees
 
@@ -52,8 +53,9 @@ def test_task_and_test_commit_refusals_escape_hidden_characters(hidden: str, wor
         assert hidden not in str(error) and word in str(error), ascii(str(error))
 
 
-@settings(max_examples=10, deadline=None)
-@given(_HIDDEN, _WORD)
+@pytest.mark.parametrize("hidden", _HIDDEN, ids=ascii)
+@settings(max_examples=3, deadline=None)
+@given(word=_WORD)
 def test_an_unreadable_candidate_refusal_escapes_the_repo_path(hidden: str, word: str) -> None:
     from cairnwork import verify_candidate  # absent in older source trees
 
@@ -63,8 +65,9 @@ def test_an_unreadable_candidate_refusal_escapes_the_repo_path(hidden: str, word
     assert hidden not in str(raised.value), ascii(str(raised.value))
 
 
-@settings(max_examples=10, deadline=None)
-@given(_HIDDEN, _WORD)
+@pytest.mark.parametrize("hidden", _HIDDEN, ids=ascii)
+@settings(max_examples=3, deadline=None)
+@given(word=_WORD)
 def test_a_git_failure_is_escaped_in_the_refusal(hidden: str, word: str) -> None:
     def fail(*args: object, **kwargs: object) -> str:
         raise GitCommandError(f"git says {word}{hidden}")
@@ -99,8 +102,9 @@ def _refusal(files: dict[str, str], allowed: str) -> dict[str, Any]:
 
 
 # no shrinking: each example is a whole verify run
-@settings(max_examples=4, deadline=None, phases=[Phase.generate])
-@given(_HIDDEN, _WORD)
+@pytest.mark.parametrize("hidden", _HIDDEN, ids=ascii)
+@settings(max_examples=1, deadline=None, phases=[Phase.generate])
+@given(word=_WORD)
 def test_an_out_of_scope_path_is_escaped_in_the_refusal(hidden: str, word: str) -> None:
     out = _refusal({f"src/{word}{hidden}.py": "x = 1\n"}, "src/allowed.py")
     said = json.dumps(out, ensure_ascii=False)

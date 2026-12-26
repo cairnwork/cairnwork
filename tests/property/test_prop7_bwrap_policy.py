@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
+import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -34,10 +35,9 @@ def _tree() -> Iterator[Path]:
         shutil.rmtree(top, ignore_errors=True)
 
 
-@settings(max_examples=12, deadline=None)
-@given(
-    st.sets(st.sampled_from([".ssh", ".aws", ".gnupg"]), min_size=1),
-    st.sampled_from([0o755, 0o711]),
+@pytest.mark.parametrize("mode", [0o755, 0o711], ids=oct)
+@pytest.mark.parametrize(
+    "dirs", [{".ssh"}, {".aws"}, {".gnupg"}, {".ssh", ".aws", ".gnupg"}], ids=len
 )
 def test_the_account_policy_masks_every_reachable_credential(dirs: set[str], mode: int) -> None:
     with _tree() as top:
