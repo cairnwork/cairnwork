@@ -89,7 +89,6 @@ def _wait_for_tickets(queue: Path, arrived: int) -> None:
     A loaded machine can run a later thread first. Trees before the ticket queue have no such
     directory; there the start times are all there is."""
     if not queue.is_dir():
-        time.sleep(0.01)
         return
     deadline = time.monotonic() + 20
     while sum(name[:1].isdigit() for name in os.listdir(queue)) < arrived:
@@ -116,6 +115,7 @@ def _one_round(account_cls: Any, waiters: int, hold: float) -> tuple[list[int], 
             for arrived, thread in enumerate(pool, 1):
                 thread.start()
                 _wait_for_tickets(Path(root) / ".verifier.queue", arrived)
+                time.sleep(0.01)  # spread the polls: together, an unordered lock looks ordered
             time.sleep(hold)
         for thread in pool:
             thread.join(timeout=30)
