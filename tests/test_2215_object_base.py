@@ -67,6 +67,18 @@ def test_a_rebound_object_keeps_the_conservative_reading(prefix: str) -> None:
 
 
 @pytest.mark.parametrize(
+    "name",
+    "globals locals vars exec eval setattr builtins __builtins__ __import__ __dict__ modules"
+    " __globals__ f_globals f_locals import_module".split(),
+)
+@pytest.mark.parametrize("use", ["{}\n", "f.{}\n", "getattr(f, '{}')\n"])
+def test_each_way_to_write_a_namespace_is_enough_by_itself(name: str, use: str) -> None:
+    # nothing here says "object", so only the name itself can keep the conservative reading
+    prefix = "import t as f\n" + use.format(name)
+    assert "TestB::test_a" in _ids(prefix + _A + _B.format(base="object"))
+
+
+@pytest.mark.parametrize(
     "prefix", ["from helpers import object\n", "from helpers import Base as object\n"]
 )
 def test_an_imported_object_keeps_the_earlier_class_flags(prefix: str) -> None:

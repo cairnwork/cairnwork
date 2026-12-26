@@ -108,7 +108,8 @@ def test_without_a_dispatch_time_nothing_is_killed_by_its_directory(tmp_path, wo
 
 
 @pytest.mark.parametrize(
-    "name", ["", ".", "..", "../runs", "a1/../..", "a0123456789abcdef/x", "/tmp"]
+    "name",
+    ["", ".", "..", "../runs", "a1/../..", "a0123456789abcdef/x", "a0123456789abcdef\n", "/tmp"],
 )
 def test_an_id_that_is_not_an_attempts_names_no_directory(tmp_path, name):
     assert takeover._clone_scope(tmp_path, name, 1.0) == {}
