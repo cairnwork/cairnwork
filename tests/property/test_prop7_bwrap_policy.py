@@ -18,8 +18,7 @@ from unittest.mock import patch
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from cairnwork.reasons import explain
-from cairnwork_sandbox import bwrap, bwrap_inner
+from cairnwork_sandbox import bwrap
 
 _NAME = st.from_regex(r"\A[a-z]{1,8}\Z")
 
@@ -56,6 +55,8 @@ def test_the_account_policy_masks_every_reachable_credential(dirs: set[str], mod
 @settings(max_examples=15, deadline=None)
 @given(_NAME, st.lists(_NAME.map(lambda n: f"note {n}"), min_size=1, max_size=3, unique=True))
 def test_the_reason_of_a_failed_run_carries_its_policy_notes(vid: str, notes: list[str]) -> None:
+    from cairnwork.reasons import explain  # absent in older source trees
+
     run = SimpleNamespace(
         spec=SimpleNamespace(verifier_id=vid),
         why="exit 1",
@@ -67,7 +68,7 @@ def test_the_reason_of_a_failed_run_carries_its_policy_notes(vid: str, notes: li
 
 
 @contextlib.contextmanager
-def _after_first_listing(change: Any) -> Iterator[None]:
+def _after_first_listing(module: Any, change: Any) -> Iterator[None]:
     """Run ``change`` once, after the first directory listing the scan makes has been consumed."""
     real, done = os.scandir, []
 
@@ -80,13 +81,15 @@ def _after_first_listing(change: Any) -> Iterator[None]:
             change()
         yield iter(entries)
 
-    with patch.object(bwrap_inner.os, "scandir", scandir):
+    with patch.object(module.os, "scandir", scandir):
         yield
 
 
 @settings(max_examples=12, deadline=None)
 @given(_NAME, _NAME)
 def test_a_subtree_swapped_for_a_link_mid_scan_is_not_silently_missed(sub: str, leaf: str) -> None:
+    from cairnwork_sandbox import bwrap_inner  # absent in older source trees
+
     with _tree() as top:
         base, empty = top / "cred", top / "empty"
         kept, moved = base / f"d-{sub}", base / f"m-{sub}"
@@ -98,6 +101,6 @@ def test_a_subtree_swapped_for_a_link_mid_scan_is_not_silently_missed(sub: str, 
             kept.rename(moved)
             kept.symlink_to(empty)
 
-        with _after_first_listing(swap):
+        with _after_first_listing(bwrap_inner, swap):
             links, _ = bwrap_inner._links_in(str(base))
         assert str(moved / leaf) in links, links

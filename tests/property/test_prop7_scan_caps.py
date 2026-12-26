@@ -6,7 +6,7 @@ Sources: 6b0c5890 (#686), 9b5a7be5 (#690), 85014480 (#587), 09aa84e0 (#221).
 
 from __future__ import annotations
 
-from hypothesis import given, settings
+from hypothesis import Phase, given, settings
 from hypothesis import strategies as st
 
 from cairnwork.tamper_scan import added_lines, scan_added_lines
@@ -15,7 +15,9 @@ _NAME = st.from_regex(r"\Adep_[a-z]{1,8}\Z")
 
 
 def _rules(path: str, rows: list[str], data: bytes | None = None, start: int = 1) -> set[str]:
-    return {f.rule for f in scan_added_lines(path, list(enumerate(rows, start)), data)}
+    lines = list(enumerate(rows, start))
+    extra = () if data is None else (data,)  # older source trees take no file bytes
+    return {f.rule for f in scan_added_lines(path, lines, *extra)}
 
 
 @settings(max_examples=10, deadline=None)
@@ -25,7 +27,8 @@ def test_a_file_binding_too_many_aliases_is_refused(count: int, module: str) -> 
     assert "scan_budget" in _rules("lib.py", rows)
 
 
-@settings(max_examples=3, deadline=None)
+# no shrinking: one pass over this many rows takes minutes on an unbounded scan
+@settings(max_examples=2, deadline=None, phases=[Phase.generate])
 @given(st.integers(270_000, 320_000), st.sampled_from([b"\n", b"\r\n"]))
 def test_a_file_of_many_empty_rows_is_refused(rows: int, end: bytes) -> None:
     data = end * rows + b"x = 1" + end
