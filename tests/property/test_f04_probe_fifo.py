@@ -83,6 +83,19 @@ def test_a_probe_that_keeps_failing_stays_unknown_and_is_bounded(failures, kind)
     assert counted == -1 and 1 <= calls["n"] <= 3 and failures >= 3, calls
 
 
+def _wait_for_tickets(queue: Path, arrived: int) -> None:
+    """Return once ``arrived`` waiters hold a ticket: that, not thread start, is the arrival order.
+
+    A loaded machine can run a later thread first. Trees before the ticket queue have no such
+    directory; there the start times are all there is."""
+    if not queue.is_dir():
+        return
+    deadline = time.monotonic() + 20
+    while sum(name[:1].isdigit() for name in os.listdir(queue)) < arrived:
+        assert time.monotonic() < deadline, "a waiter never took a ticket"
+        time.sleep(0.001)
+
+
 def _one_round(account_cls: Any, waiters: int, hold: float) -> tuple[list[int], list[str]]:
     order: list[int] = []
     errors: list[str] = []
@@ -99,9 +112,10 @@ def _one_round(account_cls: Any, waiters: int, hold: float) -> tuple[list[int], 
 
         with account.exclusive(timeout=20):
             pool = [threading.Thread(target=wait_then_hold, args=(i,)) for i in range(waiters)]
-            for thread in pool:
+            for arrived, thread in enumerate(pool, 1):
                 thread.start()
-                time.sleep(0.01)  # a distinct arrival time for each waiter
+                _wait_for_tickets(Path(root) / ".verifier.queue", arrived)
+                time.sleep(0.01)  # spread the polls: together, an unordered lock looks ordered
             time.sleep(hold)
         for thread in pool:
             thread.join(timeout=30)

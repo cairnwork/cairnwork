@@ -62,6 +62,23 @@ COPIES = [("drop", None), *((how, s) for how in ("status", "extra") for s in STA
 hashes = st.from_regex(r"\Asha256:[0-9a-f]{64}\Z")
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _overlay_without_deletions():
+    """The shared helper passes ``deleted`` to ``overlay_tree``; an older src takes no such
+    argument, and these receipts delete nothing."""
+    from tests.attest import binding_helpers
+
+    real = binding_helpers.overlay_tree
+
+    def overlay(repo, head, tests, paths, index, deleted=()):
+        extra = (deleted,) if deleted else ()
+        return real(repo, head, tests, paths, index, *extra)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(binding_helpers, "overlay_tree", overlay)
+        yield
+
+
 @pytest.fixture(scope="module")
 def v01(tmp_path_factory) -> dict[str, Any]:
     root = tmp_path_factory.mktemp("v01")
@@ -156,7 +173,7 @@ def test_a_part_naming_another_part_is_refused(name, request, cross, value):
         req_hashes["evidence_bundle_hash"] = evidence_bundle_hash(req["evidence_bundle"])
 
     out = _verdict(request.getfixturevalue(name), edit)
-    assert not out.ok, out
+    assert out.code == "RECEIPT_INCONSISTENT", out
 
 
 @pytest.mark.parametrize("name", ["v01", "v02"])
@@ -168,7 +185,7 @@ def test_a_contract_requiring_more_than_the_plan_is_refused(name, request, extra
         _observe(predicate, extra, "PASS")
 
     out = _verdict(request.getfixturevalue(name), edit)
-    assert not out.ok, out
+    assert out.code == "RECEIPT_INCONSISTENT", out
 
 
 @pytest.mark.parametrize("name", ["v01", "v02"])
@@ -185,7 +202,7 @@ def test_a_copy_of_the_observations_that_differs_is_refused(name, request, chang
             copied.append(dict(copied[0], status=status))
 
     out = _verdict(request.getfixturevalue(name), edit)
-    assert not out.ok, out
+    assert out.code == "RECEIPT_INCONSISTENT", out
 
 
 # --- ac302ed16a (v0.2) and 6dd0f9ac64 (v0.1) -----------------------------------------------
