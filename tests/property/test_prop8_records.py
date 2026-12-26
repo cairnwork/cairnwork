@@ -216,6 +216,29 @@ def test_a_server_refuses_a_timeout_that_bounds_nothing(timeout):
             server.server_close()
 
 
+@pytest.mark.parametrize(
+    "timeout", [3601, 1e9, 1e308, 10**400], ids=["just_over", "1e9", "1e308", "no_float"]
+)
+def test_a_server_refuses_a_timeout_over_the_maximum(timeout):
+    from cairnwork_protocol import ingress
+
+    server = None
+    try:
+        with pytest.raises(ingress.IngressError) as refused:
+            server = ingress.serve("127.0.0.1", 0, "t" * 32, {}, timeout=timeout)
+        assert refused.value.code == "INGRESS_TIMEOUT_INVALID"
+    finally:
+        if server is not None:
+            server.server_close()
+
+
+@pytest.mark.parametrize("timeout", [0.5, 1, 3600])
+def test_a_server_accepts_a_timeout_up_to_the_maximum(timeout):
+    from cairnwork_protocol import ingress
+
+    ingress.serve("127.0.0.1", 0, "t" * 32, {}, timeout=timeout).server_close()
+
+
 @pytest.mark.parametrize("first", [b"G", b"P"])
 def test_a_client_that_trickles_bytes_is_cut_off_by_one_whole_request_deadline(first):
     from cairnwork_protocol import ingress

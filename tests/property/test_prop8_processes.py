@@ -59,15 +59,18 @@ def _one_entry(monkeypatch, entry: str, flags: int) -> None:
     monkeypatch.setattr(proc_cwd, "_system", lambda: SimpleNamespace(csops=csops))
 
 
-@FAST
+# CS_PLATFORM_BINARY is 0x04000000; the other bits say nothing about it
+@pytest.mark.parametrize("platform", [0x04000000, 0x04000001, 0x0400C001], ids=hex)
+@pytest.mark.parametrize("ordinary", [0, 0x1, 0x4000, 0x20000001], ids=hex)
+@settings(max_examples=3, deadline=None)
 @given(entry=st.from_regex(r"[A-Z]{1,8}=[a-z0-9]{0,8}", fullmatch=True), pid=PIDS)
-def test_one_entry_of_a_platform_binary_counts_as_withheld(entry, pid):
+def test_one_entry_of_a_platform_binary_counts_as_withheld(platform, ordinary, entry, pid):
     from cairnwork import proc_cwd
 
     with pytest.MonkeyPatch.context() as patch:
-        _one_entry(patch, entry, 0x04000000)  # CS_PLATFORM_BINARY
+        _one_entry(patch, entry, platform)
         assert proc_cwd.environment_withheld(pid) is True
-        _one_entry(patch, entry, 0)  # an ordinary program keeps the buffer's answer
+        _one_entry(patch, entry, ordinary)  # an ordinary program keeps the buffer's answer
         assert proc_cwd.environment_withheld(pid) is False
 
 

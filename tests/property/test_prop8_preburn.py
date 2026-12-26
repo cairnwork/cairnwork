@@ -82,3 +82,27 @@ def test_the_worker_path_refuses_before_the_worker_starts(origin, oid):
         patch.setattr(pipeline_judge, "never_seen", lambda *_a: None)
         task = _task(oid, origin)
         assert _refusal(lambda: pipeline_judge.tests_unused(task, claim=False)) == wanted
+
+
+@pytest.mark.parametrize(
+    "origin, code",
+    [("", "TEST_ORIGIN_NOT_CONFIGURED"), ("file:///nonexistent/repo", "TEST_ORIGIN_UNREACHABLE")],
+    ids=["no_origin", "unreachable"],
+)
+@FEW
+@given(oid=OID)
+def test_only_a_store_that_holds_the_commit_replaces_the_origin(origin, code, oid):
+    from cairnwork.preburn_source import source_problem
+
+    asked = []
+
+    def store(held: bool) -> SimpleNamespace:
+        return SimpleNamespace(has=lambda commit: asked.append(commit) or held)
+
+    task = _task(oid, origin)
+    task.test_store = store(True)
+    assert source_problem(task) is None
+    task.test_store = store(False)
+    problem = source_problem(task)
+    assert problem is not None and problem[0] == code
+    assert asked == [oid, oid]
