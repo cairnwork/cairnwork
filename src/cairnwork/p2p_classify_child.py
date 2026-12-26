@@ -60,7 +60,9 @@ def classify_payload(data: dict) -> dict:
                     )
                 gone = (
                     test_tree is not None
-                    and not _scope_mentions(test_tree, owners, name, texts[path])
+                    and not _still_mentions(
+                        test_tree, owners, name, texts[path], path, base_ids & test_ids
+                    )
                     and not _hidden(test_tree, bases[path], name, path, test_ids, base_ids)
                     and not import_time[path]
                 )
@@ -135,6 +137,45 @@ def _tree(text: str) -> ast.Module | None:
         return ast.parse(text)
     except (SyntaxError, ValueError, RecursionError):  # 3.11 cannot build a very deep AST
         return None  # nothing is provably defined: the id is dropped, never removed
+
+
+def _still_mentions(tree, owners, name, text, path, survivors) -> bool:
+    """``_scope_mentions``; for a deleted class (#2215), a same-named method of another class
+    that pytest collected on both commits is that class's test, not a mention."""
+    body, deleted = tree.body, False
+    for owner in owners:
+        found = [n for n in body if isinstance(n, ast.ClassDef) and n.name == owner]
+        deleted = not found
+        if deleted:
+            break
+        body = found[-1].body
+    if deleted:
+        lines = re.findall(r"[^\r\n]*(?:\r\n|\r|\n)?", text)  # the lines ``lineno`` counts
+        for nodeid in survivors:
+            *chain, last = name_part(_function(nodeid)).split("::")
+            if _file(nodeid) == path and last == name and chain:
+                _blank_def(tree, chain, name, lines)
+        text = "".join(lines)
+        blanked = _tree(text)
+        if blanked is None:
+            return True
+        tree = blanked
+    return _scope_mentions(tree, owners, name, text)
+
+
+def _blank_def(tree: ast.Module, chain: list[str], name: str, lines: list[str]) -> None:
+    """Rename, in ``lines``, the last ``def name`` of the last class at ``chain``; a shadowed
+    copy and any spelling this does not match stay, and so still count as mentions."""
+    body = tree.body
+    for owner in chain:
+        found = [n for n in body if isinstance(n, ast.ClassDef) and n.name == owner]
+        if not found:
+            return
+        body = found[-1].body
+    defs = [n for n in body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    if found := [n for n in defs if n.name == name]:
+        at = found[-1].lineno - 1
+        lines[at] = re.sub(rf"\bdef(\s+){re.escape(name)}\b", r"def\1_", lines[at], count=1)
 
 
 def _scope_mentions(tree: ast.Module, owners: list[str], name: str, text: str = "") -> bool:
