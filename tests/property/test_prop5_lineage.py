@@ -43,11 +43,9 @@ def mirror(tmp_path_factory):
     return {"clone": clone, "main": main, "side": side}
 
 
+@pytest.mark.parametrize("space", ["refs/tags/", "refs/notes/", "refs/hidden/", "refs/replace/"])
 @PROP
-@given(
-    space=st.sampled_from(["refs/tags/", "refs/notes/", "refs/hidden/", "refs/replace/"]),
-    name=names,
-)
+@given(name=names)
 def test_a_ref_outside_main_history_is_refused(mirror, space, name):
     clone, ref = mirror["clone"], space + name
     _git(clone, "update-ref", ref, mirror["side"])
@@ -58,8 +56,7 @@ def test_a_ref_outside_main_history_is_refused(mirror, space, name):
         _git(clone, "update-ref", "-d", ref)
 
 
-@PROP
-@given(how=st.sampled_from(["grafts", "replace"]))
+@pytest.mark.parametrize("how", ["grafts", "replace"])
 def test_history_rewritten_to_reach_a_commit_does_not_put_it_on_main(mirror, how):
     """main's parent is rewritten to be the side commit, which a plain ancestry test believes."""
     clone, main, side = mirror["clone"], mirror["main"], mirror["side"]

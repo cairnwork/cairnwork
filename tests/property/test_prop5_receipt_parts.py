@@ -37,7 +37,7 @@ from tests.attest.binding_helpers import (
 )
 from tests.attest.test_verify import setup_verified_bundle_fixture
 
-PROP = settings(max_examples=12, deadline=None, derandomize=True)
+PROP = settings(max_examples=4, deadline=None, derandomize=True)
 CASE = {"id": "c1", "args": [2, 3], "expected": 5}
 DECLARED = blackbox.parse(
     json.dumps(
@@ -57,7 +57,8 @@ CROSS = [
     ("evidence_bundle", "verification_plan_hash"),
 ]
 ids = st.from_regex(r"\Ax-[a-z0-9]{1,8}\Z")
-statuses = st.sampled_from(["FAIL", "ERROR", "SKIP", "fail", "pass", "PASS ", None])
+STATUSES = ["FAIL", "ERROR", "SKIP", "fail", "pass", "PASS ", None]
+COPIES = [("drop", None), *((how, s) for how in ("status", "extra") for s in STATUSES)]
 hashes = st.from_regex(r"\Asha256:[0-9a-f]{64}\Z")
 
 
@@ -138,8 +139,9 @@ def test_the_unedited_receipt_rechained_is_accepted(name, request):
 
 
 @pytest.mark.parametrize("name", ["v01", "v02"])
+@pytest.mark.parametrize("cross", CROSS, ids=":".join)
 @PROP
-@given(cross=st.sampled_from(CROSS), value=hashes)
+@given(value=hashes)
 def test_a_part_naming_another_part_is_refused(name, request, cross, value):
     part, key = cross
 
@@ -170,8 +172,7 @@ def test_a_contract_requiring_more_than_the_plan_is_refused(name, request, extra
 
 
 @pytest.mark.parametrize("name", ["v01", "v02"])
-@PROP
-@given(change=st.sampled_from(["drop", "status", "extra"]), status=statuses)
+@pytest.mark.parametrize(("change", "status"), COPIES)
 def test_a_copy_of_the_observations_that_differs_is_refused(name, request, change, status):
     def edit(predicate):
         _rechain(predicate)
@@ -190,15 +191,18 @@ def test_a_copy_of_the_observations_that_differs_is_refused(name, request, chang
 # --- ac302ed16a (v0.2) and 6dd0f9ac64 (v0.1) -----------------------------------------------
 
 
+@pytest.mark.parametrize("pinned", [True, False])
+@pytest.mark.parametrize("status", STATUSES)
 @PROP
-@given(verifier_id=ids, status=statuses, pinned=st.booleans())
+@given(verifier_id=ids)
 def test_v02_unrequired_observation_that_is_not_pass_is_refused(v02, verifier_id, status, pinned):
     out = _verdict(v02, lambda p: _observe(p, verifier_id, status), pins=pinned)
     assert out.code == "UNREQUIRED_OBSERVATION_FAILED", out
 
 
+@pytest.mark.parametrize("status", STATUSES)
 @PROP
-@given(verifier_id=ids, status=statuses)
+@given(verifier_id=ids)
 def test_v01_unrequired_observation_that_is_not_pass_is_refused(v01, verifier_id, status):
     out = _verdict(v01, lambda p: _observe(p, verifier_id, status))
     assert out.code == "UNREQUIRED_OBSERVATION_FAILED", out

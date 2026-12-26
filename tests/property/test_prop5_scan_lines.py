@@ -12,6 +12,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -51,17 +52,18 @@ def _rules(source: str) -> list[str]:
 # --- a42f3aa824 ----------------------------------------------------------------------------
 
 
-@PROP
-@given(
-    sep=st.sampled_from(["\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"]),
-    pad=st.text(alphabet="abc ", max_size=6),
+@pytest.mark.parametrize(
+    "sep", ["\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"], ids=ascii
 )
+@PROP
+@given(pad=st.text(alphabet="abc ", max_size=6))
 def test_a_line_break_that_python_does_not_read_hides_nothing(sep, pad):
     assert "os_exit" in _rules(f'import os\nx = "{pad}{sep}{pad}"; os._exit(0)\n')
 
 
+@pytest.mark.parametrize("end", ["\r", "\r\n"], ids=["cr", "crlf"])
 @PROP
-@given(name=st.from_regex(r"\A[a-z]{1,6}\Z"), end=st.sampled_from(["\r", "\r\n"]))
+@given(name=st.from_regex(r"\A[a-z]{1,6}\Z"))
 def test_a_line_end_that_python_reads_hides_nothing(name, end):
     assert "os_exit" in _rules(f"import os\nx_{name} = 1{end}os._exit(0)\n")
 
@@ -79,11 +81,10 @@ def test_identifiers_are_matched_as_python_reads_them(wide):
     assert "os_exit" in _rules(f"import os\n{module}._{function}(0)\n")
 
 
-@PROP
-@given(
-    codec=st.sampled_from(["latin-1", "utf-7", "cp1252", "raw_unicode_escape", "iso-8859-15"]),
-    line=st.sampled_from([1, 2]),
+@pytest.mark.parametrize(
+    "codec", ["latin-1", "utf-7", "cp1252", "raw_unicode_escape", "iso-8859-15"]
 )
+@pytest.mark.parametrize("line", [1, 2])
 def test_a_declared_encoding_other_than_utf8_is_refused(codec, line):
     head = "#!/usr/bin/env python\n" if line == 2 else ""
     assert "source_encoding" in _rules(f"{head}# -*- coding: {codec} -*-\nx = 1\n")

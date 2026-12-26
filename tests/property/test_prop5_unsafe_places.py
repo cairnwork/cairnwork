@@ -40,8 +40,9 @@ def _git(repo: Path, *args: str) -> None:
     subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
 
 
-@settings(max_examples=3, deadline=None, derandomize=True)
-@given(masked=st.sampled_from(MASKED), below=st.from_regex(r"\A[a-z]{1,8}(/[a-z]{1,8})?\Z"))
+@pytest.mark.parametrize("masked", MASKED)
+@settings(max_examples=1, deadline=None, derandomize=True)
+@given(below=st.from_regex(r"\A[a-z]{1,8}(/[a-z]{1,8})?\Z"))
 def test_a_state_under_a_masked_home_path_is_refused_before_burning(masked, below):
     with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as patch:
         root = Path(tmp).resolve()
