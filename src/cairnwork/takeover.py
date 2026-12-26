@@ -15,8 +15,8 @@ exactly as before.
 ``run_root``: the state's run root. An owner process whose environment macOS withholds carries no
 readable tag, so the sweep also ties one to the attempt by a working directory inside
 ``<run_root>/<attempt_id>``, as the worker's own sweep does (#537). The clone is normally removed
-by then, so the path is named, not listed, and there is no start-time bound (only a process that
-entered the clone while it existed reports it). Without ``run_root`` only marked ones are found.
+by then, so the path is named, not listed. Only a process that began after the attempt's
+DISPATCHED entry is touched. Without ``run_root`` or that entry only marked ones are found.
 
 A refusal names what keeps the fence (``Sweep.kept_by``: pids with a fixed label each, never
 text a process supplies), so the operator can stop those processes or wait for them, then run
@@ -41,7 +41,7 @@ from typing import NoReturn
 
 from cairnwork import unswept
 from cairnwork.confined import ATTEMPT_ENV, Sweep, confirm_gone, sweep_marked
-from cairnwork.journal import Journal, dispatch_mark
+from cairnwork.journal import Journal, dispatch_mark, dispatch_time
 from cairnwork.ownership import (
     TRANSITIONS,
     InvalidStatusTransition,
@@ -78,9 +78,10 @@ def supersede(
         if ran_as == unswept.UNKNOWN_ACCOUNT and not account:
             why = f"the account attempt {attempt_id} ran as is unknown (journaled before #244)"
             _refuse(ledger, task_id, f"SWEEP_UNAVAILABLE: {why} and agy_run_as_user is not set")
-        mark = dispatch_mark([e for e in entries if e.attempt_id == attempt_id])
+        own = [e for e in entries if e.attempt_id == attempt_id]
+        scope = _clone_scope(run_root, attempt_id, dispatch_time(own))
         ran_as = account if ran_as == unswept.UNKNOWN_ACCOUNT else ran_as
-        found = _swept(attempt_id, ran_as, mark, **_clone_scope(run_root, attempt_id))
+        found = _swept(attempt_id, ran_as, dispatch_mark(own), **scope)
         if not found.gone:
             kept = found.kept_by()
             keeping = f"; kept by: {kept}" if kept else ""
@@ -100,14 +101,14 @@ def _legacy_attempts(ledger: OwnershipLedger, task_id: str, entries) -> list[tup
     ]
 
 
-def _clone_scope(run_root: Path | None, attempt_id: str) -> dict:
+def _clone_scope(run_root: Path | None, attempt_id: str, since: float | None) -> dict:
     """sweep_marked's cwd arguments for the attempt's clone; none for an id that is not a run's
     (a journal is a file). The leaf is not resolved: a link left there cannot move it (#578)."""
     if run_root is None or not ATTEMPT_ID.fullmatch(attempt_id):
         return {}
     root = os.path.realpath(run_root)
     clone = os.path.join(root, attempt_id)
-    return {"cwd_dirs": (clone,), "cwd_roots": (root,), "cwd_since": 0.0}
+    return {"cwd_dirs": (clone,), "cwd_roots": (root,), "cwd_since": since}
 
 
 def _swept(attempt_id: str, account: str | None, mark: str, **cwd) -> Sweep:

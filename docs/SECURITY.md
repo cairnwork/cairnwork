@@ -543,8 +543,8 @@ directories (`attempt_dirs`). Three residuals remain (#436); each has its own bo
   dedicated account's `runs/` is `chown $OWNER`, mode `2750` (`scripts/setup_verifier_user.sh`).
 
 The takeover (`supersede`) sweeps the same way for the attempt's clone, `<state>/runs/<attempt>`,
-named by path because the run has normally removed it, with no start-time bound. A process that
-left that directory is not found.
+named by path because the run has normally removed it, and only for processes that began after the
+attempt was journaled. A process that left that directory is not found.
 
 Testing rule: no live probe or mutant of `proc_cwd` on a real host (a mutant that dropped the
 directory check killed every process of the user). Read the code, use a VM or sandbox, or fake the

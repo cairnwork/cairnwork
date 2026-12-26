@@ -5,6 +5,8 @@ process is read or signalled (docs/SECURITY.md: no live probe of proc_cwd)."""
 
 import os
 import signal
+import struct
+import time
 
 import pytest
 from test_proc_cwd import _procargs
@@ -13,6 +15,7 @@ from test_takeover import _failed_task
 import cairnwork.confined as confined
 from cairnwork import proc_cwd, takeover
 from cairnwork.intake import Intake
+from cairnwork.journal import Journal
 from cairnwork.ownership import TakeoverRefused
 
 ATTEMPT = "a0123456789abcdef"
@@ -24,6 +27,7 @@ class World:
 
     def __init__(self):
         self.cwd, self.alive, self.refuses, self.signals = "", True, False, []
+        self.began = time.time() + 5  # after the attempt was journaled
 
     def rows(self):
         return [(FAKE, FAKE, os.getuid(), ["/bin/sleep", "60"])] if self.alive else []
@@ -50,7 +54,7 @@ def world(monkeypatch):
     monkeypatch.setattr(proc_cwd, "_argmax", lambda: 4096)
     monkeypatch.setattr(proc_cwd, "_sysctl", lambda names, size: _procargs([b"x"], []))
     monkeypatch.setattr(proc_cwd, "_platform_binary", lambda pid: True)
-    monkeypatch.setattr(proc_cwd, "_started", lambda pid: b"same start")
+    monkeypatch.setattr(proc_cwd, "_started", lambda pid: struct.pack("<QQ", int(found.began), 0))
     monkeypatch.setattr(proc_cwd, "cwd_of", lambda pid: found.cwd)
     monkeypatch.setattr(confined, "_processes_with_environment", found.rows)
     monkeypatch.setattr(confined, "_restricted", lambda: "")
@@ -58,32 +62,48 @@ def world(monkeypatch):
     return found
 
 
-def _state(tmp_path, world, where=ATTEMPT):
+def _state(tmp_path, world, where=ATTEMPT, journaled=True):
     """A fenced FAILED task whose clone is gone, and the fake process's cwd under the runs."""
+    journal = Journal(tmp_path / "journal.sqlite")
     ledger, task_id = _failed_task(tmp_path, unswept_attempt=ATTEMPT)
     runs = tmp_path / "runs"
     runs.mkdir()
     world.cwd = str(runs.resolve() / where)
-    return ledger, task_id, runs
+    if journaled:
+        journal.record(task_id, ATTEMPT, "DISPATCHED")
+    return ledger, task_id, {"run_root": runs, "journal": journal}
 
 
 def test_a_withheld_process_in_the_removed_clone_is_killed_before_the_takeover(tmp_path, world):
-    ledger, task_id, runs = _state(tmp_path, world)
-    assert takeover.supersede(ledger, task_id, run_root=runs).status == "SUPERSEDED"
+    ledger, task_id, known = _state(tmp_path, world)
+    assert takeover.supersede(ledger, task_id, **known).status == "SUPERSEDED"
     assert world.signals == [signal.SIGKILL] and not world.alive
 
 
 def test_one_that_refuses_the_kill_keeps_the_fence(tmp_path, world):
-    ledger, task_id, runs = _state(tmp_path, world)
+    ledger, task_id, known = _state(tmp_path, world)
     world.refuses = True
     with pytest.raises(TakeoverRefused, match="SURVIVORS_REMAIN.*kept by: .* cwd"):
-        takeover.supersede(ledger, task_id, run_root=runs)
+        takeover.supersede(ledger, task_id, **known)
     assert ledger.get(task_id=task_id).status == "FAILED" and ledger.unswept_attempt(task_id)
 
 
 def test_one_outside_the_clone_is_left_alone(tmp_path, world):
-    ledger, task_id, runs = _state(tmp_path, world, where="a1111111111111111")
-    assert takeover.supersede(ledger, task_id, run_root=runs).status == "SUPERSEDED"
+    ledger, task_id, known = _state(tmp_path, world, where="a1111111111111111")
+    assert takeover.supersede(ledger, task_id, **known).status == "SUPERSEDED"
+    assert not world.signals
+
+
+def test_one_older_than_the_attempt_is_left_alone(tmp_path, world):
+    ledger, task_id, known = _state(tmp_path, world)
+    world.began = time.time() - 3600
+    assert takeover.supersede(ledger, task_id, **known).status == "SUPERSEDED"
+    assert not world.signals
+
+
+def test_without_a_dispatch_time_nothing_is_killed_by_its_directory(tmp_path, world):
+    ledger, task_id, known = _state(tmp_path, world, journaled=False)
+    assert takeover.supersede(ledger, task_id, **known).status == "SUPERSEDED"
     assert not world.signals
 
 
