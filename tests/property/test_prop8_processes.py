@@ -74,6 +74,16 @@ def test_one_entry_of_a_platform_binary_counts_as_withheld(platform, ordinary, e
         assert proc_cwd.environment_withheld(pid) is False
 
 
+@pytest.mark.parametrize("flags", [0, 0x1, 0x04000000, 0x04000001], ids=hex)
+@given(pid=PIDS)
+def test_no_entry_at_all_counts_as_withheld_platform_binary_or_not(flags, pid):
+    from cairnwork import proc_cwd
+
+    with pytest.MonkeyPatch.context() as patch:
+        _one_entry(patch, "", flags)  # an empty entry is the terminator: zero environment entries
+        assert proc_cwd.environment_withheld(pid) is True
+
+
 def _fake_table(patch, where: str, started) -> list:
     """One process of ours with a hidden environment, sitting in ``where``."""
     from cairnwork import proc_cwd

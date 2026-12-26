@@ -10,8 +10,6 @@ from pathlib import Path
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
-from test_deferred_tests import CHECK, REGRESSION, make_test_commit
-from verify_helpers import FIX, candidate, verify
 
 from cairnwork.deferred_store import DeferredStore
 from cairnwork.deferred_tests import TestCommitRejected
@@ -30,8 +28,9 @@ def test_a_strict_store_others_can_reach_is_refused_even_when_it_holds_the_commi
         (store / f"{sha}.bundle").write_bytes(b"x")
         DeferredStore(store, True).require_imported(sha)  # control: the safe store passes
         store.chmod(0o700 | mode)
-        with pytest.raises(TestCommitRejected):
+        with pytest.raises(TestCommitRejected) as caught:
             DeferredStore(store, True).require_imported(sha)
+        assert caught.value.code == "TEST_STORE_UNSAFE"
 
 
 def _git(repo: Path, *args: str) -> None:
@@ -44,6 +43,10 @@ def _git(repo: Path, *args: str) -> None:
 @settings(max_examples=1, deadline=None, derandomize=True)
 @given(below=st.from_regex(r"\A[a-z]{1,8}(/[a-z]{1,8})?\Z"))
 def test_a_state_under_a_masked_home_path_is_refused_before_burning(masked, below):
+    # imported here: they need names an old parent lacks, which must not break the store test
+    from test_deferred_tests import CHECK, REGRESSION, make_test_commit
+    from verify_helpers import FIX, candidate, verify
+
     with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as patch:
         root = Path(tmp).resolve()
         home, repo = root / "home", root / "repo"

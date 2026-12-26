@@ -66,4 +66,4 @@ def test_a_receipt_with_swapped_import_paths_is_refused(world, other):
         del stmt["predicate"]["binding"]["import_paths"]
     (world["root"] / "edited.json").unlink(missing_ok=True)
     out = _verify(world, resign(world["state"], stmt, world["root"] / "edited.json"))
-    assert not out.ok, out
+    assert out.code == "BINDING_HASH_MISMATCH", out

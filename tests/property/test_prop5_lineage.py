@@ -38,7 +38,7 @@ def mirror(tmp_path_factory):
     tree = _git(clone, "rev-parse", "origin/main^{tree}")
     side = _git(clone, "commit-tree", tree, "-m", "side")
     verify_single_branch(clone)  # control: the clean mirror passes
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError, match="LINEAGE_BASE_NOT_ON_MAIN"):
         require_on_main(clone, side, fetch=False)  # control: side is not on main
     return {"clone": clone, "main": main, "side": side}
 
@@ -50,14 +50,22 @@ def test_a_ref_outside_main_history_is_refused(mirror, space, name):
     clone, ref = mirror["clone"], space + name
     _git(clone, "update-ref", ref, mirror["side"])
     try:
-        with pytest.raises(RuntimeError):
+        with pytest.raises(RuntimeError, match="LINEAGE_MIRROR_NOT_SINGLE_BRANCH"):
             verify_single_branch(clone)
     finally:
         _git(clone, "update-ref", "-d", ref)
 
 
-@pytest.mark.parametrize("how", ["grafts", "replace"])
-def test_history_rewritten_to_reach_a_commit_does_not_put_it_on_main(mirror, how):
+@pytest.mark.parametrize(
+    ("how", "on_main", "mirrored"),
+    [
+        ("grafts", "LINEAGE_GRAFTS_REFUSED", "LINEAGE_GRAFTS_REFUSED"),
+        ("replace", "LINEAGE_BASE_NOT_ON_MAIN", "LINEAGE_MIRROR_NOT_SINGLE_BRANCH"),
+    ],
+)
+def test_history_rewritten_to_reach_a_commit_does_not_put_it_on_main(
+    mirror, how, on_main, mirrored
+):
     """main's parent is rewritten to be the side commit, which a plain ancestry test believes."""
     clone, main, side = mirror["clone"], mirror["main"], mirror["side"]
     grafts = clone / ".git" / "info" / "grafts"
@@ -67,9 +75,9 @@ def test_history_rewritten_to_reach_a_commit_does_not_put_it_on_main(mirror, how
     else:
         _git(clone, "replace", "--graft", main, side)
     try:
-        with pytest.raises(RuntimeError):
+        with pytest.raises(RuntimeError, match=on_main):
             require_on_main(clone, side, fetch=False)
-        with pytest.raises(RuntimeError):
+        with pytest.raises(RuntimeError, match=mirrored):
             verify_single_branch(clone)
     finally:
         if how == "grafts":
