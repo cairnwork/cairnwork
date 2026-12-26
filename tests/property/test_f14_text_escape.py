@@ -252,13 +252,9 @@ def _issue_fence_marks(prompt: str) -> int:
     return len(re.findall(r"<\s*/?\s*issue\b", text, re.IGNORECASE))
 
 
+@pytest.mark.parametrize("tag", _ISSUE_TAG_SHAPES)
 @PROP_SETTINGS
-@given(
-    st.text(max_size=20),
-    st.sampled_from(_ISSUE_TAG_SHAPES),
-    st.text(max_size=20),
-    st.booleans(),
-)
+@given(prefix=st.text(max_size=20), suffix=st.text(max_size=20), in_title=st.booleans())
 def test_issue_text_cannot_open_or_close_the_issue_data_fence(prefix, tag, suffix, in_title):
     """Whatever tag shape a title or body carries, the prompt keeps exactly its own two tags."""
     instructions = _need("cairnwork.issue_runner", "_instructions")

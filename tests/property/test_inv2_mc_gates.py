@@ -146,17 +146,23 @@ def _block(files):
 
 
 PROT = list(protected_paths.PROTECTED_PATHS) + ["Tasks/x.md", "CLAUDE.MD", "tests/conftest.py"]
-paths = st.one_of(
-    st.text(alphabet="ab.gGiItT/_- \n\x00é~\\", min_size=0, max_size=14),
-    st.sampled_from(PROT + ["src/a.py", ".gitignore", "a/.gitignore", "a/../b", "/abs", "a//b"]),
-    st.sampled_from(PROT).map(lambda p: p.upper()),
-    st.sampled_from(PROT).map(lambda p: p + "/x"),
-)
+ODD = ["src/a.py", ".gitignore", "a/.gitignore", "a/../b", "/abs", "a//b"]
+LISTED = sorted({*PROT, *ODD, *(p.upper() for p in PROT), *(p + "/x" for p in PROT)})
+paths = st.text(alphabet="ab.gGiItT/_- \n\x00é~\\", min_size=0, max_size=14)
 
 
 @SET
 @given(p=paths)
 def test_nc003_issue_block_and_path_refusal_agree_exactly(p):
+    _check_issue_block(p)
+
+
+@pytest.mark.parametrize("p", LISTED)
+def test_nc003_issue_block_agrees_on_every_listed_path(p):
+    _check_issue_block(p)
+
+
+def _check_issue_block(p):
     refusal = path_refusal(p)
     try:
         issue_task.parse_task_block(_block([p]))
@@ -188,6 +194,15 @@ def mrepo(tmp_path_factory):
 @SET
 @given(p=paths)
 def test_nc003_check_task_never_accepts_a_path_the_validator_refuses(mrepo, p):
+    _check_check_task(mrepo, p)
+
+
+@pytest.mark.parametrize("p", LISTED)
+def test_nc003_check_task_refuses_every_listed_path_the_validator_refuses(mrepo, p):
+    _check_check_task(mrepo, p)
+
+
+def _check_check_task(mrepo, p):
     repo, base = mrepo
     if path_refusal(p) is None:
         return

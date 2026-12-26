@@ -86,13 +86,10 @@ _GRANDCHILD = (
 )
 
 
-@settings(max_examples=5)
-@given(
-    mode=st.sampled_from(
-        ["timeout", "grandchild_timeout", "bigout", "reader_error", "wait_raises"]
-    ),
-    out=st.integers(0, 200_000),
+@pytest.mark.parametrize(
+    "mode", ["timeout", "grandchild_timeout", "bigout", "reader_error", "wait_raises"]
 )
+@pytest.mark.parametrize("out", [0, 200_000])
 def test_fs_001_every_exit_path_kills_and_reaps_the_group(popen_spy, mode, out):
     """FS-001: after run_child returns or raises (timeout, grandchild, oversize output, internal
     error) the whole process group is gone and the leader is reaped; child_run.py:77-80,154-160."""
