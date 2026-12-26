@@ -363,6 +363,7 @@ class Intake:
                 task_id,
                 journal=self.journal,
                 account=self.config()["agy_run_as_user"],
+                run_root=self.run_root,
             )
         except InvalidStatusTransition as exc:
             raise IntakeRefused("NOT_SUPERSEDABLE", str(exc)) from exc

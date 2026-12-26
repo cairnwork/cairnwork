@@ -94,12 +94,23 @@ class Entry:
     detail: str
     boot: str = ""  # DISPATCHED only: proc_start.boot_mark() when it was written (#244)
     uncomparable: str = ""  # FINISHED FAILED only: the no-evidence code (#234)
+    at: str = ""  # when it was written (UTC, ISO 8601)
 
 
 def dispatch_mark(entries: list[Entry]) -> str:
     """The boot mark of the attempt's DISPATCHED entry: none of its processes started before.
     "" if there is none (no entry, macOS, a journal from before the mark): the strict rule."""
     return next((e.boot or "" for e in entries if e.phase == "DISPATCHED"), "")
+
+
+def dispatch_time(entries: list[Entry]) -> float | None:
+    """When the attempt's DISPATCHED entry was written (epoch seconds): its processes started
+    later. None if there is none or it does not read as a time."""
+    at = next((e.at for e in entries if e.phase == "DISPATCHED"), "")
+    try:
+        return datetime.fromisoformat(at).timestamp()
+    except ValueError:
+        return None
 
 
 def no_evidence(phases: list[Entry]) -> str:
@@ -173,7 +184,7 @@ class Journal:
         conn = self._connect()
         try:
             rows = conn.execute(
-                "SELECT task_id, attempt_id, phase, detail, boot, uncomparable"
+                "SELECT task_id, attempt_id, phase, detail, boot, uncomparable, at"
                 " FROM attempt_journal"
                 " WHERE task_id = ? ORDER BY seq",
                 (task_id,),
