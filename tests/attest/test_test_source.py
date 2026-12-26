@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import threading
 from pathlib import Path
@@ -74,6 +75,22 @@ def test_run_test_source_none_only_without_a_row(tmp_path: Path) -> None:
 def test_run_test_source_fails_closed_on_an_unreadable_journal(tmp_path: Path) -> None:
     (tmp_path / "journal.sqlite").write_bytes(b"not sqlite")
     with pytest.raises(AttestError):
+        run_test_source(tmp_path, "task-1", "a1")
+
+
+@pytest.mark.parametrize("kind", ["directory", "fifo", "link-to-directory"])
+def test_run_test_source_fails_closed_on_a_journal_that_is_not_a_file(
+    tmp_path: Path, kind: str
+) -> None:
+    path = tmp_path / "journal.sqlite"
+    if kind == "directory":
+        path.mkdir()
+    elif kind == "fifo":
+        os.mkfifo(path)
+    else:
+        (tmp_path / "elsewhere").mkdir()
+        path.symlink_to(tmp_path / "elsewhere")
+    with pytest.raises(AttestError, match="not a regular file"):
         run_test_source(tmp_path, "task-1", "a1")
 
 
