@@ -54,6 +54,12 @@ _S = "hunter2hunter2"
         " \\",
         " = other",
         " -pmysecret",
+        " password swordfish",
+        " password: swordfish",
+        " token abcdefghijkl",
+        " Bearer abcdefghijkl",
+        " https://a8f3k29dk3jf83jd73hf8.example.com",
+        " https://x.a8f3k29dk3jf.example.com/login",
     ],
 )
 @pytest.mark.parametrize("head", ["cookie = <cookie>", "SESSION=${SESSION}", "--auth $AUTH"])

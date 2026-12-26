@@ -253,6 +253,10 @@ _ORDINARY = re.compile(
 )
 
 
+_SECRET_TALK = re.compile(r"(?i)pass|pwd|token|secret|bearer|key|cookie|session|auth|cred")
+_RANDOM_LABEL = re.compile(r"//[^/]*?(?<![a-z0-9-])(?=[a-z-]*\d)[a-z0-9-]{12}")
+
+
 def _ordinary_words_follow(text: str, match: re.Match[str]) -> bool:
     """#2215: a <name>, ${NAME} or $NAME placeholder followed only by ordinary arguments or
     prose on its line. Code lookups and calls stay with ``_only_closers_follow``."""
@@ -261,7 +265,9 @@ def _ordinary_words_follow(text: str, match: re.Match[str]) -> bool:
     if not any(_is_plain_name(v[: len(v) - n]) for n in range(closers + 1)):
         return False
     rest = re.split(r"[\r\n\v\f\x85\u2028\u2029]", text[match.end("value") :], maxsplit=1)[0]
-    return all(_ORDINARY.fullmatch(word) for word in rest.split())
+    if _SECRET_TALK.search(rest):
+        return False
+    return all(_ORDINARY.fullmatch(w) and not _RANDOM_LABEL.search(w) for w in rest.split())
 
 
 def _is_plain_name(v: str) -> bool:
