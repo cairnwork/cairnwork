@@ -19,7 +19,7 @@ from conftest import commit_change, git
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from cairnwork import deferred_overlay, refusal_types, verify_candidate, verify_cli, workspace
+from cairnwork import verify_candidate, verify_cli, workspace
 from cairnwork.gitcmd import GitCommandError
 from cairnwork.p2p_probe_log import mask_secrets
 
@@ -42,6 +42,8 @@ def test_a_secret_behind_a_look_alike_key_is_masked(name: str, equals: str, secr
 @settings(max_examples=20, deadline=None)
 @given(_HIDDEN, _WORD)
 def test_task_and_test_commit_refusals_escape_hidden_characters(hidden: str, word: str) -> None:
+    from cairnwork import deferred_overlay, refusal_types  # absent in older source trees
+
     for error in (
         refusal_types.TaskRejected("CODE", word + hidden),
         deferred_overlay.TestCommitRejected("CODE", word + hidden),
@@ -65,7 +67,7 @@ def test_a_git_failure_is_escaped_in_the_refusal(hidden: str, word: str) -> None
         raise GitCommandError(f"git says {word}{hidden}")
 
     with patch.object(workspace, "run_git", fail):
-        with pytest.raises(refusal_types.CandidateRejected) as raised:
+        with pytest.raises(workspace.CandidateRejected) as raised:
             workspace._parents(Path("."), "a" * 40)
     said = str(raised.value)
     assert hidden not in said and word in said, ascii(said)
