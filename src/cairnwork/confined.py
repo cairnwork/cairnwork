@@ -18,7 +18,15 @@ from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass, replace
 
-from cairnwork import darwin_ps, proc_cwd, proc_restrict, proc_start, proc_wait, survivor_argv
+from cairnwork import (
+    darwin_ps,
+    proc_cwd,
+    proc_ns,
+    proc_restrict,
+    proc_start,
+    proc_wait,
+    survivor_argv,
+)
 from cairnwork.pipe_copy import MAX_LOG_BYTES as MAX_LOG_BYTES  # re-exported (verifiers)
 from cairnwork.pipe_copy import MAX_REPORT_BYTES as MAX_REPORT_BYTES  # re-exported (report_guard)
 from cairnwork.pipe_copy import _limit_file_size, copy_capped
@@ -60,12 +68,14 @@ def execute(
             preexec_fn=_limit_file_size,  # noqa: PLW1509 - only setrlimit, no locks
         )
         timed_out = finished = refused = ended = False
+        inits: list[int] = []
         try:  # the group is killed on any way out after the start, an interrupt included (#537)
             copier = threading.Thread(target=copy_capped, args=(process.stdout, log), daemon=True)
             copier.start()
             timed_out = not _wait_unreaped(process.pid, timeout, stop)
             # a run ended early by ``stop`` still has its main process, which reap() would count
             running = stop is not None and not timed_out and _running(process.pid)
+            inits = proc_ns.hold_inits(process.pid)  # before a kill orphans them; not in finally
             # Another account's processes: reap() kills them all and says how many were running.
             more = {"group": process.pid} if pgrp else {}  # #1849: pgid == pid (new session)
             escaped = (reap(1, **more) if running else reap(**more)) if reap is not None else 0
@@ -78,6 +88,7 @@ def execute(
             with suppress(subprocess.TimeoutExpired):  # bounded only after an interrupt
                 process.wait(timeout=None if finished else 10)
             ended = end_group(process.pid)  # the sweep skips this group, so it must be gone
+            proc_ns.await_exit(inits)  # the sandbox below it is in other groups
         survivors = _sweep_survivors(token, process.pid, dirs, mark, scope_roots, since) + escaped
         if refused:  # never clean: the group may still run
             survivors += survivor_argv.Survivors(1, (), ("group kill refused",))
