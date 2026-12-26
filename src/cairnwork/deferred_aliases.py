@@ -57,16 +57,23 @@ def imported_only(tree: ast.Module) -> frozenset[str]:
 
 
 _NAMESPACE = frozenset(("globals", "locals", "vars", "exec", "eval", "setattr", "builtins",
-                        "__builtins__", "__import__", "__dict__", "modules"))  # fmt: skip
+                        "__builtins__", "__import__", "__dict__", "modules", "__globals__",
+                        "f_globals", "import_module"))  # fmt: skip
 
 
 def object_is_builtin(tree: ast.Module) -> bool:
-    """Nothing in the file binds ``object``, and nothing in it names a way to write a namespace
-    at run time, so as a base it is the builtin (#2215)."""
+    """Nothing in the file binds ``object`` or writes an attribute of that name, and nothing in
+    it names, also as a string, a way to write a namespace at run time, so as a base it is the
+    builtin (#2215)."""
     for node in ast.walk(tree):
         name = getattr(node, "id", getattr(node, "attr", getattr(node, "name", None)))
+        if isinstance(node, ast.Constant):
+            name = node.value
         if isinstance(name, str) and name.split(".")[0] in _NAMESPACE:
             return False
+        if isinstance(node, ast.Attribute) and node.attr == "object":
+            if isinstance(node.ctx, (ast.Store, ast.Del)):
+                return False
     rebound = _rebound(tree)
     imports = (n for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom)))
     return (
