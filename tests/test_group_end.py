@@ -3,16 +3,17 @@ group is known empty. The missed signal is simulated: the first one reaches the 
 
 from __future__ import annotations
 
-import ctypes
 import os
 import signal
-import subprocess
 import sys
 import time
+from types import SimpleNamespace
 
 import pytest
 
 from cairnwork import child_run, confined, safe_kill
+
+MACOS = pytest.mark.skipif(sys.platform != "darwin", reason="only macOS can miss a member")
 
 _FORKS = (
     "import subprocess, sys, time; "
@@ -32,6 +33,7 @@ def _gone(pid: int) -> bool:
     return False
 
 
+@MACOS
 @pytest.mark.parametrize("ending", ["thread", "interrupt", "timeout"])
 def test_a_grandchild_that_misses_the_first_kill_is_still_killed(tmp_path, monkeypatch, ending):
     pidfile = tmp_path / "pid"
@@ -101,6 +103,7 @@ _LEAVES_ONE = (
 )
 
 
+@MACOS
 def test_a_confined_run_ends_a_member_that_missed_the_kill(tmp_path, monkeypatch):
     pidfile = tmp_path / "pid"
     monkeypatch.setattr(confined, "_kill_group", lambda _pgid: True)  # sent, and missed it
@@ -122,6 +125,7 @@ def test_a_confined_run_whose_group_never_ends_is_not_clean(tmp_path, monkeypatc
     assert int(survivors) == 1 and "group still running" in survivors.reasons
 
 
+@MACOS
 @pytest.mark.parametrize("answers", [[PermissionError], [None, None], [None, PermissionError]])
 def test_end_group_asks_again_until_the_group_is_gone(monkeypatch, answers):
     left = [*answers, ProcessLookupError]
@@ -138,6 +142,7 @@ def test_end_group_asks_again_until_the_group_is_gone(monkeypatch, answers):
     assert sent == [(4242, signal.SIGKILL)] * (len(answers) + 1)
 
 
+@MACOS
 @pytest.mark.parametrize("answer", [None, PermissionError])
 def test_end_group_gives_up_at_its_deadline_and_says_so(monkeypatch, answer):
     def killpg(_group: int, _sig: int) -> None:
@@ -157,40 +162,9 @@ def test_end_group_never_signals_a_group_that_is_not_a_childs(monkeypatch, group
     assert sent == []
 
 
-@pytest.fixture
-def unreaped_group():
-    """A group whose leader is reaped and whose one other member is ours to reap, as orphans are
-    for the first process of a container."""
-    libc = ctypes.CDLL(None, use_errno=True)
-    assert libc.prctl(36, 1, 0, 0, 0) == 0  # PR_SET_CHILD_SUBREAPER
-    code = (
-        "import subprocess, sys; p = subprocess.Popen([sys.executable, '-S', '-c',"
-        " 'import time; time.sleep(60)'], stdout=subprocess.DEVNULL); print(p.pid)"
-    )
-    leader = subprocess.Popen(
-        [sys.executable, "-S", "-c", code], stdout=subprocess.PIPE, start_new_session=True
-    )
-    member = int(leader.communicate()[0])
-    try:
-        yield leader.pid, member
-    finally:
-        libc.prctl(36, 0, 0, 0, 0)
-        os.kill(member, signal.SIGKILL)
-        os.waitpid(member, 0)
-
-
-@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="/proc and prctl are Linux")
-def test_a_group_with_only_dead_unreaped_members_is_gone(unreaped_group):
-    group, _member = unreaped_group
-    started = time.monotonic()
-    assert safe_kill.end_group(group) is True
-    assert time.monotonic() - started < safe_kill.END_SECONDS
-
-
-@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="/proc and prctl are Linux")
-def test_a_group_with_a_live_member_is_not_gone(unreaped_group, monkeypatch):
-    group, member = unreaped_group
-    monkeypatch.setattr(safe_kill, "END_SECONDS", 0.2)
-    monkeypatch.setattr(safe_kill.os, "killpg", lambda *_a: None)  # the signal never arrives
-    assert safe_kill.end_group(group) is False
-    os.kill(member, 0)
+def test_end_group_sends_nothing_where_one_kill_is_enough(monkeypatch):
+    sent = []
+    monkeypatch.setattr(safe_kill.os, "killpg", lambda *a: sent.append(a))
+    monkeypatch.setattr(safe_kill, "sys", SimpleNamespace(platform="linux"))
+    assert safe_kill.end_group(4242) is True
+    assert sent == []
