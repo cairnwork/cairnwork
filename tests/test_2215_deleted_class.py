@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from cairnwork import p2p_classify_child
 from cairnwork.p2p_collect import classify
 
 _X = "    def test_x(self):\n        pass\n"
@@ -78,3 +79,39 @@ def test_a_surviving_namesake_that_is_no_longer_collected_stays_dropped() -> Non
 @pytest.mark.parametrize("exposed", [None, ("t.py::_TestA::test_x",)])
 def test_without_a_clean_runtime_fact_the_deletion_stays_dropped(exposed) -> None:
     assert _side(_B, exposed=exposed).dropped == {_GONE}
+
+
+def test_a_namesake_collected_in_another_file_excuses_nothing() -> None:
+    other = "u.py::TestB::test_x"
+    side = _side(_B, (other,), _A + _B, (_GONE, other))
+    assert side.dropped == {_GONE}
+
+
+def test_a_kept_class_that_now_inherits_the_namesake_stays_dropped() -> None:
+    # only a deleted class looks past a namesake: TestA is still there and would run TestB's
+    new = _B + "class TestA(TestB):\n    def __init__(self):\n        pass\n"
+    assert _side(new).dropped == {_GONE}
+
+
+def test_a_name_spelled_another_way_with_the_plain_one_in_a_default_stays_dropped() -> None:
+    new = "class TestB:\n    def \uff54est_x(self, a='def test_x'):\n        pass\n"
+    assert _side(new).dropped == {_GONE}
+
+
+def test_many_deleted_classes_with_one_name_look_for_hidden_copies_once(monkeypatch) -> None:
+    gone = [f"t.py::TestA{n}::test_x" for n in range(6)]
+    base = "".join(f"class TestA{n}:\n" + _X for n in range(6)) + _B
+    asked = []
+    real = p2p_classify_child._hidden
+    monkeypatch.setattr(p2p_classify_child, "_hidden", lambda *a: asked.append(a[2:4]) or real(*a))
+    payload = {
+        "base_ids": [*gone, _KEPT],
+        "test_ids": [_KEPT],
+        "edited": ["t.py"],
+        "exposed": [],
+        "changed_test_files": ["t.py"],
+        "sources": {"base": {"t.py": base}, "test": {"t.py": _B}},
+    }
+    got = p2p_classify_child.classify_payload(payload)
+    assert got == {"removed": gone, "dropped": []}
+    assert asked == [("test_x", "t.py")]

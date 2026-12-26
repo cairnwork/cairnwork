@@ -6,6 +6,7 @@ import ast
 import json
 import re
 import sys
+from functools import cache
 
 from cairnwork.collect_reader import _valid_exposed_id
 from cairnwork.node_file import file_part, name_part
@@ -43,6 +44,11 @@ def classify_payload(data: dict) -> dict:
     texts, bases, test_trees, removed, dropped = {}, {}, {}, set(), set()
     import_time: dict[str, bool] = {}
     collected_funcs = {_function(n) for n in test_ids}
+
+    @cache  # the slow part, and the same for every deleted class that had a test of this name
+    def hidden(path: str, name: str) -> bool:
+        return _hidden(test_trees[path], bases[path], name, path, test_ids, base_ids)
+
     for nodeid in base_ids - test_ids:
         path = _file(nodeid)
         gone = False
@@ -63,7 +69,7 @@ def classify_payload(data: dict) -> dict:
                     and not _still_mentions(
                         test_tree, owners, name, texts[path], path, base_ids & test_ids
                     )
-                    and not _hidden(test_tree, bases[path], name, path, test_ids, base_ids)
+                    and not hidden(path, name)
                     and not import_time[path]
                 )
             else:
@@ -156,10 +162,9 @@ def _still_mentions(tree, owners, name, text, path, survivors) -> bool:
             if _file(nodeid) == path and last == name and chain:
                 _blank_def(tree, chain, name, lines)
         text = "".join(lines)
-        blanked = _tree(text)
-        if blanked is None:
+        tree = _tree(text)
+        if tree is None:
             return True
-        tree = blanked
     return _scope_mentions(tree, owners, name, text)
 
 

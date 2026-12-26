@@ -59,7 +59,7 @@ def imported_only(tree: ast.Module) -> frozenset[str]:
 
 _NAMESPACE = frozenset(("globals", "locals", "vars", "exec", "eval", "setattr", "builtins",
                         "__builtins__", "__import__", "__dict__", "modules", "__globals__",
-                        "f_globals", "import_module"))  # fmt: skip
+                        "f_globals", "f_locals", "import_module"))  # fmt: skip
 
 
 def object_is_builtin(tree: ast.Module) -> bool:
