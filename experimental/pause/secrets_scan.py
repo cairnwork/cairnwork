@@ -156,7 +156,10 @@ def _scan_view(text: str, names: tuple[str, ...]) -> list[str]:
                     if (
                         word is not None
                         and _is_placeholder(value)
-                        and _only_closers_follow(candidate, match)
+                        and (
+                            _only_closers_follow(candidate, match)
+                            or _ordinary_words_follow(candidate, match)
+                        )
                     ):
                         continue
                 if (
@@ -238,6 +241,27 @@ def _only_closers_follow(text: str, match: re.Match[str]) -> bool:
     end may follow; any other code (operator, ``if``, ``\\`` continuation) voids the exemption."""
     rest = re.split(r"[\r\n\v\f\x85\u2028\u2029]", text[match.end("value") :], maxsplit=1)[0]
     return re.fullmatch(r"[ \t,;)\]}]*(?:#.*)?", rest) is not None
+
+
+# one ordinary argument or word: a short option, a bare URL or ./script, or a plain word with
+# sentence punctuation. No digits outside the URL host and port, quotes, operators or ``=``.
+_ORDINARY = re.compile(
+    r"\(?(?:-[a-z]{1,3}|--[a-z]{1,15}(?:-[a-z]{1,15}){0,3}"
+    r"|https?://[a-z0-9.-]{1,60}(?::\d{1,5})?(?:/[a-z]{0,15}(?:/v\d)?)*"
+    r"|\./[a-z_-]{1,20}(?:\.[a-z]{1,4})?"
+    r"|[A-Za-z][a-z]{0,11}(?:\.py)?)[)\]}]*[.,;:!?]?"
+)
+
+
+def _ordinary_words_follow(text: str, match: re.Match[str]) -> bool:
+    """#2215: a <name>, ${NAME} or $NAME placeholder followed only by ordinary arguments or
+    prose on its line. Code lookups and calls stay with ``_only_closers_follow``."""
+    v = match.group("value").strip("\"'`").rstrip(",;")
+    closers = len(v) - len(v.rstrip(")]}"))  # the brace of ${NAME} may or may not be one
+    if not any(_is_plain_name(v[: len(v) - n]) for n in range(closers + 1)):
+        return False
+    rest = re.split(r"[\r\n\v\f\x85\u2028\u2029]", text[match.end("value") :], maxsplit=1)[0]
+    return all(_ORDINARY.fullmatch(word) for word in rest.split())
 
 
 def _is_plain_name(v: str) -> bool:
