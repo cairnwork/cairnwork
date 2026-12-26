@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import re
 
 _DEFS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 
@@ -62,10 +63,16 @@ _NAMESPACE = frozenset(("globals", "locals", "vars", "exec", "eval", "setattr", 
 
 
 def object_is_builtin(tree: ast.Module) -> bool:
-    """Nothing in the file binds ``object`` or writes an attribute of that name, and nothing in
-    it names, also as a string, a way to write a namespace at run time, so as a base it is the
-    builtin (#2215)."""
+    """Nothing in the file binds ``object``, writes an attribute or passes an argument of that
+    name or has it in a string (docstrings aside), and nothing in it names, also as a string, a
+    way to write a namespace at run time, so as a base it is the builtin (#2215)."""
+    docs = {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Expr)}
     for node in ast.walk(tree):
+        if isinstance(node, ast.keyword) and node.arg == "object":
+            return False
+        if isinstance(node, ast.Constant) and id(node) not in docs:
+            if re.search(r"\bobject\b", str(node.value)):
+                return False
         name = getattr(node, "id", getattr(node, "attr", getattr(node, "name", None)))
         if isinstance(node, ast.Constant):
             name = node.value

@@ -18,7 +18,12 @@ def _ids(source: str) -> set[str]:
 
 @pytest.mark.parametrize(
     ("prefix", "base"),
-    [("", "object"), ("from helpers import Mixin\n", "Mixin"), ("import x\n", "object")],
+    [
+        ("", "object"),
+        ("from helpers import Mixin\n", "Mixin"),
+        ("import x\n", "object"),
+        ('"""An object."""\n', "object"),
+    ],
 )
 def test_a_known_external_base_pulls_in_no_earlier_class(prefix: str, base: str) -> None:
     assert _ids(prefix + _A + _B.format(base=base)) == {"TestA::test_a", "TestB::test_b"}
@@ -43,6 +48,9 @@ def test_a_known_external_base_pulls_in_no_earlier_class(prefix: str, base: str)
         "import inspect\ninspect.currentframe().f_globals['object'] = TestA\n",
         "import importlib\nimportlib.import_module(__name__).object = TestA\n",
         "import t\nt.object = TestA\n",
+        "import t\nt.put(__name__, 'object', TestA)\n",
+        "import t\nt.put(object=TestA)\n",
+        "import t\nt.run(b'object = TestA')\n",
         "import t\ndel t.object\n",
         "for object in BASES:\n    pass\n",
         "with ctx() as object:\n    pass\n",
