@@ -42,19 +42,6 @@ class RecordNotVerified(AttestError):
     code: str = "RECORD_NOT_VERIFIED"
 
 
-def _pairs_no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    res: dict[str, Any] = {}
-    for key, value in pairs:
-        if key in res:
-            raise RecordMalformed(f"duplicate key in JSON: {key!r}", code="DUPLICATE_KEY")
-        res[key] = value
-    return res
-
-
-def _reject_constant(val: str) -> Any:
-    raise RecordMalformed(f"unsupported JSON constant: {val!r}", code="RECORD_MALFORMED")
-
-
 def parse_strict_json(
     raw: str,
     *,
