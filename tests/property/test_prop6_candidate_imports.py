@@ -78,8 +78,9 @@ def test_a_modified_unique_module_outside_an_import_root_is_a_shadow(module, fol
         assert find_shadow_file(repo, commit, changed={path: "MODIFY"}) == path
 
 
+@pytest.mark.parametrize("form", ["str", "list", "tuple"])
 @PROP
-@given(name=NAMES, form=st.sampled_from(["str", "list", "tuple"]))
+@given(name=NAMES)
 def test_a_test_module_cannot_load_a_changed_plugin(name, form):
     from cairnwork.conftest_check import check_conftests
     from cairnwork.deferred_overlay import TestCommitRejected
@@ -106,8 +107,9 @@ def python(tmp_path_factory):
     return make_site(tmp_path_factory.mktemp("prop6-site"))
 
 
+@pytest.mark.parametrize("base_form", ["NFC", "NFD"])
 @PROP
-@given(name=NAMES, letter=st.sampled_from("éèöüñå"), base_form=st.sampled_from(["NFC", "NFD"]))
+@given(name=NAMES, letter=st.sampled_from("éèöüñå"))
 def test_a_namespace_shadow_is_seen_in_either_unicode_spelling(python, name, letter, base_form):
     from cairnwork.namespace_shadow import namespace_shadows
 

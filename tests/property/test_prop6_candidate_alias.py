@@ -10,7 +10,6 @@ from __future__ import annotations
 import pytest
 from conftest import commit_change, git
 from hypothesis import given
-from hypothesis import strategies as st
 from prop6_common import NAMES, PROP, changed, scratch
 
 from cairnwork import candidate_sys_path
@@ -45,15 +44,17 @@ def _refused(repo, files, base_files=None):
 
 
 @pytest.mark.parametrize("receiver", sorted(RECEIVERS))
+@pytest.mark.parametrize("use", USES, ids=["insert", "append", "modules"])
 @PROP
-@given(name=NAMES, use=st.sampled_from(USES))
+@given(name=NAMES)
 def test_the_search_path_and_tables_are_machinery_on_any_receiver(receiver, name, use):
     with scratch() as repo:
         _refused(repo, {"src/a.py": SHADOW + RECEIVERS[receiver].format(r=name, use=use)})
 
 
+@pytest.mark.parametrize("holder", ["module", "function"])
 @PROP
-@given(name=NAMES, holder=st.sampled_from(["module", "function"]))
+@given(name=NAMES)
 def test_a_changed_docstring_that_is_read_as_data_is_refused(name, holder):
     edit = "p.insert(0, __doc__)\n" if holder == "module" else "p.insert(0, helper.__doc__)\n"
 
@@ -66,8 +67,9 @@ def test_a_changed_docstring_that_is_read_as_data_is_refused(name, holder):
         _refused(repo, {"src/a.py": source(name)}, {"src/a.py": source("old")})
 
 
+@pytest.mark.parametrize("how", ["comment", "blank", "docstring", "statement"])
 @PROP
-@given(name=NAMES, how=st.sampled_from(["comment", "blank", "docstring", "statement"]))
+@given(name=NAMES)
 def test_any_byte_change_to_a_file_that_binds_the_path_and_writes_is_refused(name, how):
     frozen = WRITE + BOUND + "p.insert(0, '/safe')\n"
     prefix = {

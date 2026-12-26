@@ -28,12 +28,9 @@ def _plugin() -> dict:
     return space
 
 
+@pytest.mark.parametrize("shape", ["object", "true_int", "str_subclass"])
 @PROP
-@given(
-    name=NAMES,
-    reason=st.text(min_size=1, max_size=12).filter(str.isalnum),
-    shape=st.sampled_from(["object", "true_int", "str_subclass"]),
-)
+@given(name=NAMES, reason=st.text(min_size=1, max_size=12).filter(str.isalnum))
 def test_a_non_str_xfail_reason_does_not_hide_a_skip(name, reason, shape):
     class Truthy:
         def __bool__(self):
@@ -52,8 +49,16 @@ def test_a_non_str_xfail_reason_does_not_hide_a_skip(name, reason, shape):
     assert reporter._skips == {node: {"kind": "runtime", "reason": reason}}
 
 
+def _origin(code: types.CodeType, top: str):
+    """What the guard records for a setup denial raised by ``code``."""
+    with pytest.raises(PermissionError) as got:
+        types.FunctionType(code, {})()
+    return _plugin()["_denied_origin"](ExceptionInfo.from_exception(got.value), top)
+
+
+@pytest.mark.parametrize("field", ["co_filename", "co_name"])
 @PROP
-@given(name=NAMES, field=st.sampled_from(["co_filename", "co_name"]))
+@given(name=NAMES)
 def test_a_str_subclass_code_file_or_name_records_no_setup_denial(name, field):
     class Name(str):
         pass
@@ -63,9 +68,7 @@ def test_a_str_subclass_code_file_or_name_records_no_setup_denial(name, field):
 
     top = os.path.realpath(os.getcwd())
     code = raiser.__code__.replace(co_filename=os.path.join(top, f"test_{name}.py"))
+    assert _origin(code, top) is not None  # control: plain str is attributed
     renamed: Any = {field: Name(getattr(code, field))}
     code = code.replace(**renamed)
-    with pytest.raises(PermissionError) as got:
-        types.FunctionType(code, {})()
-    info = ExceptionInfo.from_exception(got.value)
-    assert _plugin()["_denied_origin"](info, top) is None  # doubt, never an attribution
+    assert _origin(code, top) is None  # doubt, never an attribution

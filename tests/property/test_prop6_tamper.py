@@ -7,18 +7,18 @@ from __future__ import annotations
 
 import pytest
 from hypothesis import given
-from hypothesis import strategies as st
 from prop6_common import NAMES, PROP
 
 from cairnwork.tamper_scan import scan_added_lines
 
-PATHS = st.sampled_from(["tests/test_x.py", "tests/conftest.py", "src/lib.py"])
+PATHS = ["tests/test_x.py", "tests/conftest.py", "src/lib.py"]
 
 
 def _rules(path, source):
     return {f.rule for f in scan_added_lines(path, list(enumerate(source.splitlines(), start=1)))}
 
 
+@pytest.mark.parametrize("path", PATHS)
 @pytest.mark.parametrize(
     "form",
     [
@@ -28,22 +28,21 @@ def _rules(path, source):
     ids=["module_alias", "table_alias"],
 )
 @PROP
-@given(alias=NAMES, path=PATHS)
+@given(alias=NAMES)
 def test_a_forged_module_entry_is_found_through_an_alias(form, alias, path):
     assert "sys_modules_write" in _rules(path, form.format(a=alias))
 
 
+@pytest.mark.parametrize("path", PATHS)
 @PROP
-@given(name=NAMES, path=PATHS)
+@given(name=NAMES)
 def test_any_mention_of_pycache_prefix_is_refused(name, path):
     assert "pycache_prefix" in _rules(path, f"import sys as {name}\n{name}.pycache_prefix = 'd'")
 
 
+@pytest.mark.parametrize("path", PATHS)
+@pytest.mark.parametrize("hook", ["meta_path", "path_hooks", "path_importer_cache"])
 @PROP
-@given(
-    alias=NAMES,
-    hook=st.sampled_from(["meta_path", "path_hooks", "path_importer_cache"]),
-    path=PATHS,
-)
+@given(alias=NAMES)
 def test_redirecting_later_imports_is_refused_on_any_receiver(alias, hook, path):
     assert hook in _rules(path, f"import sys as {alias}\nfound = {alias}.{hook}")

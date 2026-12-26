@@ -9,7 +9,6 @@ from __future__ import annotations
 import pytest
 from conftest import commit_change, git
 from hypothesis import assume, given
-from hypothesis import strategies as st
 from prop6_common import NAMES, PROP, scratch
 
 import cairnwork.deferred_tests as dt
@@ -57,8 +56,9 @@ def test_a_changed_class_decorator_changes_each_of_its_tests(name):
     assert f"tests/test_h.py::TestK::test_{name}" in found
 
 
+@pytest.mark.parametrize("part", ["file", "directory"])
 @PROP
-@given(name=NAMES, part=st.sampled_from(["file", "directory"]))
+@given(name=NAMES)
 def test_a_case_only_variant_of_a_base_path_is_refused_at_scope(name, part):
     old = f"tests/{name}/test_{name}.py"
     new = (
@@ -79,12 +79,10 @@ def test_a_case_only_variant_of_a_base_path_is_refused_at_scope(name, part):
     assert got.value.code == "TEST_COMMIT_SCOPE"
 
 
+@pytest.mark.parametrize("kind", [".dist-info", ".egg-info", ".DIST-INFO", ".Egg-Info"])
+@pytest.mark.parametrize("status", ["A", "M", "D"])
 @PROP
-@given(
-    name=NAMES,
-    kind=st.sampled_from([".dist-info", ".egg-info", ".DIST-INFO", ".Egg-Info"]),
-    status=st.sampled_from(["A", "M", "D"]),
-)
+@given(name=NAMES)
 def test_entry_point_metadata_is_out_of_scope(name, kind, status):
     assume(not name.startswith("test"))
     assert dt.out_of_scope(f"tests/{name}{kind}/entry_points.txt", status)

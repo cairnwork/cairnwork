@@ -16,18 +16,22 @@ from prop6_common import NAMES, PROP, scratch
 from cairnwork.notary import NotaryInputError
 
 # what nexus-core's _require_ids refuses, built from the one id the fixture observes
-_SPACE = st.sampled_from([" ", "\t", "\n", "  "])
-_BAD_IDS = st.one_of(
-    st.integers(min_value=2, max_value=4).map(lambda n: ["pytest"] * n),
-    st.just([]),
-    _SPACE.map(lambda s: [s + "pytest"]),
-    _SPACE.map(lambda s: ["pytest" + s]),
-    st.sampled_from([["pytest\x00"], [""]]),
-)
+_BAD_IDS = {
+    "none": [],
+    "empty": [""],
+    "nul": ["pytest\x00"],
+    "twice": ["pytest", "pytest"],
+    "four_times": ["pytest"] * 4,
+    "space_before": [" pytest"],
+    "space_after": ["pytest "],
+    "tab_before": ["\tpytest"],
+    "tab_after": ["pytest\t"],
+    "newline_before": ["\npytest"],
+    "newline_after": ["pytest\n"],
+}
 
 
-@PROP
-@given(ids=_BAD_IDS)
+@pytest.mark.parametrize("ids", list(_BAD_IDS.values()), ids=list(_BAD_IDS))
 def test_required_ids_core_refuses_never_verify(ids):
     from tests.attest.test_receipt_consistency import _chained, _v01
 
