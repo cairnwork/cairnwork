@@ -1,0 +1,101 @@
+"""#2215 (#1282): the builtin ``object`` as a base names no earlier class of the file."""
+
+from __future__ import annotations
+
+import ast
+
+import pytest
+
+from cairnwork.deferred_nodes import test_functions as derive
+
+_A = "class TestA:\n    def test_a(self):\n        pass\n"
+_B = "class TestB({base}):\n    def test_b(self):\n        pass\n"
+
+
+def _ids(source: str) -> set[str]:
+    return set(derive(ast.parse(source))[0])
+
+
+@pytest.mark.parametrize(
+    ("prefix", "base"),
+    [("", "object"), ("from helpers import Mixin\n", "Mixin"), ("import x\n", "object")],
+)
+def test_a_known_external_base_pulls_in_no_earlier_class(prefix: str, base: str) -> None:
+    assert _ids(prefix + _A + _B.format(base=base)) == {"TestA::test_a", "TestB::test_b"}
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "object = make()\n",
+        "object: type = make()\n",
+        "if FLAG:\n    from helpers import object\n",
+        "from helpers import *\n",
+        "globals()['object'] = TestA\n",
+        "globals().update(object=TestA)\n",
+        "import builtins\nbuiltins.object = TestA\n",
+        "from builtins import __dict__ as d\nd['object'] = TestA\n",
+        "import sys\nsetattr(sys.modules[__name__], 'object', TestA)\n",
+        "exec('object = TestA')\n",
+        "for object in BASES:\n    pass\n",
+        "with ctx() as object:\n    pass\n",
+        "try:\n    pass\nexcept Exception as object:\n    pass\n",
+        "def object():\n    pass\n",
+        "def f():\n    global object\n    object = make()\n",
+        "if (object := make()):\n    pass\n",
+        "match make():\n    case object:\n        pass\n",
+    ],
+)
+def test_a_rebound_object_keeps_the_conservative_reading(prefix: str) -> None:
+    assert "TestB::test_a" in _ids(prefix + _A + _B.format(base="object"))
+
+
+@pytest.mark.parametrize(
+    "prefix", ["from helpers import object\n", "from helpers import Base as object\n"]
+)
+def test_an_imported_object_keeps_the_earlier_class_flags(prefix: str) -> None:
+    # as any imported base (#1833): no methods, but the flags stay unknown
+    source = prefix + "class TestA:\n    def __init__(self):\n        pass\n"
+    source += _B.format(base="object")
+    assert derive(ast.parse(source))[1] == frozenset({"TestA", "TestB"})
+
+
+def test_object_bound_to_an_earlier_class_is_still_inherited() -> None:
+    assert "TestB::test_a" in _ids(_A + "object = TestA\n" + _B.format(base="object"))
+
+
+@pytest.mark.parametrize("base", ["Unknown", "make_base", "Exception"])
+def test_other_unresolved_names_stay_conservative(base: str) -> None:
+    assert "TestB::test_a" in _ids(_A + _B.format(base=base))
+
+
+def test_object_beside_a_real_parent_still_inherits_the_parent() -> None:
+    assert "TestB::test_a" in _ids(_A + _B.format(base="TestA, object"))
+
+
+def test_object_does_not_take_an_earlier_class_init_flag() -> None:
+    source = "class TestA:\n    def __init__(self):\n        pass\n" + _B.format(base="object")
+    assert derive(ast.parse(source))[1] == frozenset({"TestA"})
+
+
+@pytest.mark.parametrize(
+    ("prefix", "base"), [("", "object"), ("from helpers import Mixin\n", "Mixin")]
+)
+def test_a_nested_class_with_a_known_external_base_gets_no_phantom(prefix: str, base: str) -> None:
+    source = (
+        prefix
+        + _A
+        + "class TestOuter:\n"
+        + f"    class TestIn({base}):\n        def test_b(self):\n            pass\n"
+    )
+    assert _ids(source) == {"TestA::test_a", "TestOuter::TestIn::test_b"}
+
+
+def test_a_nested_class_with_a_rebound_mixin_stays_conservative() -> None:
+    source = (
+        "from helpers import Mixin\n"
+        + _A
+        + "class TestOuter:\n    Mixin = TestA\n"
+        + "    class TestIn(Mixin):\n        def test_b(self):\n            pass\n"
+    )
+    assert "TestOuter::TestIn::test_a" in _ids(source)

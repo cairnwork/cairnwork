@@ -49,13 +49,41 @@ def imported_only(tree: ast.Module) -> frozenset[str]:
     self-import or a runtime rebind is the residual). A star import hides which names it binds,
     so then nothing is claimed."""
     imported: set[str] = set()
-    rebound: set[str] = set()
     for stmt in tree.body:
         if isinstance(stmt, (ast.Import, ast.ImportFrom)):
             imported.update((a.asname or a.name).split(".")[0] for a in stmt.names)
+    rebound = _rebound(tree)
+    return frozenset() if rebound is None else frozenset(imported - rebound)
+
+
+_NAMESPACE = frozenset(("globals", "locals", "vars", "exec", "eval", "setattr", "builtins",
+                        "__builtins__", "__import__", "__dict__", "modules"))  # fmt: skip
+
+
+def object_is_builtin(tree: ast.Module) -> bool:
+    """Nothing in the file binds ``object``, and nothing in it names a way to write a namespace
+    at run time, so as a base it is the builtin (#2215)."""
+    for node in ast.walk(tree):
+        name = getattr(node, "id", getattr(node, "attr", getattr(node, "name", None)))
+        if isinstance(name, str) and name.split(".")[0] in _NAMESPACE:
+            return False
+    rebound = _rebound(tree)
+    imports = (n for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom)))
+    return (
+        rebound is not None
+        and "object" not in rebound
+        and not any(
+            (a.asname or a.name).split(".")[0] == "object" for n in imports for a in n.names
+        )
+    )
+
+
+def _rebound(tree: ast.Module) -> set[str] | None:
+    """Names bound at any depth by something but an import; None with a star import."""
+    rebound: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and any(a.name == "*" for a in node.names):
-            return frozenset()  # at any depth: an ``if`` or ``try`` around it binds as well
+            return None  # at any depth: an ``if`` or ``try`` around it binds as well
         if isinstance(node, _DEFS):
             rebound.add(node.name)
         elif isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
@@ -68,4 +96,4 @@ def imported_only(tree: ast.Module) -> frozenset[str]:
             rebound.add(node.name)
         elif isinstance(node, ast.MatchMapping) and node.rest:
             rebound.add(node.rest)
-    return frozenset(imported - rebound)
+    return rebound

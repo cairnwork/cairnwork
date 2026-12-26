@@ -52,7 +52,7 @@ import hashlib
 from collections.abc import Container
 from pathlib import Path
 
-from cairnwork.deferred_aliases import class_aliases, imported_only
+from cairnwork.deferred_aliases import class_aliases, imported_only, object_is_builtin
 from cairnwork.deferred_overlay import TestCommitRejected
 from cairnwork.gitcmd import GitCommandError, run_git_bytes
 
@@ -95,7 +95,7 @@ def test_functions(tree: ast.Module) -> tuple[dict[str, str], frozenset[str]]:
                 functions.update({f"{node.name}::{n}": body for n, body in tests.items()})
                 if blocked:
                     uncollected.add(node.name)
-            _nested_members(node, node.name, functions, reach, classes)
+            _nested_members(node, node.name, functions, reach, classes, external)
     return functions, frozenset(uncollected)
 
 
@@ -132,6 +132,8 @@ def _members(
             for name, body in inherited.items():  # every base's: the MRO may pick a later one's
                 if name not in own:  # (#1009); a change to any of them reads as a change
                     methods[name] = _digest(methods.get(name, "") + body)  # bounded per level
+        elif target == "object" and reach.plain_object:
+            continue  # the builtin: no tests and no flags from any earlier class (#2215)
         elif target and not target.endswith("TestCase"):
             # An unresolved or ambiguous base may name any earlier same-file class. An imported-only
             # base is not one of them, so it pulls in no methods; its flags stay unknown (#1833).
@@ -150,6 +152,7 @@ def _nested_members(
     functions: dict[str, str],
     reach: _Reach,
     parents: dict[str, _Class],
+    external: frozenset[str],
 ) -> None:
     """Fingerprint tests in nested classes under every enclosing class marker."""
     for item in node.body:
@@ -158,18 +161,18 @@ def _nested_members(
         local = dict(parents)
         for child in node.body:
             if isinstance(child, ast.ClassDef):
-                local[child.name] = _members(child, local, reach)
-        methods, blocked, case, marks = _members(item, local, reach)
+                local[child.name] = _members(child, local, reach, external=external)
+        methods, blocked, case, marks = _members(item, local, reach, external=external)
         tests = {name: body for name, body in methods.items() if name.startswith("test")}
         if item.name.startswith("Test") or case:
             outer = reach([_shell(node)])
             own = "".join(ast.dump(d) for d in item.decorator_list)
-            inherited = "".join(_members(node, parents, reach)[0].values())
+            inherited = "".join(_members(node, parents, reach, external=external)[0].values())
             for name, body in tests.items():
                 functions[f"{prefix}::{item.name}::{name}"] = _digest(
                     (own if blocked else reach.module + outer + inherited + marks) + body
                 )
-        _nested_members(item, f"{prefix}::{item.name}", functions, reach, local)
+        _nested_members(item, f"{prefix}::{item.name}", functions, reach, local, external)
 
 
 class _Reach:
@@ -186,6 +189,7 @@ class _Reach:
         self._dumps: dict[int, str] = {}
         self._found: dict[frozenset[str], str] = {}
         self._read: dict[int, list[str]] = {}
+        self.plain_object = object_is_builtin(tree)
         rest = []
         for stmt in tree.body:
             names = _binds(stmt)
