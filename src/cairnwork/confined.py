@@ -23,7 +23,7 @@ from cairnwork.pipe_copy import MAX_LOG_BYTES as MAX_LOG_BYTES  # re-exported (v
 from cairnwork.pipe_copy import MAX_REPORT_BYTES as MAX_REPORT_BYTES  # re-exported (report_guard)
 from cairnwork.pipe_copy import _limit_file_size, copy_capped
 from cairnwork.proc_linux import _linux_environment, _linux_processes  # moved (#814): size cap
-from cairnwork.safe_kill import safe_killpg
+from cairnwork.safe_kill import end_group, safe_killpg
 
 RUN_TOKEN_VAR = "CAIRNWORK_VERIFIER_RUN"
 ATTEMPT_ENV = "CAIRNWORK_ATTEMPT"  # marks every process of an attempt, for recovery
@@ -59,7 +59,7 @@ def execute(
             pass_fds=pass_fds,  # descriptors the child inherits on purpose (report_channel)
             preexec_fn=_limit_file_size,  # noqa: PLW1509 - only setrlimit, no locks
         )
-        timed_out = finished = refused = False
+        timed_out = finished = refused = ended = False
         try:  # the group is killed on any way out after the start, an interrupt included (#537)
             copier = threading.Thread(target=copy_capped, args=(process.stdout, log), daemon=True)
             copier.start()
@@ -77,9 +77,12 @@ def execute(
                     reap()
             with suppress(subprocess.TimeoutExpired):  # bounded only after an interrupt
                 process.wait(timeout=None if finished else 10)
+            ended = end_group(process.pid)  # the sweep skips this group, so it must be gone
         survivors = _sweep_survivors(token, process.pid, dirs, mark, scope_roots, since) + escaped
         if refused:  # never clean: the group may still run
             survivors += survivor_argv.Survivors(1, (), ("group kill refused",))
+        elif not ended:
+            survivors += survivor_argv.Survivors(1, (), ("group still running",))
         copier.join(timeout=10)  # a descendant that escaped the group may hold the pipe
         if copier.is_alive():
             survivors = survivor_argv.Survivors(

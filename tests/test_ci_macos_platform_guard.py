@@ -41,6 +41,7 @@ SRC_PLATFORM_MODULES = {
     "src/cairnwork/proc_start.py",
     "src/cairnwork/protection.py",
     "src/cairnwork/run_scrub.py",
+    "src/cairnwork/safe_kill.py",
     "src/cairnwork/survivor_argv.py",
     "src/cairnwork/verifier_account.py",
     "src/cairnwork/verifier_escape.py",

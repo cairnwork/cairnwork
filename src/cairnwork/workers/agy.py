@@ -34,7 +34,7 @@ from pathlib import Path
 
 from cairnwork import proc_cwd, proc_start, provenance
 from cairnwork.confined import ATTEMPT_ENV, Sweep, confirm_gone, copy_capped, sweep_marked
-from cairnwork.safe_kill import safe_killpg
+from cairnwork.safe_kill import end_group, safe_killpg
 from cairnwork.unswept import WorkerMayLive
 from cairnwork.workers import agy_dispatch, agy_receipts
 from cairnwork.workers.agy_streams import close_streams, fail_cleanup
@@ -380,6 +380,7 @@ def _stop(
     except (ProcessLookupError, PermissionError):
         pass  # the group is already gone
     process.wait()
+    refused = not end_group(process.pid) or refused  # the sweep skips this group: must be gone
 
     by_cwd: set[int] = set()
 
