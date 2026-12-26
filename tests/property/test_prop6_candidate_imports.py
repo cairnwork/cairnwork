@@ -96,8 +96,9 @@ def test_a_test_module_cannot_load_a_changed_plugin(name, form):
                 paths[1]: "def pytest_collection_modifyitems(items):\n    pass\n",
             },
         )
-        with pytest.raises(TestCommitRejected):
+        with pytest.raises(TestCommitRejected) as got:
             check_conftests(repo, base, commit, paths)
+    assert got.value.code == "TEST_COMMIT_CONFTEST_STATIC"
 
 
 @pytest.fixture(scope="module")

@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from prop6_common import PROP, scratch
+from prop6_common import NAMES, PROP, scratch
 
 from cairnwork.notary import NotaryInputError
 
@@ -42,20 +42,22 @@ def test_required_ids_core_refuses_never_verify(ids):
 
 
 @PROP
-@given(wrong=st.sampled_from(["head_tree", "wrong_parent"]))
-def test_the_notary_refuses_an_executed_tree_that_is_not_head_under_the_tests(wrong):
-    from tests.attest.binding_helpers import TESTS, executed, git, notarize_bound, producer
+@given(extra=st.one_of(st.none(), NAMES))
+def test_the_notary_refuses_an_executed_tree_that_is_not_head_under_the_tests(extra):
+    from tests.attest.binding_helpers import git, notarize_bound, producer
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         p = producer(root)
         work = p["work"]
-        if wrong == "wrong_parent":
-            tree, _ = executed(work, p["head"], p["tests"], tuple(sorted(TESTS)))
-            parent = p["base"]
+        # head's own tree (no tests laid over it), or that plus a file nobody committed as a test
+        if extra is not None:
+            git(work, "read-tree", p["head"])
+            blob = git(work, "rev-parse", f"{p['head']}:src/a.py")
+            git(work, "update-index", "--add", "--cacheinfo", f"100644,{blob},src/{extra}.py")
+            tree = git(work, "write-tree")
         else:
             tree = git(work, "rev-parse", f"{p['head']}^{{tree}}")
-            parent = p["head"]
-        judged = git(work, "commit-tree", tree, "-p", parent, "-m", "judged")
-        with pytest.raises(NotaryInputError):
+        judged = git(work, "commit-tree", tree, "-p", p["head"], "-m", "judged")
+        with pytest.raises(NotaryInputError, match="executed_tree"):
             notarize_bound(root / "state", p, tree_and_judged=(tree, judged), unchecked=False)

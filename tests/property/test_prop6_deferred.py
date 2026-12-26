@@ -41,8 +41,9 @@ def test_a_changed_test_the_reader_cannot_see_is_refused(form, name):
         old, new = (HIDDEN[form].format(n=name, v=v) for v in (1, 0))
         base = commit_change(repo, {"tests/test_h.py": KEEP + old})
         commit = commit_change(repo, {"tests/test_h.py": KEEP + new})
-        with pytest.raises(dt.TestCommitRejected):
+        with pytest.raises(dt.TestCommitRejected) as got:
             dt.new_tests(repo, base, commit, ("tests/test_h.py",))
+    assert got.value.code == "DEFERRED_TESTS_UNREADABLE"
 
 
 @PROP
