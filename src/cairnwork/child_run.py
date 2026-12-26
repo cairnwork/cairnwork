@@ -13,6 +13,8 @@ import subprocess
 import threading
 import time
 
+from cairnwork.safe_kill import end_group
+
 _PS = "/bin/ps"
 _POLL_SECONDS = 0.05
 GAUGE_FAILED = 1000  # return code: the memory gauge could not be read (not a real exit status)
@@ -78,6 +80,7 @@ def run_child(argv, payload, *, timeout, output_cap, memory_limit=None):
         if process is not None:  # every exit path: kill the whole group, reap the child
             _kill_child_group(process.pid)
             process.wait()
+            end_group(process.pid)  # one signal can miss a grandchild that is being forked
 
 
 def _wait(process, timeout, memory_limit):
