@@ -6,6 +6,8 @@ Sources: 6b0c5890 (#686), 9b5a7be5 (#690), 85014480 (#587), 09aa84e0 (#221).
 
 from __future__ import annotations
 
+from typing import Any
+
 from hypothesis import Phase, given, settings
 from hypothesis import strategies as st
 
@@ -16,8 +18,8 @@ _NAME = st.from_regex(r"\Adep_[a-z]{1,8}\Z")
 
 def _rules(path: str, rows: list[str], data: bytes | None = None, start: int = 1) -> set[str]:
     lines = list(enumerate(rows, start))
-    extra = () if data is None else (data,)  # older source trees take no file bytes
-    return {f.rule for f in scan_added_lines(path, lines, *extra)}
+    extra: dict[str, Any] = {} if data is None else {"data": data}  # older trees take no bytes
+    return {f.rule for f in scan_added_lines(path, lines, **extra)}
 
 
 @settings(max_examples=10, deadline=None)

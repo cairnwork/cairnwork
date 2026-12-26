@@ -107,7 +107,7 @@ def test_an_out_of_scope_path_is_escaped_in_the_refusal(hidden: str, word: str) 
     assert "OUT_OF_SCOPE" in said and hidden not in f"{out.get('reason')}{out.get('detail')}", out
 
 
-@settings(max_examples=4, deadline=None)
+@settings(max_examples=4, deadline=None, phases=[Phase.generate])
 @given(_WORD, st.integers(1, 5))
 def test_a_whitespace_refusal_names_the_file_and_line(stem: str, line: int) -> None:
     text = "x = 1\n" * (line - 1) + "y = 2 \n"
