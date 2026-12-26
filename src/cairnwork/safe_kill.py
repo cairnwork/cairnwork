@@ -10,6 +10,10 @@ group id equal to its pid and is not ours: it is signalled as before, and the er
 from __future__ import annotations
 
 import os
+import signal
+import time
+
+END_SECONDS, END_WAIT = 5.0, 0.002  # how long ``end_group`` tries, and its pause
 
 
 def group_ok(pgid: int) -> bool:
@@ -23,3 +27,25 @@ def safe_killpg(pgid: int, sig: int) -> bool:
         return False
     os.killpg(pgid, sig)
     return True
+
+
+def end_group(pgid: int) -> bool:
+    """SIGKILL the group until nothing is left in it; whether it is known gone.
+
+    One ``killpg`` can miss a member that is being forked (macOS), so its success does not mean
+    the group ended. Call this once the leader is reaped: any member left keeps the id in use, and
+    a reaped, empty group is ``ProcessLookupError`` at once. ``PermissionError`` is a member that
+    is exiting or is not ours: asked again, and not known gone if it stays."""
+    if not group_ok(pgid):
+        return False
+    deadline = time.monotonic() + END_SECONDS
+    while True:
+        try:
+            os.killpg(pgid, signal.SIGKILL)
+        except ProcessLookupError:
+            return True
+        except PermissionError:
+            pass
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(END_WAIT)
