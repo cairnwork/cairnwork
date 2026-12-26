@@ -92,8 +92,9 @@ def test_every_group_kill_refuses_a_bad_group(sent, monkeypatch, site, name):
 
 @pytest.mark.parametrize("site", SITES)
 def test_every_group_kill_still_ends_a_childs_group(sent, monkeypatch, site):
+    monkeypatch.setattr(safe_kill, "END_SECONDS", 0.0)  # agy then asks once more (end_group)
     SITES[site](CHILD, monkeypatch)
-    assert [pgid for pgid, _ in sent] == [CHILD]
+    assert [pgid for pgid, _ in sent] == [CHILD] * (2 if site == "agy" else 1)
 
 
 def _hook_watch(monkeypatch, *, pid, pgrp, sent):
