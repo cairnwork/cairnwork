@@ -12,7 +12,7 @@ import pytest
 from test_takeover_cwd import ATTEMPT, world  # noqa: F401 - fixture
 
 import cairnwork.confined as confined
-from cairnwork import cleanup_sweep, recovery, survivor_argv, takeover
+from cairnwork import cleanup_sweep, recovery, survivor_argv, takeover, verify_cleanup
 from cairnwork import verify_candidate as module
 from cairnwork.intake import Intake
 from cairnwork.journal import Journal
@@ -68,9 +68,14 @@ def _in_flight(tmp_path, world, where):  # noqa: F811
     return ledger, task_id, journal, runs, places
 
 
-def _recover(ledger, journal, runs, notary: Any = None, account: Any = None):
+def _recover(ledger, journal, runs, notary: Any = None, account: Any = None, log=None):
     [done] = recovery.recover(
-        ledger=ledger, notary=notary, journal=journal, run_root=runs, verifier_account=account
+        ledger=ledger,
+        notary=notary,
+        journal=journal,
+        run_root=runs,
+        verifier_account=account,
+        leftovers_log=log,
     )
     return done
 
@@ -301,3 +306,95 @@ def test_a_file_cleanup_cannot_delete_is_named(tmp_path, monkeypatch, world):  #
     _unreadable(monkeypatch)
     out = module.cleanup(intake)
     assert f"files-not-removed:{ATTEMPT}" in out["leftovers"][ATTEMPT]
+
+
+@pytest.mark.parametrize("readable", [True, False])
+def test_an_unreadable_verdict_still_names_what_stayed(tmp_path, monkeypatch, world, readable):  # noqa: F811
+    ledger, task_id, journal, runs, places = _in_flight(tmp_path, world, "checkout")
+    journal.record(task_id, ATTEMPT, "CANDIDATE", "0" * 40)
+    (places["checkout"] / "stuck.py").write_text("x")
+    _stick(monkeypatch)
+    world.refuses = True
+    (_readable(monkeypatch, world) if readable else _unreadable(monkeypatch))
+
+    def broken(*_a, **_k):
+        raise OSError("the store cannot be read")
+
+    log = tmp_path / "left.jsonl"
+    done = _recover(ledger, journal, runs, SimpleNamespace(verdict=broken), log=log)
+    assert done.reason == "RECOVERY_ERROR: OSError: the store cannot be read"
+    assert done.new_status == ledger.get(task_id=task_id).status == "DISPATCHED"
+    assert f"FILES_NOT_REMOVED: 1: {NAME}.work" in done.detail and done.sweep_unavailable
+    assert done.leftover_run_dirs == 3 and f"{NAME}.work" in log.read_text()
+
+
+def test_an_interrupted_verdict_is_still_an_interrupt(tmp_path, monkeypatch, world):  # noqa: F811
+    ledger, task_id, journal, runs, places = _in_flight(tmp_path, world, "checkout")
+    journal.record(task_id, ATTEMPT, "CANDIDATE", "0" * 40)
+    (places["checkout"] / "test_hidden.py").write_text("x")
+    _unreadable(monkeypatch)
+
+    def stopped(*_a, **_k):
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        _recover(ledger, journal, runs, SimpleNamespace(verdict=stopped))
+    assert _files(runs) == set() and ledger.get(task_id=task_id).status == "DISPATCHED"
+
+
+def test_the_takeover_names_what_it_could_not_remove(tmp_path, monkeypatch, world):  # noqa: F811
+    ledger, task_id, _, runs, places = _in_flight(tmp_path, world, "checkout")
+    ledger.set_status(task_id, "FAILED", fence=(ATTEMPT, ""))
+    (places["checkout"] / "stuck.py").write_text("x")
+    intake = Intake(tmp_path)
+    assert intake.run_root == runs
+    monkeypatch.setattr(shutil, "rmtree", lambda *_a, **_k: None)
+    monkeypatch.setattr(Intake, "ledger", ledger)
+    out = intake.supersede(task_id)
+    assert out["status"] == "SUPERSEDED" and f"{NAME}.work" in out["leftovers"]
+    assert f"{NAME}.work" in (tmp_path / "cleanup-leftovers.jsonl").read_text()
+
+
+def test_a_directory_that_vanishes_does_not_stop_the_emptying(tmp_path, monkeypatch, world):  # noqa: F811
+    ledger, _, journal, runs, places = _in_flight(tmp_path, world, "checkout")
+    (places["checkout"] / "gone").mkdir()
+    deep = places["checkout"] / "pkg"
+    deep.mkdir()
+    for folder in (places["checkout"], deep):
+        (folder / "test_hidden.py").write_text("x")
+    _unreadable(monkeypatch)
+    real = verify_cleanup._linked
+
+    def linked(name, dir_fd):
+        if name == "gone":
+            os.rmdir(name, dir_fd=dir_fd)
+        return real(name, dir_fd)
+
+    monkeypatch.setattr(verify_cleanup, "_linked", linked)
+    done = _recover(ledger, journal, runs)
+    assert not (places["checkout"] / "gone").exists() and deep.is_dir()
+    assert _files(runs) == set() and "FILES_NOT_REMOVED" not in done.detail
+
+
+def test_a_read_only_directory_is_emptied_when_the_first_pass_ends_early(tmp_path, monkeypatch):
+    runs = tmp_path / "runs"
+    deep = _make(runs)["checkout"] / "pkg"
+    deep.mkdir()
+    (deep / "test_hidden.py").write_text("x")
+    deep.chmod(0o500)
+
+    def early(_top):
+        raise FileNotFoundError(2, "gone")
+
+    monkeypatch.setattr(verify_cleanup, "_make_tree_writable", early)
+    assert verify_cleanup.strip_run_dirs(runs, ATTEMPT) == [] and _files(runs) == set()
+
+
+def test_a_link_in_place_of_a_run_directory_is_removed_not_followed(tmp_path):
+    outside = _outside(tmp_path)
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    (runs / ATTEMPT).symlink_to(outside)
+    (runs / f"{NAME}.work").symlink_to(outside)
+    assert verify_cleanup.strip_run_dirs(runs, ATTEMPT) == []
+    assert _files(runs) == set() and (outside / "keep").read_text() == "keep"

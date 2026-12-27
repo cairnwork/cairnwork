@@ -181,13 +181,22 @@ def test_recovery_with_a_live_account_process_is_unavailable(  # noqa: F811
     assert decision.leftover_run_dirs == 1  # the clone, kept while the attempt is not shown gone
 
 
-def test_an_unclean_sweep_with_no_leftovers_stays_unavailable(  # noqa: F811
+def test_an_unclean_sweep_keeps_the_clone_and_stays_unavailable(  # noqa: F811
     project, tmp_path, monkeypatch
 ):
-    """Not clean is reported as such, and the clone stays for a later look."""
     monkeypatch.setattr(recovery, "sweep_marked", lambda *_a, **_k: confined.UNLISTED)
     (decision,) = _recover(project, tmp_path, None)
     assert decision.sweep_unavailable is True and decision.leftover_run_dirs == 1
+
+
+def test_an_unclean_sweep_with_no_leftovers_stays_unavailable(  # noqa: F811
+    project, tmp_path, monkeypatch
+):
+    """Not clean is reported as such even when the list of leftovers is empty."""
+    monkeypatch.setattr(recovery, "sweep_marked", lambda *_a, **_k: confined.UNLISTED)
+    monkeypatch.setattr(recovery, "_leftover_names", lambda *_a: [])
+    (decision,) = _recover(project, tmp_path, None)
+    assert decision.sweep_unavailable is True and decision.leftover_run_dirs == 0
 
 
 def test_recovery_default_path_is_clean(project, tmp_path, monkeypatch):  # noqa: F811

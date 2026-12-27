@@ -550,8 +550,9 @@ those directories is not found.
 So that a later sweep still has them, `recover` (for a task it marks FAILED) and
 `cairnwork-verify cleanup` keep the run directories under `<state>/runs` while the processes are not
 shown gone, emptied: files, links and `.git` are deleted, only the other directories stay. What
-could not be deleted is named (`FILES_NOT_REMOVED`, `files-not-removed`). Directory names stay
-readable until the takeover or the next clean cleanup removes them.
+could not be deleted is named (`FILES_NOT_REMOVED`, `files-not-removed`), also when `recover` cannot
+read the verdict and leaves the task in flight. Directory names stay readable until the takeover or
+the next clean cleanup removes them; what the takeover cannot remove it names in `leftovers`.
 
 Testing rule: no live probe or mutant of `proc_cwd` on a real host (a mutant that dropped the
 directory check killed every process of the user). Read the code, use a VM or sandbox, or fake the

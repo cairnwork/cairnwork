@@ -39,6 +39,7 @@ missing, recreated or restored): refused (LEGACY_ATTEMPT_UNKNOWN), for a maintai
 from __future__ import annotations
 
 import os
+from contextlib import suppress
 from pathlib import Path
 from typing import NoReturn
 
@@ -53,7 +54,7 @@ from cairnwork.ownership import (
     TakeoverRefused,
 )
 from cairnwork.proc_cwd import attempt_dirs
-from cairnwork.recovery import _remove_leftovers
+from cairnwork.recovery import _leftover_names, _log_leftovers, _remove_leftovers
 from cairnwork.workspace import ATTEMPT_ID
 
 
@@ -64,10 +65,14 @@ def supersede(
     journal: Journal | None = None,
     account: str | None = None,
     run_root: Path | None = None,
+    leftovers_log: Path | None = None,
+    left: list[str] | None = None,
 ) -> OwnershipRecord:
     """Mark the task SUPERSEDED. Raises TakeoverRefused while its attempt's processes are not
     shown gone; InvalidStatusTransition as ``ledger.set_status`` does. ``account``: the state's
-    configured worker account, assumed where the attempt's own is unknown."""
+    configured worker account, assumed where the attempt's own is unknown. Directories that could
+    not be removed do not undo the takeover: their names are added to ``left`` and, when
+    ``leftovers_log`` is given, to that file (as recovery does)."""
     held = ledger.unswept_attempt(task_id)
     if held is None:
         return ledger.set_status(task_id, "SUPERSEDED")
@@ -95,6 +100,12 @@ def supersede(
     if run_root is not None:  # no later sweep needs the directories
         for attempt_id, _ran_as in attempts:
             _remove_leftovers(run_root, attempt_id)
+            stayed = _leftover_names(run_root, attempt_id)
+            if stayed and left is not None:
+                left += stayed
+            if stayed and leftovers_log is not None:
+                with suppress(OSError):  # ``left`` still names them
+                    _log_leftovers(leftovers_log, task_id, attempt_id, stayed)
     return record
 
 

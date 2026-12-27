@@ -236,6 +236,8 @@ def _strip_inside(root: Path, top: Path) -> None:
     fd = os.open(top, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         for _, dirnames, files, at in os.fwalk(".", dir_fd=fd):
+            with suppress(OSError):  # again: an entry that vanished ends the pass above early
+                os.fchmod(at, stat.S_IRWXU)
             links = [n for n in dirnames if _linked(n, at)]
             if ".git" in dirnames and ".git" not in links:  # holds file names, and no one's cwd
                 dirnames.remove(".git")
@@ -248,7 +250,10 @@ def _strip_inside(root: Path, top: Path) -> None:
 
 
 def _linked(name: str, dir_fd: int) -> bool:
-    return stat.S_ISLNK(os.lstat(name, dir_fd=dir_fd).st_mode)
+    try:
+        return stat.S_ISLNK(os.lstat(name, dir_fd=dir_fd).st_mode)
+    except OSError:  # gone since the listing: the other entries still go
+        return False
 
 
 def _holds_files(top: Path) -> bool:

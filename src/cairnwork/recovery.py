@@ -80,7 +80,7 @@ class Decision:
     reason: str
     killed_processes: int = 0  # first sweep; SWEEP_UNAVAILABLE (-1) when the table was unread
     detail: str = ""  # e.g. "LEFTOVER_RUN_DIRS: 2: a1-q-v0, a1-r-v0.x"; "" when nothing remains
-    leftover_run_dirs: int = 0  # how many run directories the cleanup could not remove
+    leftover_run_dirs: int = 0  # how many run directories are still there, kept ones included
     sweep_unavailable: bool = False  # the attempt's processes are not shown gone: may still run
 
 
@@ -129,13 +129,7 @@ def recover(
                 )
             except Exception as exc:  # noqa: BLE001 - one bad record must not stop the others
                 decisions.append(
-                    Decision(
-                        record.task_id,
-                        "",
-                        record.status,
-                        record.status,
-                        f"RECOVERY_ERROR: {type(exc).__name__}: {exc}",
-                    )
+                    Decision(record.task_id, "", record.status, record.status, _error(exc))
                 )
     return decisions
 
@@ -174,23 +168,12 @@ def _settle(
     swept = confirm_gone(first, look)
     unknown = ran_as == unswept.UNKNOWN_ACCOUNT  # its account's processes cannot be checked
     unchecked = unknown or not swept.gone  # unknown or alive, never "none" (confined.Sweep)
-    left = []
-    # A FAILED task whose processes are not shown gone keeps the owner's directory tree, without
-    # files: the takeover's sweep ties a hidden process to the attempt by it, and removes it after.
-    verified, unremoved = False, []
+    verified, unread = False, None
     try:
         verified = _verified(notary, record.task_id, attempt_id, phases)
-    finally:  # also when the verdict cannot be read: no hidden test stays behind
-        for owner_root in roots:  # a COMPLETED task is never swept again
-            unremoved += clear_run_dirs(owner_root, attempt_id, swept.gone or verified)
-        if account is not None:  # the verifier ran under its run root; the owner cannot rm it
-            _remove_account_leftovers(account, attempt_id)
-    for owner_root in roots:
-        left += _leftover_names(owner_root, attempt_id)
-    if account is not None:
-        left += _leftover_names(account.run_root, attempt_id)
-    if other is not None:  # names only: whatever is there was not touched
-        left += _leftover_names(other, attempt_id)
+    except BaseException as exc:  # noqa: BLE001 - told below, once what stayed is on record
+        unread = exc
+    left, unremoved = _clear(roots, account, other, attempt_id, swept.gone or verified)
     notes = [swept.problem() or _UNKNOWN_ACCOUNT] if unchecked else []
     notes += [_OTHER_ROOT] if other is not None else []
     notes += [] if _run_attempt(attempt_id) else [_NOT_A_RUN_ID]
@@ -203,6 +186,14 @@ def _settle(
             _log_leftovers(leftovers_log, record.task_id, attempt_id, left)
         except OSError:
             detail += " (leftover log write failed)"  # the Decision still carries the signal
+    killed = first.killed if first.listed else SWEEP_UNAVAILABLE
+    if unread is not None:  # the task stays in flight, for the next recovery
+        if not isinstance(unread, Exception):
+            raise unread
+        return Decision(
+            record.task_id, attempt_id, record.status, record.status, _error(unread), killed,
+            detail, len(left), unchecked,
+        )  # fmt: skip
     if verified:
         if record.status == "BOUND":
             ledger.set_status(record.task_id, "DISPATCHED")
@@ -211,11 +202,34 @@ def _settle(
         new, reason = "FAILED", f"INTERRUPTED_AFTER_{phases[-1].phase}"
     fence = (attempt_id, ran_as) if unchecked and new == "FAILED" else None  # #244
     ledger.set_status(record.task_id, new, fence=fence)  # the mark is in the FAILED transaction
-    killed = first.killed if first.listed else SWEEP_UNAVAILABLE
     return Decision(
         record.task_id, attempt_id, record.status, new, reason, killed, detail, len(left),
         unchecked,
     )  # fmt: skip
+
+
+def _error(exc: Exception) -> str:
+    return f"RECOVERY_ERROR: {type(exc).__name__}: {exc}"
+
+
+def _clear(roots, account, other, attempt_id: str, gone: bool) -> tuple[list[str], list[str]]:
+    """Clear the attempt's run directories: (names still there, names still holding files).
+    A FAILED task whose processes are not shown ``gone`` keeps the owner's directory tree, without
+    files: the takeover's sweep ties a hidden process to the attempt by it, and removes it after.
+    A COMPLETED task is never swept again. ``other``: only looked at, never touched."""
+    left: list[str] = []
+    unremoved: list[str] = []
+    for owner_root in roots:
+        unremoved += clear_run_dirs(owner_root, attempt_id, gone)
+    if account is not None:  # the verifier ran under its run root; the owner cannot rm it
+        _remove_account_leftovers(account, attempt_id)
+    for owner_root in roots:
+        left += _leftover_names(owner_root, attempt_id)
+    if account is not None:
+        left += _leftover_names(account.run_root, attempt_id)
+    if other is not None:
+        left += _leftover_names(other, attempt_id)
+    return left, unremoved
 
 
 def _owner_roots(run_root, dispatched: list[str]) -> tuple[list[Path], Path | None]:
