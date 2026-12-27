@@ -65,6 +65,7 @@ from cairnwork.verify_cleanup import (  # noqa: F401 - re-exported: tests and ca
     _remove_inside,
     _run_attempt,
     _run_dirs,
+    _searchable,
     _unlink,
     strip_run_dirs,
 )
@@ -155,6 +156,7 @@ def _settle(
     mark = dispatch_mark(phases)  # a hidden process older than the attempt is not its own
     dispatched = [e.detail for e in phases if e.phase == "DISPATCHED" and e.detail]
     roots, other = _owner_roots(run_root, dispatched)
+    unseen = any(_searchable(root) is False for root in roots)  # then ``dirs`` misses some
     dirs = _cwd_dirs(roots, account, attempt_id)  # before the cleanup below removes them
     cwd_roots = [*roots, *([account.run_root] if account is not None else [])]  # #1849
     since = dirs_since(dirs)  # born after its run dirs; None: no cwd sweep
@@ -167,14 +169,17 @@ def _settle(
     first = look()
     swept = confirm_gone(first, look)
     unknown = ran_as == unswept.UNKNOWN_ACCOUNT  # its account's processes cannot be checked
-    unchecked = unknown or not swept.gone  # unknown or alive, never "none" (confined.Sweep)
+    unchecked = unknown or unseen or not swept.gone  # unknown or alive, never "none"
     verified, unread = False, None
     try:
         verified = _verified(notary, record.task_id, attempt_id, phases)
     except BaseException as exc:  # noqa: BLE001 - told below, once what stayed is on record
         unread = exc
-    left, unremoved = _clear(roots, account, other, attempt_id, swept.gone or verified)
-    notes = [swept.problem() or _UNKNOWN_ACCOUNT] if unchecked else []
+    left, unremoved = _clear(
+        roots, account, other, attempt_id, verified or (swept.gone and not unseen)
+    )
+    why = swept.problem() or (ROOT_UNSEEN if unseen else _UNKNOWN_ACCOUNT)
+    notes = [why] if unchecked else []
     notes += [_OTHER_ROOT] if other is not None else []
     notes += [] if _run_attempt(attempt_id) else [_NOT_A_RUN_ID]
     if left:
@@ -266,6 +271,10 @@ def _log_leftovers(path: Path, task_id: str, attempt_id: str, left: list[str]) -
         out.write(json.dumps(row, sort_keys=True) + "\n")
 
 
+ROOT_UNSEEN = (
+    "SWEEP_UNAVAILABLE: the run root cannot be listed, so processes in the attempt's directories"
+    " were not looked for and may still run"
+)
 _UNKNOWN_ACCOUNT = (
     "SWEEP_UNAVAILABLE: the account the worker ran as is unknown (journaled before #244)"
     " and agy_run_as_user is not set"
