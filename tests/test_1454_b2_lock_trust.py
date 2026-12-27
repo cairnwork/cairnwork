@@ -20,7 +20,15 @@ from pra1353_seal import UntrustedDependency, verify_site
 from test_1039_1353_witnesses import PINS
 
 ROOT = Path(__file__).resolve().parents[1]
-GIT_ENV = {"PATH": "/usr/bin:/bin", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+GIT_ENV = {
+    "PATH": "/usr/bin:/bin",
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_CONFIG_NOSYSTEM": "1",
+    # No detached maintenance: its lock file came and went while a test copied .git (#565).
+    "GIT_CONFIG_COUNT": "1",
+    "GIT_CONFIG_KEY_0": "maintenance.auto",
+    "GIT_CONFIG_VALUE_0": "false",
+}
 LOCK = b"""version = 1
 requires-python = ">=3.11"
 
