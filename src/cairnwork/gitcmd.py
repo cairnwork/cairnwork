@@ -81,6 +81,9 @@ _SAFE_OPTIONS = (
     # log/show must print only the commit: no signature-check output (gpg) in a parsed %B (#1126).
     "-c",
     "log.showSignature=false",
+    # No detached maintenance whose lock files come and go while the caller uses the repository.
+    "-c",
+    "maintenance.auto=false",
 )
 
 
