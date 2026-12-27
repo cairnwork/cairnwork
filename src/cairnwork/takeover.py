@@ -54,7 +54,8 @@ from cairnwork.ownership import (
     TakeoverRefused,
 )
 from cairnwork.proc_cwd import attempt_dirs
-from cairnwork.recovery import _leftover_names, _log_leftovers, _remove_leftovers
+from cairnwork.recovery import ROOT_UNSEEN, _leftover_names, _log_leftovers, _remove_leftovers
+from cairnwork.verify_cleanup import _searchable
 from cairnwork.workspace import ATTEMPT_ID
 
 
@@ -84,6 +85,7 @@ def supersede(
         attempts = [(held.attempt_id, held.account)]
     else:
         attempts = _legacy_attempts(ledger, task_id, entries)
+    unseen = run_root is not None and _searchable(Path(run_root)) is False
     for attempt_id, ran_as in attempts:
         if ran_as == unswept.UNKNOWN_ACCOUNT and not account:
             why = f"the account attempt {attempt_id} ran as is unknown (journaled before #244)"
@@ -96,6 +98,8 @@ def supersede(
             kept = found.kept_by()
             keeping = f"; kept by: {kept}" if kept else ""
             _refuse(ledger, task_id, f"{found.problem()} (attempt {attempt_id}){keeping}")
+    if unseen:  # not seeing the directories is not having none; the marked ones were swept above
+        _refuse(ledger, task_id, ROOT_UNSEEN)
     record = ledger.set_status(task_id, "SUPERSEDED", swept=held.attempt_id)
     if run_root is not None:  # no later sweep needs the directories
         for attempt_id, _ran_as in attempts:

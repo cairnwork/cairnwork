@@ -545,7 +545,8 @@ directories (`attempt_dirs`). Three residuals remain (#436); each has its own bo
 The takeover (`supersede`) sweeps the same way, only for processes that began after the attempt was
 journaled: for the attempt's clone, `<state>/runs/<attempt>`, named by path because the run has
 normally removed it, and for its other run directories that are still there. A process that left
-those directories is not found.
+those directories is not found. A run root that cannot be listed or searched is "not looked for":
+`recover` reports the sweep as unavailable and `supersede` refuses until it can be.
 
 So that a later sweep still has them, `recover` (for a task it marks FAILED) and
 `cairnwork-verify cleanup` keep the run directories under `<state>/runs` while the processes are not
