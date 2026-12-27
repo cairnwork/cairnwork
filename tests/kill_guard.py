@@ -191,7 +191,7 @@ class Guard:
         return (_descendants(table) | same) - reaped
 
     def _known(self, pid) -> str:
-        """What a refusal rests on, for the message only (#2243)."""
+        """What a refusal rests on, for the message only (#1939)."""
         return (
             f" [seen below this test with start {self.lineage.get(pid)}, start now"
             f" {self._now.get(pid)}; looks without start times: {self.blind_looks};"
