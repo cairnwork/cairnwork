@@ -5,12 +5,12 @@ A FAILED task whose attempt's processes are not shown gone carries a mark in the
 them. So the takeover runs the sweep recovery uses (``confined.sweep_marked`` on the attempt's
 ``CAIRNWORK_ATTEMPT`` tag, and the worker account the attempt ran as) and looks again until the
 processes are shown gone (``confined.confirm_gone``): the whole table read, no marked process
-listed, none of the owner's processes hiding its environment, and the worker account idle (its
-processes cannot be inspected, so any one of them keeps the fence). Only then does it supersede,
-dropping the mark in the same ledger transaction. Otherwise it refuses (``TakeoverRefused``,
-exit 2 of route) with the reason's code (``Sweep.problem``) and records the reason, shown by
-``status``. There is no override: fail closed, run it again. A task without a mark supersedes
-exactly as before.
+listed, none of the owner's processes hiding its environment, the run root readable, and the
+worker account idle (its processes cannot be inspected, so any one of them keeps the fence).
+Only then does it supersede, dropping the mark in the same ledger transaction. Otherwise it
+refuses (``TakeoverRefused``, exit 2 of route) with the reason's code (``Sweep.problem``) and
+records the reason, shown by ``status``. There is no override: fail closed, run it again. A task
+without a mark supersedes exactly as before.
 
 ``run_root``: the state's run root. An owner process whose environment macOS withholds carries no
 readable tag, so the sweep also ties one to the attempt by a working directory inside
@@ -85,20 +85,22 @@ def supersede(
         attempts = [(held.attempt_id, held.account)]
     else:
         attempts = _legacy_attempts(ledger, task_id, entries)
+    missed: list = []  # the run root, when a listing for the scope below could not read it
     unseen = run_root is not None and _searchable(Path(run_root)) is False
     for attempt_id, ran_as in attempts:
         if ran_as == unswept.UNKNOWN_ACCOUNT and not account:
             why = f"the account attempt {attempt_id} ran as is unknown (journaled before #244)"
             _refuse(ledger, task_id, f"SWEEP_UNAVAILABLE: {why} and agy_run_as_user is not set")
         own = [e for e in entries if e.attempt_id == attempt_id]
-        scope = _clone_scope(run_root, attempt_id, dispatch_time(own))
+        scope = _clone_scope(run_root, attempt_id, dispatch_time(own), missed)
         ran_as = account if ran_as == unswept.UNKNOWN_ACCOUNT else ran_as
         found = _swept(attempt_id, ran_as, dispatch_mark(own), **scope)
         if not found.gone:
             kept = found.kept_by()
             keeping = f"; kept by: {kept}" if kept else ""
             _refuse(ledger, task_id, f"{found.problem()} (attempt {attempt_id}){keeping}")
-    if unseen:  # not seeing the directories is not having none; the marked ones were swept above
+    # not seeing the directories is not having none; the marked processes were swept above
+    if unseen or missed:
         _refuse(ledger, task_id, ROOT_UNSEEN)
     record = ledger.set_status(task_id, "SUPERSEDED", swept=held.attempt_id)
     if run_root is not None:  # no later sweep needs the directories
@@ -125,15 +127,18 @@ def _legacy_attempts(ledger: OwnershipLedger, task_id: str, entries) -> list[tup
     ]
 
 
-def _clone_scope(run_root: Path | None, attempt_id: str, since: float | None) -> dict:
+def _clone_scope(
+    run_root: Path | None, attempt_id: str, since: float | None, missed: list | None = None
+) -> dict:
     """sweep_marked's cwd arguments for the attempt's clone and its other run directories; none
     for an id that is not a run's (a journal is a file). The clone's leaf is not resolved: a link
-    left there cannot move it (#578); the others are real directories only."""
+    left there cannot move it (#578); the others are real directories only (``missed``: as for
+    attempt_dirs)."""
     if run_root is None or not ATTEMPT_ID.fullmatch(attempt_id):
         return {}
     root = os.path.realpath(run_root)
     clone = os.path.join(root, attempt_id)
-    others = [str(d) for d in attempt_dirs([root], attempt_id) if str(d) != clone]
+    others = [str(d) for d in attempt_dirs([root], attempt_id, missed) if str(d) != clone]
     return {"cwd_dirs": (clone, *others), "cwd_roots": (root,), "cwd_since": since}
 
 

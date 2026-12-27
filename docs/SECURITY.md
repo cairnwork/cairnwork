@@ -545,14 +545,16 @@ directories (`attempt_dirs`). Three residuals remain (#436); each has its own bo
 The takeover (`supersede`) sweeps the same way, only for processes that began after the attempt was
 journaled: for the attempt's clone, `<state>/runs/<attempt>`, named by path because the run has
 normally removed it, and for its other run directories that are still there. A process that left
-those directories is not found. A run root that cannot be listed or searched is "not looked for":
-`recover` reports the sweep as unavailable and `supersede` refuses until it can be.
+those directories is not found. A run root that cannot be listed or searched, even once while the
+directories are looked for, is "not looked for": `recover` reports the sweep as unavailable,
+`supersede` refuses and `cairnwork-verify cleanup` keeps the attempt until it can be.
 
 So that a later sweep still has them, `recover` (for a task it marks FAILED) and
 `cairnwork-verify cleanup` keep the run directories under `<state>/runs` while the processes are not
 shown gone, emptied: files, links and `.git` are deleted, only the other directories stay. What
 could not be deleted is named (`FILES_NOT_REMOVED`, `files-not-removed`), also when `recover` cannot
-read the verdict and leaves the task in flight. Directory names stay readable until the takeover or
+read the verdict and leaves the task in flight. In a run root that cannot be listed nothing is
+emptied: it is named `run-root-unsearchable` instead. Directory names stay readable until the takeover or
 the next clean cleanup removes them; what the takeover cannot remove it names in `leftovers`.
 
 Testing rule: no live probe or mutant of `proc_cwd` on a real host (a mutant that dropped the
