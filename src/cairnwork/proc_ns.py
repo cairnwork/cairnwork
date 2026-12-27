@@ -68,13 +68,14 @@ def namespace_inits(root: int, proc: str = "/proc") -> list[int]:
 
 
 def sandbox_members(root: int, proc: str = "/proc") -> set[int]:
-    """Each namespace init under ``root`` and every process below it: what ends with the run's
-    own sandbox. A process that left the sandbox is not below its init, so it is never here."""
+    """The namespace init under ``root`` and every process below it: what ends with the run's own
+    sandbox. A process that left the sandbox is not below its init, so it is never here. A run has
+    one sandbox: with a second init beside it, none can be told to be the run's, so none is here."""
     children, inits = _tree(proc)
-    members: set[int] = set()
-    for pid in [p for p in _below(dict(children), root) if p in inits]:
-        members.update([pid, *_below(dict(children), pid)])
-    return members
+    below = {p: _below(dict(children), p) for p in _below(dict(children), root) if p in inits}
+    nested = {p for pids in below.values() for p in pids}
+    tops = [p for p in below if p not in nested]
+    return {tops[0], *below[tops[0]]} if len(tops) == 1 else set()
 
 
 def hold_inits(root: int) -> list[int]:

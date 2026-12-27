@@ -35,7 +35,10 @@ def test_the_members_are_the_inits_and_what_is_below_them(tmp_path):
     status(tmp_path, 104, 103, "104\t3")
     status(tmp_path, 105, 101, "105")  # below the monitor, outside the namespace
     status(tmp_path, 200, 1, "200\t1")  # another sandbox
-    assert proc_ns.sandbox_members(100, str(tmp_path)) == {102, 103, 104}
+    status(tmp_path, 106, 104, "106\t5\t1")  # a namespace inside the sandbox
+    assert proc_ns.sandbox_members(100, str(tmp_path)) == {102, 103, 104, 106}
+    status(tmp_path, 107, 101, "107\t1")  # a second init beside the first: which is the run's?
+    assert proc_ns.sandbox_members(100, str(tmp_path)) == set()
 
 
 class Account:
