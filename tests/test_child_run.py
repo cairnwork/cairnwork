@@ -1,6 +1,7 @@
 """#1256: the shared child runner kills, caps and refuses; it never reports a partial success."""
 
 import os
+import subprocess
 import sys
 import time
 
@@ -49,7 +50,26 @@ def test_a_child_that_never_reads_a_large_input_still_ends():
     assert timed_out and time.monotonic() - started < 10
 
 
-def test_a_grandchild_in_the_group_is_killed_with_the_child(tmp_path):
+def _group_gone(pgid):
+    for _ in range(50):
+        try:
+            os.killpg(pgid, 0)
+        except ProcessLookupError:
+            return True
+        except PermissionError:
+            pass  # macOS: a member that is exiting
+        time.sleep(0.1)
+    return False
+
+
+def test_a_grandchild_in_the_group_is_killed_with_the_child(tmp_path, monkeypatch):
+    started, real = [], subprocess.Popen
+
+    def popen(*args, **kwargs):
+        started.append(real(*args, **kwargs))
+        return started[-1]
+
+    monkeypatch.setattr(subprocess, "Popen", popen)
     pidfile = tmp_path / "pid"
     code = (
         "import subprocess, sys, time; "
@@ -58,6 +78,7 @@ def test_a_grandchild_in_the_group_is_killed_with_the_child(tmp_path):
     )
     for timeout in (1.5, 10, 30):  # a loaded machine can need longer to start both processes
         run_child(_py(code), b"", timeout=timeout, output_cap=100)
+        assert _group_gone(started[-1].pid), "a try left its process group running"
         if pidfile.exists() and pidfile.read_text():
             break
     pid = int(pidfile.read_text())

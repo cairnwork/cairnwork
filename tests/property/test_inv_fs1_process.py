@@ -87,9 +87,10 @@ _GRANDCHILD = (
 
 
 @pytest.mark.parametrize(
-    "mode", ["timeout", "grandchild_timeout", "bigout", "reader_error", "wait_raises"]
+    "mode, out",
+    [("timeout", 0), ("bigout", 60_000)]  # these two write a fixed amount
+    + [(m, n) for m in ("grandchild_timeout", "reader_error", "wait_raises") for n in (0, 200_000)],
 )
-@pytest.mark.parametrize("out", [0, 200_000])
 def test_fs_001_every_exit_path_kills_and_reaps_the_group(popen_spy, mode, out):
     """FS-001: after run_child returns or raises (timeout, grandchild, oversize output, internal
     error) the whole process group is gone and the leader is reaped; child_run.py:77-80,154-160."""
@@ -99,7 +100,7 @@ def test_fs_001_every_exit_path_kills_and_reaps_the_group(popen_spy, mode, out):
         argv = [sys.executable, "-S", "-c", "import time;time.sleep(30)"]
     elif mode == "bigout":
         kwargs = dict(timeout=10, output_cap=50)
-        argv = [sys.executable, "-S", "-c", _GRANDCHILD.format(n=60_000, s=30)]
+        argv = [sys.executable, "-S", "-c", _GRANDCHILD.format(n=out, s=30)]
         kwargs["timeout"] = 1.5  # pyright: ignore[reportArgumentType]
     with (
         pytest.MonkeyPatch.context() as mp
