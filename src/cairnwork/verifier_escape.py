@@ -22,6 +22,7 @@ from __future__ import annotations
 import os
 import pwd
 import subprocess
+import sys
 from collections.abc import Callable
 
 SYSTEM_DAEMONS = frozenset({"/usr/sbin/distnoted"})
@@ -174,3 +175,13 @@ def kill_target_ok(user: str) -> bool:
     except KeyError:
         return False
     return uid not in (0, os.getuid())
+
+
+def kill_argv(plain: list[str], wrap: Callable[..., list[str]], attempt: int) -> list[str]:
+    """The command for one try at ending every process of the account: ``plain`` (kill -9 -1), and
+    on Linux every second try with ``--`` before the -1. procps on Ubuntu 26.04 (4.0.4-9ubuntu1)
+    refuses the plain form and signals nothing. The sudoers rule names the plain form only, so
+    the other goes through the sandbox binary (``wrap``), which it also allows."""
+    if attempt % 2 and sys.platform.startswith("linux"):
+        return wrap(["/bin/kill", "-9", "--", "-1"], None)
+    return plain
