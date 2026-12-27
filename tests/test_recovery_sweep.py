@@ -33,8 +33,8 @@ def test_an_unavailable_sweep_is_reported_and_the_task_still_fails(  # noqa: F81
     assert (decision.new_status, decision.reason) == ("FAILED", "INTERRUPTED_AFTER_CANDIDATE")
     assert decision.sweep_unavailable is True
     assert decision.killed_processes == SWEEP_UNAVAILABLE
-    assert decision.detail == NOTE
-    assert decision.leftover_run_dirs == 0
+    assert decision.detail == f"{NOTE}; LEFTOVER_RUN_DIRS: 1: {decision.attempt_id}"
+    assert decision.leftover_run_dirs == 1  # kept for the takeover's sweep
     assert ledger.get(task_id=decision.task_id).status == "FAILED"
 
 
@@ -82,9 +82,22 @@ def test_route_recover_exits_4_when_the_sweep_was_unavailable(  # noqa: F811
     code = route.main(["--state", str(tmp_path), "recover"])
     out = json.loads(capsys.readouterr().out)
     assert code == 4
-    assert out["sweep_unavailable"] is True and out["leftover_run_dirs"] == 0
+    assert out["sweep_unavailable"] is True and out["leftover_run_dirs"] == 1  # the clone, kept
     assert out["decisions"][0]["sweep_unavailable"] is True
     assert out["decisions"][0]["killed_processes"] == SWEEP_UNAVAILABLE
+
+
+def test_an_unclean_sweep_alone_exits_4(  # noqa: F811
+    project, tmp_path, unavailable_sweep, monkeypatch, capsys
+):
+    """A COMPLETED task keeps no directory, so the unclean sweep is its only signal."""
+    _routable(project, tmp_path)
+    monkeypatch.setattr(recovery, "_verified", lambda *_a: True)
+    code = route.main(["--state", str(tmp_path), "recover"])
+    out = json.loads(capsys.readouterr().out)
+    assert out["decisions"][0]["new_status"] == "COMPLETED"
+    assert out["leftover_run_dirs"] == 0 and out["sweep_unavailable"] is True
+    assert code == 4
 
 
 def test_route_recover_exits_0_when_the_sweep_worked(  # noqa: F811

@@ -48,7 +48,7 @@ from cairnwork.ownership import request_digest
 from cairnwork.p2p import base_env_check, p2p_for
 from cairnwork.pipeline import TaskRejected, TaskResult, TaskSpec, tests_with_teeth
 from cairnwork.pipeline_judge import judge_candidate
-from cairnwork.recovery import _remove_leftovers
+from cairnwork.recovery import clear_run_dirs
 from cairnwork.textclean import shown
 from cairnwork.verify_candidate_checks import (
     check_before_clone,
@@ -380,9 +380,10 @@ def cleanup(intake: Intake) -> dict[str, Any]:
                 continue  # replaced by a run that started meanwhile
             look = cleanup_sweep.look_for(sweep_marked, intake, marker.name, read_start_mark(fd))
             swept = confirm_gone(look(), look)
-            _remove_leftovers(intake.run_root, marker.name)
+            unremoved = clear_run_dirs(intake.run_root, marker.name, swept.gone)
             shutil.rmtree(work := intake.state / "verify-scratch" / marker.name, ignore_errors=True)
             left = leftovers(intake.run_root, marker.name) + clear_account(intake, marker.name)
+            left += [f"files-not-removed:{name}" for name in unremoved]
             if left:  # a clone or index that would not go is named, not dropped
                 out.setdefault("leftovers", {})[marker.name] = left
             done = swept.gone and path_absent(work) and not left
