@@ -55,7 +55,7 @@ def test_the_count_leaves_out_only_the_runs_own_sandbox(monkeypatch):
     for listed, count in ((rows, 1), ([*rows, escaped], 2)):  # 1: the collector (``main``)
         monkeypatch.setattr(verifier_group, "_rows", lambda u, t, got=listed: got)
         deadline = time.monotonic() + 30
-        assert verifier_group.count_escaped(Account(), 100, deadline) == count
+        assert verifier_group.count_escaped(Account(), 100, 1, deadline) == (count, 1)
         assert verifier_group.settle(Account(), 100, 1, deadline) == count - 1
 
 
