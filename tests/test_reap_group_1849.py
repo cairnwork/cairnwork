@@ -166,15 +166,23 @@ def test_the_wait_shares_the_probe_deadline(monkeypatch):
     assert world.sleeps == []
 
 
-@pytest.mark.parametrize("main", [0, 1, 2])
+@pytest.mark.parametrize("main", [0, 1])  # what confined.execute passes
 @pytest.mark.parametrize("rows", [0, 1, 3])
 def test_count_and_verdict_equal_mains_formula_when_the_group_is_clear(monkeypatch, main, rows):
-    table = [(300 + n, 300 + n, None) for n in range(rows)]  # all outside the group
+    table = [(MAIN, MAIN, None)]  # the collector, which ``main`` stands for
+    table += [(300 + n, 300 + n, None) for n in range(rows)]  # all outside the group
     _, plain = _acct(monkeypatch, table)
     want = plain.reap(main)
     _, grouped = _acct(monkeypatch, table)
     got = grouped.reap(main, group=MAIN)
     assert got == want and got.reasons == want.reasons and got.argv == want.argv
+
+
+@pytest.mark.parametrize("rows", [0, 1, 3])
+def test_a_collector_that_just_ended_takes_no_other_process_off_the_count(monkeypatch, rows):
+    table = [(300 + n, 300 + n, None) for n in range(rows)]  # the collector is not listed
+    _, acct = _acct(monkeypatch, table)
+    assert acct.reap(1, group=MAIN) == rows
 
 
 def test_an_unknown_count_and_a_left_over_kill_stay_as_they_were(monkeypatch):

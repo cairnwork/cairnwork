@@ -143,10 +143,11 @@ def _not_exempt(account, user: str, first: list[Row], keep) -> int:
 
 def settle(account, group: int, main: int, deadline: float) -> int:
     """#1849: the wait for the group; returns the least count the run must keep, decided per pid
-    at the FIRST listing: what was outside the group (not exempt, as main counts it, less
-    ``main``), plus each non-exempt process of the group, other than the collector, still there
-    when the wait ends. ``main`` comes off the first look's count only, never off a leftover:
-    a count cannot tell the two apart. Unknown is one."""
+    at the FIRST listing: what was outside the group (not exempt, as main counts it), plus each
+    non-exempt process of the group, other than the collector, still there when the wait ends.
+    ``main`` comes off the collector only, and only when the first look lists
+    it: one that ended just before must not take a process outside the group with it. Unknown is
+    one."""
     if group <= 0:
         return 0
     outside: list[int] = []
@@ -170,7 +171,7 @@ def settle(account, group: int, main: int, deadline: float) -> int:
         return 1 if first is None else 0
     if outside[0] < 0 or lead[0] < 0:
         return 1
-    base = max(outside[0] + max(lead[0], 0) - main, 0)  # main's own count, less ``main``
+    base = outside[0] + max(lead[0] - main, 0)
     if _live(last, group):  # a live collector: its group is its own, not a leftover
         return base
     return base + len(live if last is None else live & _members(last, group))
