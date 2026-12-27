@@ -277,9 +277,9 @@ def _log_leftovers(path: Path, task_id: str, attempt_id: str, left: list[str]) -
 
 
 ROOT_UNSEEN = (
-    "SWEEP_UNAVAILABLE: the run root cannot be listed (the state's or the verifier account's, or"
-    " when a directory there was made), so processes in the attempt's directories were not looked"
-    " for and may still run"
+    "SWEEP_UNAVAILABLE: the run root cannot be listed (the state's or the verifier account's),"
+    " or when its directories were made cannot be read, so processes in the attempt's directories"
+    " were not looked for and may still run"
 )
 _UNKNOWN_ACCOUNT = (
     "SWEEP_UNAVAILABLE: the account the worker ran as is unknown (journaled before #244)"
