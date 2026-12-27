@@ -109,14 +109,17 @@ def _live(rows: list[Row] | None, group: int) -> bool:
     return any(p in lead and "Z" not in st for p, _, _, st in rows or ())
 
 
-def count_escaped(account, group: int, deadline: float) -> int:
-    """The account's escaped count (-1: cannot tell) from one listing per look, with the members
-    of a live collector's group left out (the collector itself stays, ``main`` comes off it). The
-    same listing decides both, so a child that comes and goes can never tip the count."""
+def count_escaped(account, group: int, main: int, deadline: float) -> tuple[int, int]:
+    """(the account's escaped count, -1: cannot tell; how much of it is the caller's ``main``) from
+    one listing per look, with the members of a live collector's group left out (the collector
+    itself stays). The same listing decides all three, so a child that comes and goes can never tip
+    the count, and a collector that is no longer listed takes nothing off it."""
     if group <= 0:  # no group known: the account's own count, as before #1849
-        return account._escaped_count(deadline, attempts=1)
+        return account._escaped_count(deadline, attempts=1), main
+    listed = 0
 
     def procs():
+        nonlocal listed
         left = deadline - time.monotonic()
         own = proc_ns.sandbox_members(group)
         rows = _rows(account.user, min(left, PS_TIMEOUT_SECONDS)) if left > 0 else None
@@ -124,9 +127,11 @@ def count_escaped(account, group: int, deadline: float) -> int:
         if rows is None:
             return None
         skip, lead = _live(rows, group), _lead(rows, group)
+        listed = len(lead)
         return [(p, pp) for p, pp, g, _s in rows if not (skip and g == group and p not in lead)]
 
-    return verifier_escape.escaped_count(procs, account._real_paths, sys.platform == "darwin")
+    count = verifier_escape.escaped_count(procs, account._real_paths, sys.platform == "darwin")
+    return count, min(main, listed)
 
 
 def _not_exempt(account, user: str, first: list[Row], keep) -> int:
@@ -174,4 +179,5 @@ def settle(account, group: int, main: int, deadline: float) -> int:
     base = outside[0] + max(lead[0] - main, 0)
     if _live(last, group):  # a live collector: its group is its own, not a leftover
         return base
-    return base + len(live if last is None else live & _members(last, group))
+    # by pid alone: one that left the group during the wait is a leftover too
+    return base + len(live if last is None else live & {row[0] for row in last})

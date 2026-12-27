@@ -257,12 +257,12 @@ class VerifierAccount:
         deadline = time.monotonic() + PROBE_DEADLINE_SECONDS
         try:
             kept = settle(self, group, main, deadline)
-            before = count_escaped(self, group, deadline)
+            before, own = count_escaped(self, group, main, deadline)
             seen, deadline = verifier_seen.before_kill(self.user, before, deadline)
             left = self._kill_until_clean(5, deadline)
         except (OSError, subprocess.SubprocessError):
             return survivor_argv.Survivors(1)
-        count = max(before, 0) + 1 if before < 0 or left != 0 else max(before - main, 0)
+        count = max(before, 0) + 1 if before < 0 or left != 0 else max(before - own, 0)
         return verifier_seen.result(max(count, kept), seen, self._real_paths, main, before)
 
     def kill_all(self, attempts: int = 5) -> int:
