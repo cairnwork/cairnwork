@@ -79,7 +79,7 @@ def test_a_plain_base_failure_records_evidence_without_that_path(project, state,
     assert HIT not in run.deny_denials, run.deny_evidence
 
 
-def _caught_denial(project, state, repo, tmp_path, test, streams):
+def _caught_denial(project, state, repo, tmp_path, test, streams=None):
     """A denial the run makes must show in the run's evidence and in the exact set. The host log
     can drop or delay that one record under load (#1227, #1211; #991 saw the same), so one more
     run is allowed when it is missing; a second miss fails, a channel that never records the
@@ -95,8 +95,9 @@ def _caught_denial(project, state, repo, tmp_path, test, streams):
         run = _run_evidence(scratch, tmp_path, test.replace("test_regression", "test_d") + again)
         if ": DENIED: " in line and HIT in run.deny_denials:
             return
-    assert ": DENIED: " in line, f"{line}\n{streams.about(DENIED)}"
-    assert HIT in run.deny_denials, f"{run.deny_evidence}\n{streams.about(DENIED)}"
+    raw = streams.about(DENIED) if streams is not None else ""
+    assert ": DENIED: " in line, f"{line}\n{raw}"
+    assert HIT in run.deny_denials, f"{run.deny_evidence}\n{raw}"
 
 
 def test_a_denial_the_test_catches_is_recorded_and_changes_no_verdict(  # noqa: F811
