@@ -57,7 +57,7 @@ def _need(name: str) -> Any:
         raise
 
 
-class _HardStop(Exception):
+class _HardStop(BaseException):  # no ``except Exception`` in the scanner can swallow it
     pass
 
 
