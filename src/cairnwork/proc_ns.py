@@ -3,8 +3,9 @@
 bwrap's pid-namespace init and the command under it are in their own session, not in the run's
 process group: they die only after the monitor does (--die-with-parent), so the run's leader being
 reaped does not mean they ended, and the sweep can still list them as escaped. A pid namespace's
-init exits only after every other process in it has, so waiting for it covers them all. Nothing is
-left out of the count: the sweep runs unchanged after the wait, also when the wait runs out.
+init exits only after every other process in it has, so waiting for it covers them all. The
+sweep runs unchanged after the wait, also when the wait runs out. Only the account's own count,
+taken before its kill, leaves out ``sandbox_members``; the listing after that kill does not.
 
 Only a run whose leader is still there (stopped early, or timed out) has inits to find. After a
 normal end the leader is a zombie and its init has a new parent, so nothing is held or waited for.
@@ -32,14 +33,14 @@ def _parent_and_init(path: str) -> tuple[int, bool]:
     return parent, init
 
 
-def namespace_inits(root: int, proc: str = "/proc") -> list[int]:
-    """The pid-namespace inits among the descendants of ``root``; [] when /proc cannot be read."""
+def _tree(proc: str) -> tuple[dict[int, list[int]], set[int]]:
+    """(children by parent pid, the pid-namespace inits); empty when /proc cannot be read."""
     children: dict[int, list[int]] = {}
-    inits = set()
+    inits: set[int] = set()
     try:
         names = [name for name in os.listdir(proc) if name.isdigit()]
     except OSError:
-        return []
+        return children, inits
     for name in names:
         try:
             parent, init = _parent_and_init(f"{proc}/{name}/status")
@@ -48,13 +49,32 @@ def namespace_inits(root: int, proc: str = "/proc") -> list[int]:
         children.setdefault(parent, []).append(int(name))
         if init:
             inits.add(int(name))
+    return children, inits
+
+
+def _below(children: dict[int, list[int]], root: int) -> list[int]:
     found, pending = [], [root]
     while pending:
         for child in children.pop(pending.pop(), []):
             pending.append(child)
-            if child in inits:
-                found.append(child)
+            found.append(child)
     return found
+
+
+def namespace_inits(root: int, proc: str = "/proc") -> list[int]:
+    """The pid-namespace inits among the descendants of ``root``; [] when /proc cannot be read."""
+    children, inits = _tree(proc)
+    return [pid for pid in _below(children, root) if pid in inits]
+
+
+def sandbox_members(root: int, proc: str = "/proc") -> set[int]:
+    """Each namespace init under ``root`` and every process below it: what ends with the run's
+    own sandbox. A process that left the sandbox is not below its init, so it is never here."""
+    children, inits = _tree(proc)
+    members: set[int] = set()
+    for pid in [p for p in _below(dict(children), root) if p in inits]:
+        members.update([pid, *_below(dict(children), pid)])
+    return members
 
 
 def hold_inits(root: int) -> list[int]:
