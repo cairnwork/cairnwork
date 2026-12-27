@@ -178,16 +178,16 @@ def test_recovery_with_a_live_account_process_is_unavailable(  # noqa: F811
     (decision,) = _recover(project, tmp_path, _Acct(tmp_path / "acct"))
     assert decision.sweep_unavailable is True
     assert decision.detail.startswith("WORKER_ACCOUNT_BUSY")
-    assert decision.leftover_run_dirs == 0  # nothing listed, yet the result is not clean
+    assert decision.leftover_run_dirs == 1  # the clone, kept while the attempt is not shown gone
 
 
 def test_an_unclean_sweep_with_no_leftovers_stays_unavailable(  # noqa: F811
     project, tmp_path, monkeypatch
 ):
-    """Regression pin (already green on main): not clean + empty leftover list != clean."""
+    """Not clean is reported as such, and the clone stays for a later look."""
     monkeypatch.setattr(recovery, "sweep_marked", lambda *_a, **_k: confined.UNLISTED)
     (decision,) = _recover(project, tmp_path, None)
-    assert decision.sweep_unavailable is True and decision.leftover_run_dirs == 0
+    assert decision.sweep_unavailable is True and decision.leftover_run_dirs == 1
 
 
 def test_recovery_default_path_is_clean(project, tmp_path, monkeypatch):  # noqa: F811

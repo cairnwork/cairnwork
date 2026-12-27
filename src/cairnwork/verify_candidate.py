@@ -58,11 +58,10 @@ from cairnwork.verify_candidate_checks import (
     validate_import_paths,
 )
 from cairnwork.verify_cleanup import (
-    clear_account,
-    leftovers,
     list_markers,
     path_absent,
     read_start_mark,
+    still_there,
     write_start_mark,
 )
 from cairnwork.verify_context import VerifyContext, verifier_interpreter
@@ -380,9 +379,10 @@ def cleanup(intake: Intake) -> dict[str, Any]:
                 continue  # replaced by a run that started meanwhile
             look = cleanup_sweep.look_for(sweep_marked, intake, marker.name, read_start_mark(fd))
             swept = confirm_gone(look(), look)
-            _remove_leftovers(intake.run_root, marker.name)
+            if swept.gone:  # else the run dirs stay: the next cleanup ties processes by them
+                _remove_leftovers(intake.run_root, marker.name)
             shutil.rmtree(work := intake.state / "verify-scratch" / marker.name, ignore_errors=True)
-            left = leftovers(intake.run_root, marker.name) + clear_account(intake, marker.name)
+            left = still_there(intake, marker.name, swept.gone)
             if left:  # a clone or index that would not go is named, not dropped
                 out.setdefault("leftovers", {})[marker.name] = left
             done = swept.gone and path_absent(work) and not left

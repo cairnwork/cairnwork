@@ -14,9 +14,12 @@ exactly as before.
 
 ``run_root``: the state's run root. An owner process whose environment macOS withholds carries no
 readable tag, so the sweep also ties one to the attempt by a working directory inside
-``<run_root>/<attempt_id>``, as the worker's own sweep does (#537). The clone is normally removed
-by then, so the path is named, not listed. Only a process that began after the attempt's
-DISPATCHED entry is touched. Without ``run_root`` or that entry only marked ones are found.
+``<run_root>/<attempt_id>``, as the worker's own sweep does (#537). The clone may be removed by
+then, so its path is named, not listed. The attempt's other run directories still there (verifier
+checkouts, private run dirs: proc_cwd.attempt_dirs) are listed too: recovery keeps them while the
+processes are not shown gone, and they are removed here once the takeover is done. Only a
+process that began after the attempt's DISPATCHED entry is touched. Without ``run_root`` or that
+entry only marked ones are found.
 
 A refusal names what keeps the fence (``Sweep.kept_by``: pids with a fixed label each, never
 text a process supplies), so the operator can stop those processes or wait for them, then run
@@ -49,6 +52,8 @@ from cairnwork.ownership import (
     OwnershipRecord,
     TakeoverRefused,
 )
+from cairnwork.proc_cwd import attempt_dirs
+from cairnwork.recovery import _remove_leftovers
 from cairnwork.workspace import ATTEMPT_ID
 
 
@@ -86,7 +91,11 @@ def supersede(
             kept = found.kept_by()
             keeping = f"; kept by: {kept}" if kept else ""
             _refuse(ledger, task_id, f"{found.problem()} (attempt {attempt_id}){keeping}")
-    return ledger.set_status(task_id, "SUPERSEDED", swept=held.attempt_id)
+    record = ledger.set_status(task_id, "SUPERSEDED", swept=held.attempt_id)
+    if run_root is not None:  # no later sweep needs the directories
+        for attempt_id, _ran_as in attempts:
+            _remove_leftovers(run_root, attempt_id)
+    return record
 
 
 def _legacy_attempts(ledger: OwnershipLedger, task_id: str, entries) -> list[tuple[str, str]]:
@@ -102,13 +111,15 @@ def _legacy_attempts(ledger: OwnershipLedger, task_id: str, entries) -> list[tup
 
 
 def _clone_scope(run_root: Path | None, attempt_id: str, since: float | None) -> dict:
-    """sweep_marked's cwd arguments for the attempt's clone; none for an id that is not a run's
-    (a journal is a file). The leaf is not resolved: a link left there cannot move it (#578)."""
+    """sweep_marked's cwd arguments for the attempt's clone and its other run directories; none
+    for an id that is not a run's (a journal is a file). The clone's leaf is not resolved: a link
+    left there cannot move it (#578); the others are real directories only."""
     if run_root is None or not ATTEMPT_ID.fullmatch(attempt_id):
         return {}
     root = os.path.realpath(run_root)
     clone = os.path.join(root, attempt_id)
-    return {"cwd_dirs": (clone,), "cwd_roots": (root,), "cwd_since": since}
+    others = [str(d) for d in attempt_dirs([root], attempt_id) if str(d) != clone]
+    return {"cwd_dirs": (clone, *others), "cwd_roots": (root,), "cwd_since": since}
 
 
 def _swept(attempt_id: str, account: str | None, mark: str, **cwd) -> Sweep:

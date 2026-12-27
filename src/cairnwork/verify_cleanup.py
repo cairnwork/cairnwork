@@ -89,15 +89,17 @@ def leftovers(run_root: Path, attempt_id: str) -> list[str]:
     return _leftover_names(run_root, attempt_id)
 
 
-def clear_account(intake: Any, attempt_id: str) -> list[str]:
+def clear_account(intake: Any, attempt_id: str, remove: bool) -> list[str]:
     """Remove the attempt's directories under the verifier account's own run root and name what
     is still there. With no account configured there is nothing to look at; an account whose
-    root cannot be checked is reported as a leftover, never as clean."""
+    root cannot be checked is reported as a leftover, never as clean. ``remove`` False (the
+    processes are not shown gone): nothing is removed, what is there is only named."""
     try:
         account = intake.verifier_account()
         if account is None:
             return []
-        _remove_account_leftovers(account, attempt_id)
+        if remove:
+            _remove_account_leftovers(account, attempt_id)
         if path_absent(account.run_root):
             return []
         if not _is_dir(account.run_root):
@@ -110,6 +112,11 @@ def clear_account(intake: Any, attempt_id: str) -> list[str]:
         ValueError,
     ):  # an untrusted or unreadable account root: kept, retried later
         return ["verifier-account-root-unreadable"]
+
+
+def still_there(intake: Any, attempt_id: str, remove: bool) -> list[str]:
+    """Names still under the owner's run root and the verifier account's (``clear_account``)."""
+    return leftovers(intake.run_root, attempt_id) + clear_account(intake, attempt_id, remove)
 
 
 def _run_attempt(attempt_id) -> bool:

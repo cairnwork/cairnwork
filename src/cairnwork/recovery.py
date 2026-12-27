@@ -11,8 +11,10 @@ Rules (from Nexus-new's experience, see docs/LESSONS_FROM_NEXUS.md):
   To try again, supersede it and submit a new key (pipeline.py);
 - kill any worker the dead run left behind (found by its CAIRNWORK_ATTEMPT
   environment marker), look again until they are shown gone (``confined.confirm_gone``: a
-  delivered SIGKILL is not a death), and remove the attempt's clones. A worker that ran as a
-  worker account (journaled at WORKER_STARTED) is shown gone only when that account is idle.
+  delivered SIGKILL is not a death), and remove the attempt's clones (under the state's run
+  root they stay while a FAILED task's processes are not shown gone, until the takeover). A
+  worker that ran as a worker account (journaled at WORKER_STARTED) is shown gone only when
+  that account is idle.
   When they are not shown gone (the process table cannot be read: SWEEP_UNAVAILABLE; or
   survivors, hidden environments, a busy account) the Decision says so (``sweep_unavailable``,
   detail with the reason's code) and the recovery is not clean (route exits 4, as for leftover
@@ -171,9 +173,18 @@ def _settle(
     swept = confirm_gone(first, look)
     unknown = ran_as == unswept.UNKNOWN_ACCOUNT  # its account's processes cannot be checked
     unchecked = unknown or not swept.gone  # unknown or alive, never "none" (confined.Sweep)
+    candidates = [e.detail for e in phases if e.phase == "CANDIDATE"]
+    finished = [e.detail for e in phases if e.phase == "FINISHED" and e.detail in _RESULTS]
+    verified = False
+    if candidates and finished[-1:] != ["FAILED"]:  # the run's own FAILED decision stands
+        verdict = notary.verdict(record.task_id, attempt_id, expected_candidate=candidates[-1])
+        verified = bool(verdict and verdict.verified)
     left = []
-    for owner_root in roots:
-        _remove_leftovers(owner_root, attempt_id)
+    # A FAILED task whose processes are not shown gone keeps the owner's run directories: the
+    # takeover's sweep ties a hidden process to the attempt by them, and removes them after.
+    if swept.gone or verified:  # a COMPLETED task is never swept again
+        for owner_root in roots:
+            _remove_leftovers(owner_root, attempt_id)
     if account is not None:  # the verifier ran under the account's run root; the owner cannot rm it
         _remove_account_leftovers(account, attempt_id)
     for owner_root in roots:
@@ -193,12 +204,6 @@ def _settle(
             _log_leftovers(leftovers_log, record.task_id, attempt_id, left)
         except OSError:
             detail += " (leftover log write failed)"  # the Decision still carries the signal
-    candidates = [e.detail for e in phases if e.phase == "CANDIDATE"]
-    finished = [e.detail for e in phases if e.phase == "FINISHED" and e.detail in _RESULTS]
-    verified = False
-    if candidates and finished[-1:] != ["FAILED"]:  # the run's own FAILED decision stands
-        verdict = notary.verdict(record.task_id, attempt_id, expected_candidate=candidates[-1])
-        verified = bool(verdict and verdict.verified)
     if verified:
         if record.status == "BOUND":
             ledger.set_status(record.task_id, "DISPATCHED")
