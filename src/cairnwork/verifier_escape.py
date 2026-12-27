@@ -185,3 +185,10 @@ def kill_argv(plain: list[str], wrap: Callable[..., list[str]], attempt: int) ->
     if attempt % 2 and sys.platform.startswith("linux"):
         return wrap(["/bin/kill", "-9", "--", "-1"], None)
     return plain
+
+
+def every_form_ran(ran: set[int], attempt: int) -> bool:
+    """Note that this try of ``kill_argv`` ran; True once each of its forms has. One form may signal
+    nothing on this host, so a listing with nothing in it says little until the other ran too."""
+    ran.add(attempt % 2)
+    return len(ran) == 2 or not sys.platform.startswith("linux")
