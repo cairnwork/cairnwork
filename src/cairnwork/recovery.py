@@ -16,11 +16,12 @@ Rules (from Nexus-new's experience, see docs/LESSONS_FROM_NEXUS.md):
   until the takeover). A worker that ran as a worker account (journaled at WORKER_STARTED) is
   shown gone only when that account is idle.
   When they are not shown gone (the process table cannot be read: SWEEP_UNAVAILABLE; or
-  survivors, hidden environments, a busy account) the Decision says so (``sweep_unavailable``,
-  detail with the reason's code) and the recovery is not clean (route exits 4, as for leftover
-  directories). The status decision does not change: a verdict Core recorded is bound to the
-  candidate commit, and a process that outlived the run can neither alter it nor record
-  another, so COMPLETED still stands; a task without such a verdict is FAILED either way
+  survivors, hidden environments, a busy account, a run root that cannot be listed) the
+  Decision says so (``sweep_unavailable``, detail with the reason's code) and the recovery is
+  not clean (route exits 4, as for leftover directories). The status decision does not change:
+  a verdict Core recorded is bound to the candidate commit, and a process that outlived the run
+  can neither alter it nor record another, so COMPLETED still stands; a task without such a
+  verdict is FAILED either way
   (#189). A FAILED task is then also marked unswept, in the ledger transaction that makes it
   FAILED: it cannot be superseded, so its card cannot be taken over by a new attempt, until
   takeover.supersede has shown the processes gone (#244);
@@ -156,8 +157,9 @@ def _settle(
     mark = dispatch_mark(phases)  # a hidden process older than the attempt is not its own
     dispatched = [e.detail for e in phases if e.phase == "DISPATCHED" and e.detail]
     roots, other = _owner_roots(run_root, dispatched)
-    unseen = any(_searchable(root) is False for root in roots)  # then ``dirs`` misses some
-    dirs = _cwd_dirs(roots, account, attempt_id)  # before the cleanup below removes them
+    missed: list = []  # roots the listing below could not read: ``dirs`` misses some
+    dirs = _cwd_dirs(roots, account, attempt_id, missed)  # before the cleanup removes them
+    unseen = bool(missed) or any(_searchable(root) is False for root in roots)
     cwd_roots = [*roots, *([account.run_root] if account is not None else [])]  # #1849
     since = dirs_since(dirs)  # born after its run dirs; None: no cwd sweep
 
@@ -178,8 +180,9 @@ def _settle(
     left, unremoved = _clear(
         roots, account, other, attempt_id, verified or (swept.gone and not unseen)
     )
-    why = swept.problem() or (ROOT_UNSEEN if unseen else _UNKNOWN_ACCOUNT)
-    notes = [why] if unchecked else []
+    notes = [why] if (why := swept.problem()) else []
+    notes += [ROOT_UNSEEN] if unseen else []
+    notes += [_UNKNOWN_ACCOUNT] if unknown else []
     notes += [_OTHER_ROOT] if other is not None else []
     notes += [] if _run_attempt(attempt_id) else [_NOT_A_RUN_ID]
     if left:
@@ -250,14 +253,15 @@ def _owner_roots(run_root, dispatched: list[str]) -> tuple[list[Path], Path | No
     return [Path(run_root)], None if same else Path(dispatched[-1])
 
 
-def _cwd_dirs(roots, account, attempt_id: str) -> tuple[str, ...]:
+def _cwd_dirs(roots, account, attempt_id: str, missed: list | None = None) -> tuple[str, ...]:
     """The attempt's own run directories (realpaths) under the owner's roots and the verifier
     account's run root, whose verifier checkouts the owner makes: an owner process whose
-    environment macOS withholds is tied to the attempt when its cwd is inside one (#301)."""
+    environment macOS withholds is tied to the attempt when its cwd is inside one (#301).
+    ``missed`` gets the roots that could not be read (``attempt_dirs``)."""
     if not _run_attempt(attempt_id):
         return ()
     extra = [account.run_root] if account is not None else []
-    return tuple(str(d) for d in attempt_dirs([*roots, *extra], attempt_id))
+    return tuple(str(d) for d in attempt_dirs([*roots, *extra], attempt_id, missed))
 
 
 def _log_leftovers(path: Path, task_id: str, attempt_id: str, left: list[str]) -> None:

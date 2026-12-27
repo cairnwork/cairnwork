@@ -32,11 +32,11 @@ def user_of(account) -> str | None:
     return None if uid is None or uid == os.getuid() else user
 
 
-def run_dirs(attempt_id: str, run_root, account=None) -> tuple[str, ...]:
+def run_dirs(attempt_id: str, run_root, account=None, missed=None) -> tuple[str, ...]:
     """The attempt's run directories (realpaths) under the owner's run root and the verifier
-    account's, taken before cleanup removes them (proc_cwd)."""
+    account's, taken before cleanup removes them (proc_cwd; ``missed``: as for attempt_dirs)."""
     extra = [account.run_root] if account is not None and hasattr(account, "run_root") else []
-    return tuple(str(d) for d in attempt_dirs([run_root, *extra], attempt_id))
+    return tuple(str(d) for d in attempt_dirs([run_root, *extra], attempt_id, missed))
 
 
 def merged(first: Sweep, second: Sweep) -> Sweep:
@@ -69,13 +69,16 @@ def look_at(sweep: Callable[..., Sweep], head: tuple[str, str], accounts, **kw) 
 def look_for(sweep: Callable[..., Sweep], intake, attempt_id: str, mark: str):
     """The look of a dead run's cleanup: ``sweep`` (sweep_marked) naming the verifier account and
     the run's directories, taken before cleanup removes them. An account that cannot be loaded
-    names nothing here; ``clear_account`` then keeps the attempt (its root is unreadable)."""
+    names nothing here; ``clear_account`` then keeps the attempt (its root is unreadable). When a
+    root could not be read the look says "not listed", so never gone: some were not looked for."""
     try:
         account = intake.verifier_account()
     except Exception:  # noqa: BLE001 - refused account: the leftover step reports it
         account = None
-    dirs = run_dirs(attempt_id, intake.run_root, account)
+    missed: list = []
+    dirs = run_dirs(attempt_id, intake.run_root, account, missed)
     extra = [account.run_root] if account is not None and hasattr(account, "run_root") else []
-    return partial(sweep, ATTEMPT_ENV, attempt_id, dispatched=mark, cwd_dirs=dirs,
+    look = partial(sweep, ATTEMPT_ENV, attempt_id, dispatched=mark, cwd_dirs=dirs,
                    cwd_roots=[intake.run_root, *extra], cwd_since=dirs_since(dirs),
                    account=user_of(account))  # fmt: skip
+    return (lambda: replace(look(), listed=False)) if missed else look
