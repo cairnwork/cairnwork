@@ -81,8 +81,6 @@ _SAFE_OPTIONS = (
     # log/show must print only the commit: no signature-check output (gpg) in a parsed %B (#1126).
     "-c",
     "log.showSignature=false",
-    "-c",
-    "maintenance.auto=false",  # no detached process left working in the repository (#565)
 )
 
 
