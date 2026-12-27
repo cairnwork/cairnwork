@@ -165,7 +165,8 @@ class Guard:
         # what the last freeze could not guarantee: ("passes", n) when the family was still
         # growing after n looks, ("sigstop", pid, errno) for a member that could not be stopped
         self.freeze_gaps: list[tuple] = []
-        self.blind_looks = 0  # looks whose start times could not be read: nobody was remembered
+        self.blind_looks = 0  # looks that could not read the table or the start times: nobody
+        # was remembered
 
     def adopt(self, pid: int) -> None:
         """Remember a detached process of this test; only one that started after the test began
@@ -177,9 +178,10 @@ class Guard:
     def _look(self) -> dict[int, tuple[int, int]]:
         """Read the table and remember who is below this process right now: a descendant whose
         parent is later killed is reparented to launchd and no longer shows as one."""
+        self.blind_looks += 1  # until both are read
         table = _table()
         self._now = _starts()
-        self.blind_looks += not self._now
+        self.blind_looks -= bool(self._now)
         for pid in _descendants(table):
             if pid in self._now:
                 self.lineage[pid] = self._now[pid]
@@ -192,9 +194,11 @@ class Guard:
 
     def _known(self, pid) -> str:
         """What a refusal rests on, for the message only (#1939)."""
+        if not isinstance(pid, int):
+            return ""
         return (
             f" [seen below this test with start {self.lineage.get(pid)}, start now"
-            f" {self._now.get(pid)}; looks without start times: {self.blind_looks};"
+            f" {self._now.get(pid)}; looks that read nothing: {self.blind_looks};"
             f" last freeze: {self.freeze_gaps or 'complete or none'}]"
         )
 
