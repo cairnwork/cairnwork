@@ -139,12 +139,16 @@ def test_absolute_target_docs_link_without_stdlib_name_stays_allowed(tmp_path):
     assert _run(tmp_path, PKG, {"docs_link": "@pkg"}, {"pkg/helper.py": BODY}) == ""
 
 
+class _Hang(BaseException):
+    """A TimeoutError is an OSError: the gate's own handlers could swallow it."""
+
+
 def _timed(tmp_path, *args):
     """Run the gate with a hard limit so a loop fails the test instead of stalling the suite. Both
     limits are CPU time: on a busy host the same work took 0.6 s of CPU and 4 s on the clock."""
 
     def _hang(*_):
-        raise TimeoutError("gate did not return")
+        raise _Hang("gate did not return")
 
     old = signal.signal(signal.SIGPROF, _hang)
     signal.setitimer(signal.ITIMER_PROF, 4)
