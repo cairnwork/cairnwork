@@ -17,7 +17,7 @@ from cairnwork.intake_request import IntakeRefused
 from cairnwork.run_tags import EVIDENCE_MARK
 from cairnwork.run_tags import RUN_TAGS as _RUN_TAGS
 from cairnwork.verifier_account import VerifierAccount, VerifierAccountError
-from cairnwork.workspace import ATTEMPT_ID
+from cairnwork.workspace import ATTEMPT_ID, _make_tree_writable
 
 
 def path_absent(path: Path) -> bool:
@@ -89,17 +89,15 @@ def leftovers(run_root: Path, attempt_id: str) -> list[str]:
     return _leftover_names(run_root, attempt_id)
 
 
-def clear_account(intake: Any, attempt_id: str, remove: bool) -> list[str]:
+def clear_account(intake: Any, attempt_id: str) -> list[str]:
     """Remove the attempt's directories under the verifier account's own run root and name what
     is still there. With no account configured there is nothing to look at; an account whose
-    root cannot be checked is reported as a leftover, never as clean. ``remove`` False (the
-    processes are not shown gone): nothing is removed, what is there is only named."""
+    root cannot be checked is reported as a leftover, never as clean."""
     try:
         account = intake.verifier_account()
         if account is None:
             return []
-        if remove:
-            _remove_account_leftovers(account, attempt_id)
+        _remove_account_leftovers(account, attempt_id)
         if path_absent(account.run_root):
             return []
         if not _is_dir(account.run_root):
@@ -112,11 +110,6 @@ def clear_account(intake: Any, attempt_id: str, remove: bool) -> list[str]:
         ValueError,
     ):  # an untrusted or unreadable account root: kept, retried later
         return ["verifier-account-root-unreadable"]
-
-
-def still_there(intake: Any, attempt_id: str, remove: bool) -> list[str]:
-    """Names still under the owner's run root and the verifier account's (``clear_account``)."""
-    return leftovers(intake.run_root, attempt_id) + clear_account(intake, attempt_id, remove)
 
 
 def _run_attempt(attempt_id) -> bool:
@@ -204,6 +197,71 @@ def _remove_account_in(account: VerifierAccount, attempt_id: str) -> None:
         # the verifier checkout and its work dir are the OWNER's (verifiers.py makes them), so
         # the account's rm cannot remove them: the owner finishes what the account could not
         _remove_inside(root, target)
+
+
+def strip_run_dirs(root: Path, attempt_id: str) -> list[str]:
+    """For an attempt whose processes are not shown gone: delete every file and link in its run
+    directories (and each ``.git``) but keep the other directories, so a later sweep can still
+    tie a process to them by its working directory. What a removal keeps (verify logs) is kept
+    here too. Returns the names that still hold something, or could not be looked into."""
+    if not _run_attempt(attempt_id):
+        return []
+    held: list[str] = []
+    with suppress(OSError):  # a root that cannot be listed: the re-scan names it
+        for name in _index_names(attempt_id):
+            _unlink(root / name)
+        works, privates, clones = _run_dirs(root, attempt_id)
+        for top in dict.fromkeys([root / attempt_id, *works, *privates, *clones]):
+            try:
+                _strip_inside(root, top)
+                left = _holds_files(top)
+            except OSError:
+                left = True
+            if left:
+                held.append(str(top.relative_to(root)))
+        held += [n for n in _index_names(attempt_id) if _exists(root / n)]
+    return held
+
+
+def _strip_inside(root: Path, top: Path) -> None:
+    """``strip_run_dirs`` for one directory strictly inside ``root``. A symlink is unlinked,
+    never followed; everything below is reached through directory descriptors."""
+    if _is_link(top):
+        _unlink(top)
+        return
+    if Path(os.path.realpath(root)) not in Path(os.path.realpath(top)).parents or not _is_dir(top):
+        return
+    with suppress(OSError):  # what stays unwritable is found by _holds_files
+        _make_tree_writable(top)
+    fd = os.open(top, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        for _, dirnames, files, at in os.fwalk(".", dir_fd=fd):
+            links = [n for n in dirnames if _linked(n, at)]
+            if ".git" in dirnames and ".git" not in links:  # holds file names, and no one's cwd
+                dirnames.remove(".git")
+                shutil.rmtree(".git", ignore_errors=True, dir_fd=at)
+            for name in files + links:
+                with suppress(OSError):
+                    os.unlink(name, dir_fd=at)
+    finally:
+        os.close(fd)
+
+
+def _linked(name: str, dir_fd: int) -> bool:
+    return stat.S_ISLNK(os.lstat(name, dir_fd=dir_fd).st_mode)
+
+
+def _holds_files(top: Path) -> bool:
+    """Whether anything but real directories is at or below ``top``; True when it cannot be seen."""
+    if _is_link(top) or (_exists(top) and not _is_dir(top)):
+        return True
+    if not _exists(top):
+        return False
+    unseen: list[OSError] = []
+    for here, dirnames, files in os.walk(top, onerror=unseen.append):
+        if files or any(_is_link(Path(here, n)) for n in dirnames):
+            return True
+    return bool(unseen)
 
 
 UNSEARCHABLE = "run-root-unsearchable"  # named in place of what could not be looked for

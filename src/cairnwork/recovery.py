@@ -12,9 +12,9 @@ Rules (from Nexus-new's experience, see docs/LESSONS_FROM_NEXUS.md):
 - kill any worker the dead run left behind (found by its CAIRNWORK_ATTEMPT
   environment marker), look again until they are shown gone (``confined.confirm_gone``: a
   delivered SIGKILL is not a death), and remove the attempt's clones (under the state's run
-  root they stay while a FAILED task's processes are not shown gone, until the takeover). A
-  worker that ran as a worker account (journaled at WORKER_STARTED) is shown gone only when
-  that account is idle.
+  root only the emptied directories stay while a FAILED task's processes are not shown gone,
+  until the takeover). A worker that ran as a worker account (journaled at WORKER_STARTED) is
+  shown gone only when that account is idle.
   When they are not shown gone (the process table cannot be read: SWEEP_UNAVAILABLE; or
   survivors, hidden environments, a busy account) the Decision says so (``sweep_unavailable``,
   detail with the reason's code) and the recovery is not clean (route exits 4, as for leftover
@@ -66,6 +66,7 @@ from cairnwork.verify_cleanup import (  # noqa: F401 - re-exported: tests and ca
     _run_attempt,
     _run_dirs,
     _unlink,
+    strip_run_dirs,
 )
 from cairnwork.workspace import WorkspaceError, remove_attempt_clone
 
@@ -180,11 +181,11 @@ def _settle(
         verdict = notary.verdict(record.task_id, attempt_id, expected_candidate=candidates[-1])
         verified = bool(verdict and verdict.verified)
     left = []
-    # A FAILED task whose processes are not shown gone keeps the owner's run directories: the
-    # takeover's sweep ties a hidden process to the attempt by them, and removes them after.
-    if swept.gone or verified:  # a COMPLETED task is never swept again
-        for owner_root in roots:
-            _remove_leftovers(owner_root, attempt_id)
+    # A FAILED task whose processes are not shown gone keeps the owner's directory tree, without
+    # files: the takeover's sweep ties a hidden process to the attempt by it, and removes it after.
+    unremoved = []
+    for owner_root in roots:  # a COMPLETED task is never swept again
+        unremoved += clear_run_dirs(owner_root, attempt_id, swept.gone or verified)
     if account is not None:  # the verifier ran under the account's run root; the owner cannot rm it
         _remove_account_leftovers(account, attempt_id)
     for owner_root in roots:
@@ -198,6 +199,7 @@ def _settle(
     notes += [] if _run_attempt(attempt_id) else [_NOT_A_RUN_ID]
     if left:
         notes.append(f"LEFTOVER_RUN_DIRS: {_names(left)}")
+    notes += [f"FILES_NOT_REMOVED: {_names(unremoved)}"] if unremoved else []
     detail = "; ".join(notes)
     if left and leftovers_log is not None:
         try:
@@ -263,6 +265,15 @@ _OTHER_ROOT = (
 )
 _NOT_A_RUN_ID = "ATTEMPT_ID_NOT_A_RUN_ID: no directory was looked for"
 _RESULTS = ("COMPLETED", "FAILED")  # the run's own FINISHED details (pipeline.py)
+
+
+def clear_run_dirs(run_root: Path, attempt_id: str, gone: bool) -> list[str]:
+    """Remove the attempt's run directories; while its processes are not shown ``gone``, only
+    empty them (``strip_run_dirs``). Returns what still holds files after emptying."""
+    if not gone:
+        return strip_run_dirs(Path(run_root), attempt_id)
+    _remove_leftovers(run_root, attempt_id)
+    return []
 
 
 def _remove_leftovers(run_root: Path, attempt_id: str) -> None:

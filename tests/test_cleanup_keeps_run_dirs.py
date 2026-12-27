@@ -2,6 +2,8 @@
 a later look still has them to tie a process to the attempt. Fake process table, readers and kill
 (test_takeover_cwd.world): no real process is read or signalled."""
 
+import os
+import shutil
 from types import SimpleNamespace
 
 import pytest
@@ -155,17 +157,117 @@ def test_a_survivor_keeps_the_attempt_on_every_cleanup(tmp_path, monkeypatch, wo
     assert _left(places) == PLACES and (tmp_path / "verify-runs" / ATTEMPT).exists()
 
 
-def test_an_unclear_cleanup_keeps_the_verifier_accounts_directories(tmp_path, monkeypatch, world):  # noqa: F811
+def test_an_unclear_cleanup_still_removes_the_verifier_accounts_directories(
+    tmp_path,
+    monkeypatch,
+    world,  # noqa: F811
+):
     intake, _ = _orphan(tmp_path)
     removed = []
     account = SimpleNamespace(run_root=tmp_path / "acct", user="", remove=removed.append)
-    kept = account.run_root / f"{NAME}.work"
-    kept.mkdir(parents=True)
+    gone = account.run_root / f"{NAME}.work"
+    gone.mkdir(parents=True)
     monkeypatch.setattr(Intake, "verifier_account", lambda self: account)
     _unreadable(monkeypatch)
     assert module.cleanup(intake)["kept"] == [ATTEMPT]
-    assert kept.is_dir() and not removed
+    assert not gone.exists() and removed
+
+
+def _fill(runs, outside):
+    """Files, a link out, a read-only directory, a .git, an index and a verify log."""
+    places = _make(runs)
+    deep = places["checkout"] / "pkg" / "tests"
+    deep.mkdir(parents=True)
+    (deep / "test_hidden.py").write_text("hidden\n")
+    (places["checkout"] / ".git" / "objects").mkdir(parents=True)
+    (places["checkout"] / ".git" / "index").write_text("names\n")
+    (places["clone"] / "file").write_text("x")
+    (places["clone"] / "out-file").symlink_to(outside / "keep")
+    (places["clone"] / "out-dir").symlink_to(outside)
+    (places["private"] / "scratch").write_text("x")
+    (runs / f"{ATTEMPT}.index").write_text("x")
+    log = runs / f"{NAME}.abc123" / "verifier.log"
+    log.write_text("log")
+    (log.parent / ".evidence").touch()
+    deep.chmod(0o500)
+    return places, deep, {log, log.parent / ".evidence"}
+
+
+def _files(runs):
+    return {p for p in runs.rglob("*") if p.is_symlink() or not p.is_dir()}
+
+
+def _outside(tmp_path):
+    (tmp_path / "outside").mkdir()
+    (tmp_path / "outside" / "keep").write_text("keep")
+    return tmp_path / "outside"
+
+
+def _assert_emptied(runs, places, deep, kept, outside):
+    assert _files(runs) == kept
+    assert deep.is_dir() and places["private"].is_dir()
+    assert not (places["checkout"] / ".git").exists()
+    assert (outside / "keep").read_text() == "keep"
+
+
+def test_an_unclear_recovery_leaves_only_directories(tmp_path, monkeypatch, world):  # noqa: F811
+    ledger, task_id, journal, runs, _ = _in_flight(tmp_path, world, "clone")
+    shutil.rmtree(runs)
+    runs.mkdir()
+    outside = _outside(tmp_path)
+    places, deep, kept = _fill(runs, outside)
+    world.cwd = str(deep.resolve())
+    _unreadable(monkeypatch)
+    done = _recover(ledger, journal, runs)
+    _assert_emptied(runs, places, deep, kept, outside)
+    assert "FILES_NOT_REMOVED" not in done.detail
     _readable(monkeypatch, world)
-    world.alive = False
+    takeover.supersede(ledger, task_id, run_root=runs, journal=journal)
+    assert not world.alive and not deep.exists() and _files(runs) == kept
+
+
+def test_an_unclear_cleanup_leaves_only_directories(tmp_path, monkeypatch, world):  # noqa: F811
+    (tmp_path / "verify-runs").mkdir()
+    (tmp_path / "verify-runs" / ATTEMPT).write_text("")
+    intake = Intake(tmp_path)
+    intake.run_root.mkdir(parents=True, exist_ok=True)
+    outside = _outside(tmp_path)
+    places, deep, kept = _fill(intake.run_root, outside)
+    world.cwd = str(deep.resolve())
+    _unreadable(monkeypatch)
+    first = module.cleanup(intake)
+    assert first["kept"] == [ATTEMPT]
+    assert not [n for n in first["leftovers"][ATTEMPT] if n.startswith("files-not-removed")]
+    _assert_emptied(intake.run_root, places, deep, kept, outside)
+    _readable(monkeypatch, world)
     assert module.cleanup(intake) == {"cleaned": [ATTEMPT]}
-    assert not kept.exists() and removed
+    assert not world.alive and not deep.exists()
+
+
+def _stick(monkeypatch):
+    real = os.unlink
+
+    def unlink(path, *args, **kwargs):
+        if os.path.basename(path) == "stuck.py":
+            raise PermissionError(1, "Operation not permitted")
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "unlink", unlink)
+
+
+def test_a_file_recovery_cannot_delete_is_named(tmp_path, monkeypatch, world):  # noqa: F811
+    ledger, _, journal, runs, places = _in_flight(tmp_path, world, "checkout")
+    (places["checkout"] / "stuck.py").write_text("x")
+    _stick(monkeypatch)
+    _unreadable(monkeypatch)
+    done = _recover(ledger, journal, runs)
+    assert f"FILES_NOT_REMOVED: 1: {NAME}.work" in done.detail
+
+
+def test_a_file_cleanup_cannot_delete_is_named(tmp_path, monkeypatch, world):  # noqa: F811
+    intake, places = _orphan(tmp_path)
+    (places["clone"] / "stuck.py").write_text("x")
+    _stick(monkeypatch)
+    _unreadable(monkeypatch)
+    out = module.cleanup(intake)
+    assert f"files-not-removed:{ATTEMPT}" in out["leftovers"][ATTEMPT]
