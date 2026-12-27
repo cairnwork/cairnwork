@@ -26,7 +26,10 @@ PLACES = ["clone", "checkout", "private"]
 def _quiet(monkeypatch):
     monkeypatch.setattr(survivor_argv, "note", lambda seen, pid: None)
     # st_birthtime is not on every platform; no directory still means no sweep by directory
-    monkeypatch.setattr(cleanup_sweep, "dirs_since", lambda dirs: 0.0 if dirs else None)
+    for module_ in (cleanup_sweep, recovery):
+        monkeypatch.setattr(module_, "dirs_since", lambda dirs: 0.0 if dirs else None)
+    # never this host's own account; Linux's run root is one the faked macOS sweep leaves alone
+    monkeypatch.setattr(Intake, "verifier_account", lambda self: None)
 
 
 def _make(runs):
