@@ -198,7 +198,7 @@ def attempt_dirs(roots, attempt_id: str, unseen: list | None = None) -> tuple[Pa
                         continue
                     try:
                         real_dir = stat.S_ISDIR(os.lstat(entry.path).st_mode)  # no symlink
-                        real = os.path.realpath(entry.path, strict=True)
+                        real = os.path.realpath(entry.path)
                     except FileNotFoundError:  # gone since the listing
                         continue
                     except OSError:  # unreadable: skip only it

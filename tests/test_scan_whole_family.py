@@ -28,7 +28,7 @@ from cairnwork import cleanup_sweep, proc_cwd, recovery, takeover, verify_cleanu
 from cairnwork import verify_candidate as module
 from cairnwork.confined import Sweep
 from cairnwork.intake import Intake, IntakeRefused
-from cairnwork.ownership import TakeoverRefused
+from cairnwork.ownership import OWNER, TakeoverRefused
 from cairnwork.verifier_account import AccountBusy
 
 ERRORS = [errno.EMFILE, errno.EIO, errno.EACCES]
@@ -251,6 +251,40 @@ def test_a_link_on_the_way_that_did_not_resolve(tmp_path, monkeypatch, world, en
         hits.append(len(seen) >= nth)
         assert not (clean and world.alive), nth
     assert hits[0]
+
+
+def test_a_clone_path_that_may_not_be_resolved_counts_as_missed(tmp_path, monkeypatch):
+    real = os.path.realpath
+
+    def refuse(path, *, strict=False):
+        if strict and os.fspath(path) == str(tmp_path):
+            raise OSError(errno.EIO, "x")
+        return real(path, strict=strict)
+
+    monkeypatch.setattr(takeover, "attempt_dirs", lambda *a: ())  # only the clone's own path
+    monkeypatch.setattr(os.path, "realpath", refuse)
+    missed: list = []
+    takeover._clone_scope(tmp_path, ATTEMPT, 1.0, missed)
+    assert missed == [tmp_path]
+    missed.clear()
+    takeover._clone_scope(tmp_path / "gone", ATTEMPT, 1.0, missed)
+    assert missed == []  # not there is an answer
+
+
+def test_the_operators_command_looks_under_the_accounts_root(tmp_path, monkeypatch, world):  # noqa: F811
+    intake, _ = _orphan(tmp_path)
+    account, checkout = _account(tmp_path)
+    monkeypatch.setattr(Intake, "verifier_account", lambda self: account)
+    monkeypatch.setattr(Intake, "config", lambda self: {"agy_run_as_user": ""})
+    task_id = intake.ledger.bind("k1", {"a": 1}, OWNER, "card-k1").record.task_id
+    intake.journal.record(task_id, ATTEMPT, "DISPATCHED", str(intake.run_root.resolve()))
+    intake.ledger.set_status(task_id, "DISPATCHED")
+    world.cwd = str(checkout.resolve())
+    _unreadable(monkeypatch)
+    _recover(intake.ledger, intake.journal, intake.run_root, account=account)
+    _readable(monkeypatch, world)
+    assert intake.supersede(task_id) == {"task_id": task_id, "status": "SUPERSEDED"}
+    assert not world.alive and not checkout.exists()
 
 
 @pytest.mark.parametrize("entry", ["recover", "cleanup"])
