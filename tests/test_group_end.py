@@ -8,10 +8,12 @@ import signal
 import sys
 import time
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
 from cairnwork import child_run, confined, safe_kill
+from cairnwork.workers import agy
 
 MACOS = pytest.mark.skipif(sys.platform != "darwin", reason="only macOS can miss a member")
 
@@ -168,3 +170,14 @@ def test_end_group_sends_nothing_where_one_kill_is_enough(monkeypatch):
     monkeypatch.setattr(safe_kill, "sys", SimpleNamespace(platform="linux"))
     assert safe_kill.end_group(4242) is True
     assert sent == []
+
+
+@pytest.mark.parametrize("ended", [True, False])
+def test_an_agy_run_is_gone_only_when_its_group_ended(monkeypatch, ended):
+    monkeypatch.setattr(agy, "safe_killpg", lambda *_a: True)
+    monkeypatch.setattr(agy, "end_group", lambda _pgid: ended)
+    monkeypatch.setattr(agy, "sweep_marked", lambda *_a, **_k: confined.Sweep(listed=True))
+    monkeypatch.setattr(agy, "confirm_gone", lambda first, _look: first)
+    process: Any = SimpleNamespace(pid=4242, wait=lambda timeout=None: 0)
+    _held, swept, _by_cwd = agy._stop(process, None, "a")
+    assert swept.gone is ended

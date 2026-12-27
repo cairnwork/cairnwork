@@ -46,7 +46,7 @@ def test_a_known_external_base_pulls_in_no_earlier_class(prefix: str, base: str)
         "getattr(f, '__globals__')['object'] = TestA\n",
         "import sys\nsys._getframe().f_globals.update(object=TestA)\n",
         "import inspect\ninspect.currentframe().f_globals['object'] = TestA\n",
-        "import inspect\ninspect.currentframe().f_locals['object'] = TestA\n",
+        "import inspect\ninspect.currentframe().f_locals['obj' + 'ect'] = TestA\n",
         "import importlib\nimportlib.import_module(__name__).object = TestA\n",
         "import t\nt.object = TestA\n",
         "import t\nt.put(__name__, 'object', TestA)\n",

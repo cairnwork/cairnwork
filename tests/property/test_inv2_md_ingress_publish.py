@@ -240,37 +240,46 @@ def test_nd_031_pr_url_only_exact_repo_pull_url(u):
     assert out in ("", u)
 
 
-_argv_tok = st.sampled_from(
-    [
-        "python3",
-        "-m",
-        "pytest",
-        "-q",
-        "-p",
-        "no:cacheprovider",
-        "tests/a.py",
-        "tests/a.py::t",
-        "tests/x y.py",
-        "--rootdir=/",
-        "-c",
-        "/etc/x",
-        "tests/../a.py",
-        "tests/a.py\n",
-        ";",
-        "&&",
-        "$(x)",
-        "-x",
-        "tests/",
-        "/tests/a.py",
-        "python",
-        "tests/a.py::t[p]",
-    ]
-)
+_ARGV_TOKENS = [
+    "python3",
+    "-m",
+    "pytest",
+    "-q",
+    "-p",
+    "no:cacheprovider",
+    "tests/a.py",
+    "tests/a.py::t",
+    "tests/x y.py",
+    "--rootdir=/",
+    "-c",
+    "/etc/x",
+    "tests/../a.py",
+    "tests/a.py\n",
+    ";",
+    "&&",
+    "$(x)",
+    "-x",
+    "tests/",
+    "/tests/a.py",
+    "python",
+    "tests/a.py::t[p]",
+]
 
 
-@given(st.lists(_argv_tok, max_size=8))
+@given(st.lists(st.sampled_from(_ARGV_TOKENS), max_size=8))
 def test_nd_032_verifier_whitelist_exact_form(tail):
     """ND-032: 驗證指令只接受 python3 -m pytest 加（-q、-p no:cacheprovider）與 tests/*.py 目標；其他任何 token、換行、.. 一律 VerifierRejected；PRESERVED #5"""
+    _check_whitelist(tail)
+
+
+@pytest.mark.parametrize("token", _ARGV_TOKENS)
+def test_nd_032_each_token_beside_a_valid_target(token):
+    """Every listed token on its own: 25 random lists leave some of them out."""
+    _check_whitelist([token, "tests/a.py"])
+    _check_whitelist(["tests/a.py", token])
+
+
+def _check_whitelist(tail):
     argv = ["python3", "-m", "pytest", *tail]
     try:
         spec = parse_verifier("v", argv)

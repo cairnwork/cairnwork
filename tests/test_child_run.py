@@ -56,7 +56,10 @@ def test_a_grandchild_in_the_group_is_killed_with_the_child(tmp_path):
         "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
         f"open({str(pidfile)!r}, 'w').write(str(p.pid)); time.sleep(60)"
     )
-    run_child(_py(code), b"", timeout=1.5, output_cap=100)
+    for timeout in (1.5, 10, 30):  # a loaded machine can need longer to start both processes
+        run_child(_py(code), b"", timeout=timeout, output_cap=100)
+        if pidfile.exists() and pidfile.read_text():
+            break
     pid = int(pidfile.read_text())
     for _ in range(50):
         try:

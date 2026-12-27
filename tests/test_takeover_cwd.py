@@ -107,6 +107,33 @@ def test_without_a_dispatch_time_nothing_is_killed_by_its_directory(tmp_path, wo
     assert not world.signals
 
 
+@pytest.mark.parametrize(
+    "name", ["", ".", "..", "../runs", "a1/../..", "a0123456789abcdef/x", "/tmp"]
+)
+def test_an_id_that_is_not_an_attempts_names_no_directory(tmp_path, name):
+    assert takeover._clone_scope(tmp_path, name, 1.0) == {}
+
+
+def test_a_run_root_reached_through_a_link_is_named_by_its_real_path(tmp_path):
+    (tmp_path / "real").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "real")
+    root = os.path.realpath(tmp_path / "real")
+    assert takeover._clone_scope(tmp_path / "link", ATTEMPT, 1.0) == {
+        "cwd_dirs": (os.path.join(root, ATTEMPT),),
+        "cwd_roots": (root,),
+        "cwd_since": 1.0,
+    }
+
+
+def test_a_link_left_in_place_of_the_clone_is_not_followed(tmp_path):
+    (tmp_path / "elsewhere").mkdir()
+    (tmp_path / "runs").mkdir()
+    (tmp_path / "runs" / ATTEMPT).symlink_to(tmp_path / "elsewhere")
+    root = os.path.realpath(tmp_path / "runs")
+    found = takeover._clone_scope(tmp_path / "runs", ATTEMPT, 1.0)
+    assert found["cwd_dirs"] == (os.path.join(root, ATTEMPT),)
+
+
 def test_intake_names_its_run_root(tmp_path, monkeypatch):
     seen = {}
     monkeypatch.setattr(takeover, "supersede", lambda *_a, **kw: seen.update(kw) or _Record)

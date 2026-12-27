@@ -115,3 +115,35 @@ def test_many_deleted_classes_with_one_name_look_for_hidden_copies_once(monkeypa
     got = p2p_classify_child.classify_payload(payload)
     assert got == {"removed": gone, "dropped": []}
     assert asked == [("test_x", "t.py")]
+
+
+@pytest.mark.parametrize(
+    "deleted, hidden",
+    [
+        (("t.py::TestA::test_x", "u.py::TestA::test_x"), "t.py::TestA::test_x"),
+        (("t.py::TestA::test_x", "t.py::TestA::test_y"), "t.py::TestA::test_x"),
+    ],
+    ids=["same-name-other-file", "same-file-other-name"],
+)
+def test_a_hidden_copy_counts_only_for_its_own_file_and_name(deleted, hidden) -> None:
+    def body(names):
+        return "".join(f"    def {n}(self):\n        pass\n" for n in names)
+
+    base, test, kept = {}, {}, []
+    for path in sorted({node.split("::")[0] for node in deleted}):
+        gone = [node.split("::")[2] for node in deleted if node.startswith(path)]
+        base[path] = "class TestA:\n" + body([*gone, "test_z"])
+        test[path] = "class TestA:\n" + body(["test_z"])
+        kept.append(f"{path}::TestA::test_z")
+    test["t.py"] += "class _T:\n" + body(["test_x"])
+    got = p2p_classify_child.classify_payload(
+        {
+            "base_ids": [*deleted, *kept],
+            "test_ids": kept,
+            "edited": list(base),
+            "exposed": [],
+            "changed_test_files": list(base),
+            "sources": {"base": base, "test": test},
+        }
+    )
+    assert got == {"removed": [n for n in deleted if n != hidden], "dropped": [hidden]}
