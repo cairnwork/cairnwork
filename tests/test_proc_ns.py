@@ -38,10 +38,11 @@ def test_await_exit_returns_only_after_the_process_exited():
     assert time.monotonic() - start >= 0.3 and child.wait(timeout=5) == 0
 
 
+# the escaped process holds no pipe: else the copier's own check would count it, not the sweep
 ESCAPE = (
     "import subprocess, sys, time\n"
     "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'],"
-    " start_new_session=True)\n"
+    " start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
     "open(sys.argv[1], 'w').close()\n"
     "time.sleep(60)\n"
 )
@@ -76,6 +77,26 @@ def test_the_count_starts_only_after_the_sandbox_is_gone(tmp_path, monkeypatch, 
         stop=lambda: flag.exists() and bool(flag.read_text()), scope_roots=(tmp_path.parent,),
     )  # fmt: skip
     assert not timed_out and survivors == (0 if held else 1)
+
+
+BOTH = BRIEF.replace(
+    "p = subprocess.Popen(",
+    "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'],"
+    " start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+    "p = subprocess.Popen(",
+)
+
+
+@pytest.mark.skipif(PIDFD_OPEN is None, reason="needs Linux pidfd")
+def test_waiting_for_the_sandbox_does_not_excuse_an_escaped_process(tmp_path, monkeypatch):
+    flag = tmp_path / "started"
+    env = {**os.environ, confined.RUN_TOKEN_VAR: secrets.token_hex(16)}
+    monkeypatch.setattr(proc_ns, "namespace_inits", lambda root: [int(flag.read_text())])
+    _, timed_out, survivors = confined.execute(
+        [sys.executable, "-c", BOTH, str(flag)], tmp_path, env, 60, tmp_path / "log",
+        stop=lambda: flag.exists() and bool(flag.read_text()), scope_roots=(tmp_path.parent,),
+    )  # fmt: skip
+    assert not timed_out and survivors == 1
 
 
 def test_an_interrupt_while_looking_for_inits_still_kills_the_group(tmp_path, monkeypatch):
