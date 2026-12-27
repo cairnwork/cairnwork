@@ -542,9 +542,16 @@ directories (`attempt_dirs`). Three residuals remain (#436); each has its own bo
   owner can replace a top-level run directory. The owner's run roots belong to the owner, and a
   dedicated account's `runs/` is `chown $OWNER`, mode `2750` (`scripts/setup_verifier_user.sh`).
 
-The takeover (`supersede`) sweeps the same way for the attempt's clone, `<state>/runs/<attempt>`,
-named by path because the run has normally removed it, and only for processes that began after the
-attempt was journaled. A process that left that directory is not found.
+The takeover (`supersede`) sweeps the same way, only for processes that began after the attempt was
+journaled: for the attempt's clone, `<state>/runs/<attempt>`, named by path because the run has
+normally removed it, and for its other run directories that are still there. A process that left
+those directories is not found.
+
+So that a later sweep still has them, `recover` (for a task it marks FAILED) and
+`cairnwork-verify cleanup` keep the run directories under `<state>/runs` while the processes are not
+shown gone, emptied: files, links and `.git` are deleted, only the other directories stay. What
+could not be deleted is named (`FILES_NOT_REMOVED`, `files-not-removed`). Directory names stay
+readable until the takeover or the next clean cleanup removes them.
 
 Testing rule: no live probe or mutant of `proc_cwd` on a real host (a mutant that dropped the
 directory check killed every process of the user). Read the code, use a VM or sandbox, or fake the
