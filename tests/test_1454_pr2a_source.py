@@ -63,6 +63,19 @@ def _head_repo(main: Path, head: Path) -> None:
     shutil.copytree(main, head)
 
 
+def test_the_fixture_commit_starts_no_background_maintenance(tmp_path, monkeypatch) -> None:
+    """``_head_repo`` copies .git right after the commit; a vanishing lock file fails the copy."""
+    trace = tmp_path / "trace.log"
+    monkeypatch.setitem(GIT_ENV, "GIT_TRACE", str(trace))
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    (repo / "a").write_text("a\n")
+    _commit(repo)
+    text = trace.read_text()
+    assert " commit " in text and "maintenance" not in text
+
+
 def _append(root: Path, name: str, text: str) -> None:
     with (root / name).open("a") as handle:
         handle.write(text)
