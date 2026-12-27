@@ -95,8 +95,9 @@ def _caught_denial(project, state, repo, tmp_path, test, streams=None):
         run = _run_evidence(scratch, tmp_path, test.replace("test_regression", "test_d") + again)
         if ": DENIED: " in line and HIT in run.deny_denials:
             return
+    # the CLI judged its stream in its own process: the streams kept here are not that run's
+    assert ": DENIED: " in line, line
     raw = streams.about(DENIED) if streams is not None else ""
-    assert ": DENIED: " in line, f"{line}\n{raw}"
     assert HIT in run.deny_denials, f"{run.deny_evidence}\n{raw}"
 
 

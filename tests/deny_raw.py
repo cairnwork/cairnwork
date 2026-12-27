@@ -14,7 +14,7 @@ MAX_SHOWN = 60
 
 
 class Streams:
-    """The streams judged so far, each with its run's tag."""
+    """The streams judged so far in this process, each with its run's tag."""
 
     def __init__(self) -> None:
         self.kept: list[tuple[str, bytes]] = []
@@ -30,7 +30,8 @@ class Streams:
 
 
 def _one(tag: str, raw: bytes, target: str) -> str:
-    lines = [_message(line) for line in raw.decode("utf-8", errors="replace").splitlines()]
+    rows = [row.decode("utf-8", errors="replace") for row in raw.split(b"\n") if row]
+    lines = [_message(row) for row in rows]
     named = [line for line in lines if target in line]
     if not named:
         found = "NEVER ARRIVED"
@@ -41,7 +42,11 @@ def _one(tag: str, raw: bytes, target: str) -> str:
     else:
         found = "ARRIVED without a tag"
     shown = [line for line in lines if target in line or TAG_PREFIX in line]
-    head = f"{target}: {found} ({len(lines)} raw lines, {len(shown)} below, tag {tag})"
+    cut = ", truncated" if len(raw) >= MAX_KEPT else ""  # then "never" is only "not in this part"
+    head = (
+        f"a line naming {target} {found}"
+        f" ({len(lines)} raw lines{cut}, {len(shown)} about it or tagged, tag {tag})"
+    )
     # the lines about the target first: the cap must not cut them; ascii(): one line each, inert
     shown.sort(key=lambda line: target not in line)
     return "\n".join([head, *(ascii(line[:400]) for line in shown[:MAX_SHOWN])])
