@@ -280,13 +280,14 @@ class VerifierAccount:
         if not verifier_escape.kill_target_ok(self.user):
             return -1  # fail closed: ``kill -9 -1`` as the owner or root ends the desktop (#1849)
         left = -1
-        for _ in range(attempts):
+        plain = [SUDO, "-n", "-u", self.user, "--", "/bin/kill", "-9", "-1"]
+        for attempt in range(attempts):
             budget = _remaining(deadline)
             if budget <= 0:
                 return -1
             try:
                 subprocess.run(  # noqa: S603 - fixed argv
-                    [SUDO, "-n", "-u", self.user, "--", "/bin/kill", "-9", "-1"],
+                    verifier_escape.kill_argv(plain, self.wrap, attempt),
                     capture_output=True,
                     timeout=min(budget, confined.PS_TIMEOUT_SECONDS),
                     check=False,
