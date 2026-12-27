@@ -14,7 +14,7 @@ import subprocess
 import sys
 import time
 
-from cairnwork import verifier_escape
+from cairnwork import proc_ns, verifier_escape
 
 CAP_SECONDS = 2.0
 POLL_SECONDS = 0.1
@@ -44,6 +44,17 @@ def _rows(user: str, timeout: float) -> list[Row] | None:
         if len(parts) == 4 and all(p.isdigit() for p in parts[:3]):
             rows.append((int(parts[0]), int(parts[1]), int(parts[2]), parts[3]))
     return rows
+
+
+def _outside_sandbox(rows: list[Row] | None, group: int, before: set[int]) -> list[Row] | None:
+    """#2232: ``rows`` without the run's own sandbox. bwrap's namespace init and what it runs are in
+    another session, so a run stopped early listed them as escaped. They end with the kill that
+    follows. ``before``: the members read before the listing (one may have exited since); they
+    are read again after it. Only for a run stopped early (#1671) does the count see any."""
+    if rows is None:
+        return None
+    own = before | proc_ns.sandbox_members(group)
+    return [row for row in rows if row[0] not in own]
 
 
 def _lead(rows: list[Row] | None, group: int) -> set[int]:
@@ -76,7 +87,8 @@ def wait_clear(
         left = limit - (_now() - start)
         if left <= 0:
             return first, last
-        rows = _rows(user, min(left, PS_TIMEOUT_SECONDS))
+        own = proc_ns.sandbox_members(group)
+        rows = _outside_sandbox(_rows(user, min(left, PS_TIMEOUT_SECONDS)), group, own)
         last = rows
         if first is None:
             first = rows
@@ -106,7 +118,9 @@ def count_escaped(account, group: int, deadline: float) -> int:
 
     def procs():
         left = deadline - time.monotonic()
+        own = proc_ns.sandbox_members(group)
         rows = _rows(account.user, min(left, PS_TIMEOUT_SECONDS)) if left > 0 else None
+        rows = _outside_sandbox(rows, group, own)
         if rows is None:
             return None
         skip, lead = _live(rows, group), _lead(rows, group)
