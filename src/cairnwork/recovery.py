@@ -174,20 +174,17 @@ def _settle(
     swept = confirm_gone(first, look)
     unknown = ran_as == unswept.UNKNOWN_ACCOUNT  # its account's processes cannot be checked
     unchecked = unknown or not swept.gone  # unknown or alive, never "none" (confined.Sweep)
-    candidates = [e.detail for e in phases if e.phase == "CANDIDATE"]
-    finished = [e.detail for e in phases if e.phase == "FINISHED" and e.detail in _RESULTS]
-    verified = False
-    if candidates and finished[-1:] != ["FAILED"]:  # the run's own FAILED decision stands
-        verdict = notary.verdict(record.task_id, attempt_id, expected_candidate=candidates[-1])
-        verified = bool(verdict and verdict.verified)
     left = []
     # A FAILED task whose processes are not shown gone keeps the owner's directory tree, without
     # files: the takeover's sweep ties a hidden process to the attempt by it, and removes it after.
-    unremoved = []
-    for owner_root in roots:  # a COMPLETED task is never swept again
-        unremoved += clear_run_dirs(owner_root, attempt_id, swept.gone or verified)
-    if account is not None:  # the verifier ran under the account's run root; the owner cannot rm it
-        _remove_account_leftovers(account, attempt_id)
+    verified, unremoved = False, []
+    try:
+        verified = _verified(notary, record.task_id, attempt_id, phases)
+    finally:  # also when the verdict cannot be read: no hidden test stays behind
+        for owner_root in roots:  # a COMPLETED task is never swept again
+            unremoved += clear_run_dirs(owner_root, attempt_id, swept.gone or verified)
+        if account is not None:  # the verifier ran under its run root; the owner cannot rm it
+            _remove_account_leftovers(account, attempt_id)
     for owner_root in roots:
         left += _leftover_names(owner_root, attempt_id)
     if account is not None:
@@ -265,6 +262,15 @@ _OTHER_ROOT = (
 )
 _NOT_A_RUN_ID = "ATTEMPT_ID_NOT_A_RUN_ID: no directory was looked for"
 _RESULTS = ("COMPLETED", "FAILED")  # the run's own FINISHED details (pipeline.py)
+
+
+def _verified(notary, task_id: str, attempt_id: str, phases) -> bool:
+    candidates = [e.detail for e in phases if e.phase == "CANDIDATE"]
+    finished = [e.detail for e in phases if e.phase == "FINISHED" and e.detail in _RESULTS]
+    if not candidates or finished[-1:] == ["FAILED"]:  # the run's own FAILED decision stands
+        return False
+    verdict = notary.verdict(task_id, attempt_id, expected_candidate=candidates[-1])
+    return bool(verdict and verdict.verified)
 
 
 def clear_run_dirs(run_root: Path, attempt_id: str, gone: bool) -> list[str]:

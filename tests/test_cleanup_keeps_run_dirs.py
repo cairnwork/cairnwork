@@ -4,7 +4,9 @@ a later look still has them to tie a process to the attempt. Fake process table,
 
 import os
 import shutil
+from contextlib import nullcontext
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from test_takeover_cwd import ATTEMPT, world  # noqa: F401 - fixture
@@ -63,8 +65,10 @@ def _in_flight(tmp_path, world, where):  # noqa: F811
     return ledger, task_id, journal, runs, places
 
 
-def _recover(ledger, journal, runs, notary=None):
-    [done] = recovery.recover(ledger=ledger, notary=notary, journal=journal, run_root=runs)
+def _recover(ledger, journal, runs, notary: Any = None, account: Any = None):
+    [done] = recovery.recover(
+        ledger=ledger, notary=notary, journal=journal, run_root=runs, verifier_account=account
+    )
     return done
 
 
@@ -120,6 +124,29 @@ def test_a_completed_task_is_not_swept_again_so_nothing_is_kept(tmp_path, monkey
     done = _recover(ledger, journal, runs, notary)
     assert done.new_status == "COMPLETED" and done.sweep_unavailable
     assert _left(places) == []
+
+
+@pytest.mark.parametrize("readable", [True, False])
+def test_an_unreadable_verdict_leaves_no_file_behind(tmp_path, monkeypatch, world, readable):  # noqa: F811
+    """The task stays in flight for the next recovery; its run directories hold no test by then."""
+    ledger, task_id, journal, runs, places = _in_flight(tmp_path, world, "checkout")
+    journal.record(task_id, ATTEMPT, "CANDIDATE", "0" * 40)
+    (places["checkout"] / "test_hidden.py").write_text("secret")
+
+    def broken(*_a, **_k):
+        raise OSError("the store cannot be read")
+
+    (_readable(monkeypatch, world) if readable else _unreadable(monkeypatch))
+    cleared = []
+    monkeypatch.setattr(recovery, "_remove_account_leftovers", lambda _acct, a: cleared.append(a))
+    account = SimpleNamespace(
+        user="x", run_root=tmp_path / "acct", exclusive=nullcontext, require_idle=lambda: None
+    )
+    done = _recover(ledger, journal, runs, SimpleNamespace(verdict=broken), account)
+    assert done.reason.startswith("RECOVERY_ERROR")
+    assert ledger.get(task_id=task_id).status == "DISPATCHED"
+    assert not list(runs.rglob("test_hidden.py")) and cleared == [ATTEMPT]
+    assert _left(places) == ([] if readable else PLACES)
 
 
 def _orphan(tmp_path):
