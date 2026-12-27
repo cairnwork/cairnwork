@@ -334,6 +334,7 @@ def test_publish_git_sees_the_production_environment(publish_env) -> None:
         "core.untrackedcache=false",
         "diff.external=",
         "log.showsignature=false",
+        "maintenance.auto=false",
         "protocol.ext.allow=never",
         "submodule.recurse=false",
     ]
