@@ -159,7 +159,9 @@ def test_a_gauge_that_hangs_does_not_outlast_the_time_limit(monkeypatch, tmp_pat
         _py("import time; time.sleep(60)"), b"", timeout=1, output_cap=100, memory_limit=1 << 30
     )
     assert out == b"" and timed_out
-    assert given and max(given) <= 1  # each reading gets only the time the child has left
+    # Each reading gets only the time the child has left, so together they stay under its second;
+    # a retry with the same budget, or a fixed one, does not.
+    assert given and sum(given) < 1
     assert time.monotonic() - started < 15  # the gauge sleeps 60
 
 
