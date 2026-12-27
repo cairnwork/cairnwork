@@ -73,6 +73,8 @@ def test_a_timed_out_kill_is_tried_again(monkeypatch):
 def _fake_account(ps_before, ps_after):
     """ps answers (stdout or an exception) in order; every kill succeeds."""
     answers = [ps_before, *ps_after]
+    if sys.platform.startswith("linux"):  # listed once more there: after the other form of the kill
+        answers.append(answers[-1])
     seen = {"killed": False, "ps_before_kill": 0}
 
     def fake(argv, **kwargs):
