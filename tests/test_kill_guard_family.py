@@ -58,6 +58,20 @@ def test_a_child_left_without_its_parent_is_still_the_tests_own(monkeypatch, tmp
     assert sent == [("real", ROOT, 9), ("real", KID, 9)]
 
 
+def test_a_refusal_says_what_the_guard_knew(monkeypatch):
+    """#2243: an orphan was refused and the message did not say which of these it was."""
+    _setup(monkeypatch, {KID: (1, KID)}, {KID: NEW + 99})
+    kill_guard.ACTIVE[0].lineage[KID] = NEW
+    with pytest.raises(KillGuardError, match=f"start {NEW}, start now {NEW + 99}; .* times: 0;"):
+        os.kill(KID, 9)  # seen before, another process now
+    _fake_ps(monkeypatch, {ME: (1, ME), STRANGER: (1, STRANGER)}, {ME: OLD, STRANGER: NEW})
+    with pytest.raises(KillGuardError, match=f"start None, start now {NEW}; .* times: 0;"):
+        os.kill(STRANGER, 9)  # never seen
+    monkeypatch.setattr(kill_guard, "_starts", dict)
+    with pytest.raises(KillGuardError, match="start now None; looks without start times: 1;"):
+        os.kill(STRANGER, 9)  # the start times could not be read
+
+
 def test_a_stranger_that_reuses_the_number_of_an_orphan_is_refused(monkeypatch, tmp_path):
     sent = _setup(monkeypatch, {ROOT: (1, ROOT), KID: (ROOT, KID)}, {ROOT: NEW, KID: NEW})
     adopt_helpers.adopt_on_kill(monkeypatch, _pid_file(tmp_path, str(ROOT)))

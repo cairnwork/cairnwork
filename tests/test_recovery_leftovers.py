@@ -1,8 +1,6 @@
 """#173: hidden-test run directories do not survive a SIGKILL in P2P; a failed cleanup is loud."""
 
 import json
-import os
-import signal
 import sqlite3
 import stat
 import subprocess
@@ -81,15 +79,15 @@ def _driver(p2p_project, state, step, *account):
 def _kill_in_p2p(p2p_project, state, step, run_root, *account):
     proc = _driver(p2p_project, state, step, *account)
     deadline = time.monotonic() + 240
-    while True:
-        attempt = own_attempt(state)
-        if attempt and (state / "inflight").exists() and any(run_root.glob(f"{attempt}-x-v*.work")):
-            break
-        assert proc.poll() is None, (state / "driver.err").read_text()[-2000:]
-        assert time.monotonic() < deadline
-        time.sleep(0.2)
-    os.kill(proc.pid, signal.SIGKILL)
-    proc.wait()
+    inflight = state / "inflight"
+    try:
+        while not (inflight.exists() and any(run_root.glob(f"{own_attempt(state)}-x-v*.work"))):
+            assert proc.poll() is None, (state / "driver.err").read_text()[-2000:]
+            assert time.monotonic() < deadline
+            time.sleep(0.2)
+    finally:  # also when the wait gives up: a driver left running holds the account
+        proc.kill()
+        proc.wait()
 
 
 def _recover(state, account=None):
