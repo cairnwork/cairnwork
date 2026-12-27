@@ -59,7 +59,7 @@ def test_a_child_left_without_its_parent_is_still_the_tests_own(monkeypatch, tmp
 
 
 def test_a_refusal_says_what_the_guard_knew(monkeypatch):
-    """#2243: an orphan was refused and the message did not say which of these it was."""
+    """#1939: an orphan was refused and the message did not say which of these it was."""
     _setup(monkeypatch, {KID: (1, KID)}, {KID: NEW + 99})
     kill_guard.ACTIVE[0].lineage[KID] = NEW
     with pytest.raises(KillGuardError, match=f"start {NEW}, start now {NEW + 99}; .* times: 0;"):
