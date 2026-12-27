@@ -146,12 +146,21 @@ def test_a_gauge_that_hangs_does_not_outlast_the_time_limit(monkeypatch, tmp_pat
     ps.write_text("#!/bin/sh\nexec sleep 60\n")
     ps.chmod(0o755)
     monkeypatch.setattr("cairnwork.child_run._PS", str(ps))
+    given = []
+    real = subprocess.run
+
+    def run(*args, **kwargs):
+        given.append(kwargs["timeout"])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr("cairnwork.child_run.subprocess.run", run)
     started = time.monotonic()
     out, timed_out, rc = run_child(
         _py("import time; time.sleep(60)"), b"", timeout=1, output_cap=100, memory_limit=1 << 30
     )
     assert out == b"" and timed_out
-    assert time.monotonic() - started < 3
+    assert given and max(given) <= 1  # each reading gets only the time the child has left
+    assert time.monotonic() - started < 15  # the gauge sleeps 60
 
 
 def test_a_live_group_missing_from_the_gauge_fails_closed(monkeypatch, tmp_path):

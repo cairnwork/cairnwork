@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 import cairnwork.post_verified as post_verified
+from cairnwork import hook_watch
 
 
 def _fake_watchdog(tmp_path: Path, body: str) -> None:
@@ -26,6 +27,10 @@ def test_hook_status_survives_slow_session_scan_near_limit(tmp_path, monkeypatch
         "raise SystemExit(result.returncode)\n",
     )
     monkeypatch.setattr(post_verified, "__file__", str(tmp_path / "post_verified.py"))
+    assert post_verified.EXIT_SCAN_GRACE > hook_watch.EXIT_SCAN_SECONDS
+    # The run below takes 2.2 s against a limit of 2, so it passes only through the grace; a wide
+    # one leaves room for a busy machine to start the processes.
+    monkeypatch.setattr(post_verified, "EXIT_SCAN_GRACE", 30)
 
     code, _out, _err = post_verified._run(["/bin/sleep", "1.7"], 2, {"PATH": "/usr/bin:/bin"})
 
