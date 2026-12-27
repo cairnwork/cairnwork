@@ -191,14 +191,14 @@ def attempt_dirs(roots, attempt_id: str, unseen: list | None = None) -> tuple[Pa
     found: list[Path] = []
     for root in roots:
         try:
-            base = os.path.realpath(root)
+            base = os.path.realpath(root, strict=True)  # unresolved: nothing would match
             with os.scandir(base) as entries:
                 for entry in entries:
                     if entry.name != attempt_id and not name.fullmatch(entry.name):
                         continue
                     try:
                         real_dir = stat.S_ISDIR(os.lstat(entry.path).st_mode)  # no symlink
-                        real = os.path.realpath(entry.path)
+                        real = os.path.realpath(entry.path, strict=True)
                     except FileNotFoundError:  # gone since the listing
                         continue
                     except OSError:  # unreadable: skip only it

@@ -382,8 +382,8 @@ def cleanup(intake: Intake) -> dict[str, Any]:
             swept = confirm_gone(look(), look)
             unremoved = clear_run_dirs(intake.run_root, marker.name, swept.gone)
             shutil.rmtree(work := intake.state / "verify-scratch" / marker.name, ignore_errors=True)
-            left = leftovers(intake.run_root, marker.name) + clear_account(intake, marker.name)
-            left += [f"files-not-removed:{name}" for name in unremoved]
+            left = leftovers(intake.run_root, marker.name, unremoved)
+            left += clear_account(intake, marker.name, swept.gone)
             if left:  # a clone or index that would not go is named, not dropped
                 out.setdefault("leftovers", {})[marker.name] = left
             done = swept.gone and path_absent(work) and not left

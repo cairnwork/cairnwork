@@ -162,6 +162,7 @@ def _settle(
     unseen = bool(missed) or any(_searchable(root) is False for root in roots)
     cwd_roots = [*roots, *([account.run_root] if account is not None else [])]  # #1849
     since = dirs_since(dirs)  # born after its run dirs; None: no cwd sweep
+    unseen = unseen or cleanup_sweep.undated(dirs, since)
 
     def look():  # the worker account it ran as (pipeline.py journals it) and the verifier's
         return cleanup_sweep.look_at(
@@ -222,7 +223,7 @@ def _error(exc: Exception) -> str:
 
 def _clear(roots, account, other, attempt_id: str, gone: bool) -> tuple[list[str], list[str]]:
     """Clear the attempt's run directories: (names still there, names still holding files).
-    A FAILED task whose processes are not shown ``gone`` keeps the owner's directory tree, without
+    A FAILED task whose processes are not shown ``gone`` keeps its directory trees, without
     files: the takeover's sweep ties a hidden process to the attempt by it, and removes it after.
     A COMPLETED task is never swept again. ``other``: only looked at, never touched."""
     left: list[str] = []
@@ -230,7 +231,7 @@ def _clear(roots, account, other, attempt_id: str, gone: bool) -> tuple[list[str
     for owner_root in roots:
         unremoved += clear_run_dirs(owner_root, attempt_id, gone)
     if account is not None:  # the verifier ran under its run root; the owner cannot rm it
-        _remove_account_leftovers(account, attempt_id)
+        _remove_account_leftovers(account, attempt_id, gone)
     for owner_root in roots:
         left += _leftover_names(owner_root, attempt_id)
     if account is not None:
@@ -276,8 +277,9 @@ def _log_leftovers(path: Path, task_id: str, attempt_id: str, left: list[str]) -
 
 
 ROOT_UNSEEN = (
-    "SWEEP_UNAVAILABLE: the run root cannot be listed, so processes in the attempt's directories"
-    " were not looked for and may still run"
+    "SWEEP_UNAVAILABLE: the run root cannot be listed (the state's or the verifier account's, or"
+    " when a directory there was made), so processes in the attempt's directories were not looked"
+    " for and may still run"
 )
 _UNKNOWN_ACCOUNT = (
     "SWEEP_UNAVAILABLE: the account the worker ran as is unknown (journaled before #244)"

@@ -146,7 +146,9 @@ def test_an_unreadable_verdict_leaves_no_file_behind(tmp_path, monkeypatch, worl
 
     (_readable(monkeypatch, world) if readable else _unreadable(monkeypatch))
     cleared = []
-    monkeypatch.setattr(recovery, "_remove_account_leftovers", lambda _acct, a: cleared.append(a))
+    monkeypatch.setattr(
+        recovery, "_remove_account_leftovers", lambda _acct, a, _gone: cleared.append(a)
+    )
     account = SimpleNamespace(
         user="x", run_root=tmp_path / "acct", exclusive=nullcontext, require_idle=lambda: None
     )
@@ -190,22 +192,6 @@ def test_a_survivor_keeps_the_attempt_on_every_cleanup(tmp_path, monkeypatch, wo
     for _ in range(2):
         assert module.cleanup(intake)["kept"] == [ATTEMPT]
     assert _left(places) == PLACES and (tmp_path / "verify-runs" / ATTEMPT).exists()
-
-
-def test_an_unclear_cleanup_still_removes_the_verifier_accounts_directories(
-    tmp_path,
-    monkeypatch,
-    world,  # noqa: F811
-):
-    intake, _ = _orphan(tmp_path)
-    removed = []
-    account = SimpleNamespace(run_root=tmp_path / "acct", user="", remove=removed.append)
-    gone = account.run_root / f"{NAME}.work"
-    gone.mkdir(parents=True)
-    monkeypatch.setattr(Intake, "verifier_account", lambda self: account)
-    _unreadable(monkeypatch)
-    assert module.cleanup(intake)["kept"] == [ATTEMPT]
-    assert not gone.exists() and removed
 
 
 def _fill(runs, outside):
