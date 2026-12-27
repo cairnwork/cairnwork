@@ -116,15 +116,16 @@ def test_the_marked_processes_are_swept_before_that_refusal(attempt, monkeypatch
     _recover(a.ledger, a.journal, a.runs, account=a.account)
     looked = []
 
+    def broken():
+        raise IntakeRefused("BAD_ACCOUNT", "x")
+
     def swept(attempt_id, *_a, **_k):
         looked.append(attempt_id)
         return Sweep(listed=True)
 
     monkeypatch.setattr(takeover, "_swept", swept)
     with pytest.raises(TakeoverRefused, match="cannot be used"):
-        takeover.supersede(
-            a.ledger, a.task_id, run_root=a.runs, journal=a.journal, verifier=lambda: 1 / 0
-        )
+        takeover.supersede(a.ledger, a.task_id, run_root=a.runs, journal=a.journal, verifier=broken)
     assert looked == [ATTEMPT]
 
 
@@ -182,13 +183,13 @@ def test_an_unclear_cleanup_leaves_no_file_of_the_verifier_account(
     (stuck / "run" / "log").write_text("x")
     real = verify_cleanup._strip_inside  # as for a file the account made: the owner cannot
     monkeypatch.setattr(
-        verify_cleanup, "_strip_inside", lambda r, top: top.name == "run" or real(r, top)
+        verify_cleanup, "_strip_inside", lambda r, top: top == stuck or real(r, top)
     )
     monkeypatch.setattr(Intake, "verifier_account", lambda self: account)
     _unreadable(monkeypatch)
     assert module.cleanup(intake)["kept"] == [ATTEMPT]
     assert (emptied / NAME).is_dir() and not list(emptied.rglob("*.py"))
-    assert removed == [stuck / "run"] and not (stuck / "run").exists()
+    assert removed == [stuck] and not stuck.exists()
 
 
 def test_the_cleanup_and_an_account_that_fails_to_load_once(tmp_path, monkeypatch, world):  # noqa: F811

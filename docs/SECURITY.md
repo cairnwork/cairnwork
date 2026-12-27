@@ -546,10 +546,11 @@ The takeover (`supersede`) sweeps the same way, only for processes that began af
 journaled: for the attempt's clone, `<state>/runs/<attempt>`, named by path because the run has
 normally removed it, and for its other run directories that are still there. A process that left
 those directories is not found. A run root that cannot be listed or searched, even once while the
-directories are looked for (or one whose birth time cannot be read, on macOS), is "not looked
-for": `recover` reports the sweep as unavailable,
+directories are looked for, is "not looked for": `recover` reports the sweep as unavailable,
 `supersede` refuses and `cairnwork-verify cleanup` keeps the attempt. The same holds for the
-verifier account's run root, and when that account is configured but cannot be loaded.
+verifier account's run root, for `supersede` and `cleanup` when that account is configured but
+cannot be loaded, and for `recover` and `cleanup` on macOS when no birth time of the directories
+can be read.
 
 So that a later sweep still has them, `recover` (for a task it marks FAILED) and
 `cairnwork-verify cleanup` keep the run directories under `<state>/runs` while the processes are not
