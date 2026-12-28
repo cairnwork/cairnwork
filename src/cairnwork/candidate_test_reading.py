@@ -9,25 +9,31 @@ does, so they can add a refusal but never grant an exemption."""
 from __future__ import annotations
 
 import ast
+import io
 import re
+import tokenize
+import unicodedata
 import warnings
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 
 UNREADABLE = (SyntaxError, ValueError, UnicodeError, MemoryError, RecursionError)
 
 # A statement starts a line or follows ";" or ":". No pattern may retry a long text from many
 # places: an open bracket therefore reads on to the end of the file instead of failing there.
-_START = r"(?:^|[;:])[ \t\f]*"
+_START = r"(?:^|[;:])[ \t]*"
+_WORD = r"[\w\x80-\U0010ffff]"  # Python allows more characters in a name than \w
 _IMPORT = re.compile(_START + r"import[ \t]+([^\n#;]+)", re.MULTILINE)
 _FROM = re.compile(
-    _START + r"from(?=[ \t.])([\w. \t]*?)\bimport\b[ \t]*(\((?:[^)#]|#[^\n]*)*|[^\n#;]*)",
+    _START + rf"from(?=[ \t.])((?:{_WORD}|[. \t])*?)\bimport\b[ \t]*"
+    r"(\((?:[^)#]++|#[^\n]*+)*+|[^\n#;]*)",
     re.MULTILINE,
 )
-_DOTTED = re.compile(r"""["']([^\W\d]\w*(?:\.[^\W\d]\w*)+)["']""")
-_CALLED = re.compile(
-    r"(?:import_module|__import__|importorskip)\s*\(\s*(?:\w+\s*=\s*)?\w?[\"']\.*(\w[\w.]*)"
+_DOTTED = re.compile(rf"""["'](?!\d)({_WORD}+(?:\.{_WORD}+)+)["']""")
+_ROUTE = re.compile(  # what can import a name that is written in any other way
+    r"import_module|importlib|importorskip|__import__|\b(?:imp|pydoc|pkgutil|runpy|resolve|"
+    r"code|codeop|exec|execfile|eval|compile|run_module|run_path|load_module)\b"
 )
-_NAME = re.compile(r"[^\W\d]\w*")
+_NAME = re.compile(_WORD + "+")
 
 
 def names_read_by_tests(
@@ -60,10 +66,32 @@ def _read(raw: bytes, path: str, parse: Callable[[bytes, str], set[str]]) -> set
 
 
 def _names_in_text(raw: bytes) -> set[str]:
-    """The names in import lines and in quoted dotted names (``patch("pkg.mod.X")``). Not every
-    word: that refused 42 of 1,535 honest changes in one project's history, this 1. A name the
-    file puts together as it runs is not seen."""
-    text = re.sub(r"\r\n?", "\n", raw.decode("utf-8", "replace")).replace("\\\n", " ")
-    found = [part for pattern in (_IMPORT, _DOTTED, _CALLED) for part in pattern.findall(text)]
+    """The names in import statements and in quoted dotted names (``patch("pkg.mod.X")``), and every
+    word of a file that has another way to import. Not every word of every file: that refused 42 of
+    1,535 honest changes in one project's history, this 9. A name the file puts together as it
+    runs is not seen."""
+    text = "\n".join(_texts(raw))
+    if _ROUTE.search(text):
+        return set(_NAME.findall(text))
+    found = [*_IMPORT.findall(text), *_DOTTED.findall(text)]
     found += [part for pair in _FROM.findall(text) for part in pair]
     return {name for part in found for name in _NAME.findall(part)} - {"as", "import"}
+
+
+def _texts(raw: bytes) -> Iterator[str]:
+    """``raw`` as UTF-8 and in the encoding it declares, each with and without joined lines: a
+    backslash at the end of a comment joins nothing, and what is a comment is not known here."""
+    try:
+        declared = tokenize.detect_encoding(io.BytesIO(raw).readline)[0]
+    except UNREADABLE:
+        declared = "utf-8"
+    for encoding in dict.fromkeys(("utf-8", declared)):
+        try:
+            text = raw.decode(encoding, "replace")
+        except (LookupError, *UNREADABLE):  # not an encoding of text
+            continue
+        text = re.sub(r"\r\n?", "\n", unicodedata.normalize("NFKC", text))
+        text = text.replace("\f", " ").replace("\ufeff", " ")
+        yield text
+        if "\\\n" in text:
+            yield text.replace("\\\n", " ")

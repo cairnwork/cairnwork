@@ -32,6 +32,17 @@ NAMED = {
     "space-in-the-dots": "from . helper import FLAG\n",
     "by-keyword": "import_module(name='helper')\n",
     "raw-string": "__import__ (r'helper')\n",
+    "as-a-value": "f = importlib.import_module\nf('helper')\n",
+    "imported-as": "from importlib import import_module as im\nim('helper')\n",
+    "by-keyword-second": "import_module(package='x', name='helper')\n",
+    "resolver": "import pydoc\npydoc.locate('helper')\n",
+    "loader": "import runpy\nrunpy.run_path('./helper.py')\n",
+    "in-a-string": "exec('import helper')\n",
+    "form-feed": "from\fhelper\fimport FLAG\n",
+    "comment-ends-in-a-backslash": "# see below \\\nimport helper\n",
+    "byte-order-mark": "\ufeffimport helper\n",
+    "full-width": "import \uff48elper\n",
+    "declared-encoding": "# coding: utf-7\nimport +AGg-elper\n",
 }
 NOT_NAMED = {
     "a-word": "helper = 1\nassert helper\n",
@@ -68,9 +79,18 @@ def test_its_names_can_refuse_an_edit_too(tmp_path, text, found):
     assert _found(tmp_path, base, edit, kinds) == found
 
 
+def test_a_name_with_a_character_that_is_no_letter_is_read_whole():
+    assert _names_in_text("import a\u00b7b, cafe\u0301\n".encode()) == {"a\u00b7b", "caf\u00e9"}
+
+
+@pytest.mark.parametrize("coding", ["no-such-codec", "hex", "rot13", "undefined"])
+def test_an_encoding_that_cannot_be_used_leaves_the_utf8_reading(coding):
+    assert "helper" in _names_in_text(f"# coding: {coding}\nimport helper\n".encode())
+
+
 HOSTILE = (
     "from a import (\n", "from a ", "import ", ";import a", "import_module(", "import_module('.",
-    "'a.", "'a", "a.", " ", "\n ", ":from a", "import_module(a ", "#(", "\\\n",
+    "'a.", "'a", "a.", " ", "\f", "#\n", "\n ", ":from a", "import_module(a ", "#(", "\\\n",
 )  # fmt: skip
 
 
