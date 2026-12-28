@@ -4,6 +4,7 @@ text."""
 import collections
 import pickle
 import time
+import tracemalloc
 
 import pytest
 from test_candidate_same_bytes import BASE, CAND, _found
@@ -273,3 +274,15 @@ def test_a_text_made_like_a_pickle_is_read_in_linear_time(head, piece):
 
 def test_a_quoted_route_module_is_not_an_import():
     assert "helper" not in _names_in_text(b"x = 'opentelemetry.trace'\ny = helper\n")
+
+
+def test_many_short_words_take_little_memory():
+    """A list with an entry for each word took 33 times the text, and gigabytes for a large file."""
+    raw = b"exec(\n" + b"a " * 200_000
+    tracemalloc.start()
+    try:
+        _names_in_text(raw)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 12 * len(raw)

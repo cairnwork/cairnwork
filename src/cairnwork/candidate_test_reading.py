@@ -93,7 +93,7 @@ def _names_in_text(raw: bytes) -> set[str]:
     named = (imported | _words("\n".join(_DOTTED.findall(text)))) - {"as", "import"}
     if imported & ROUTE_MODULES or any(map(_ROUTE.search, words)):
         plain = _ESCAPE.sub("\0", text)
-        ends = {word for word, end in _LINE_END.findall(plain) if end and len(word) <= _LONGEST}
+        ends = {m[1] for m in _LINE_END.finditer(plain) if m[2] and len(m[1]) <= _LONGEST}
         pickled = (e[m.end() :] for e in ends for m in islice(_OPCODE.finditer(e), 4))
         glued = [*_OPTION.findall(text), *pickled, plain]
         return named | words | _words("\n".join(glued))
