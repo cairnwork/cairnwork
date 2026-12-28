@@ -187,7 +187,9 @@ def test_an_unclear_cleanup_leaves_no_file_of_the_verifier_account(
     )
     monkeypatch.setattr(Intake, "verifier_account", lambda self: account)
     _unreadable(monkeypatch)
-    assert module.cleanup(intake)["kept"] == [ATTEMPT]
+    done = module.cleanup(intake)
+    assert done["kept"] == [ATTEMPT]
+    assert not [n for n in done["leftovers"][ATTEMPT] if n.startswith("files-not-removed")]
     assert (emptied / NAME).is_dir() and not list(emptied.rglob("*.py"))
     assert removed == [stuck] and not stuck.exists()
 

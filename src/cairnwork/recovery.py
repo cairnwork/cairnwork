@@ -231,7 +231,7 @@ def _clear(roots, account, other, attempt_id: str, gone: bool) -> tuple[list[str
     for owner_root in roots:
         unremoved += clear_run_dirs(owner_root, attempt_id, gone)
     if account is not None:  # the verifier ran under its run root; the owner cannot rm it
-        _remove_account_leftovers(account, attempt_id, gone)
+        unremoved += _remove_account_leftovers(account, attempt_id, gone)
     for owner_root in roots:
         left += _leftover_names(owner_root, attempt_id)
     if account is not None:

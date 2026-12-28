@@ -147,7 +147,7 @@ def test_an_unreadable_verdict_leaves_no_file_behind(tmp_path, monkeypatch, worl
     (_readable(monkeypatch, world) if readable else _unreadable(monkeypatch))
     cleared = []
     monkeypatch.setattr(
-        recovery, "_remove_account_leftovers", lambda _acct, a, _gone: cleared.append(a)
+        recovery, "_remove_account_leftovers", lambda _acct, a, _gone: cleared.append(a) or []
     )
     account = SimpleNamespace(
         user="x", run_root=tmp_path / "acct", exclusive=nullcontext, require_idle=lambda: None

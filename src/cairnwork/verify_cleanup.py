@@ -100,12 +100,12 @@ def clear_account(intake: Any, attempt_id: str, gone: bool = True) -> list[str]:
         account = intake.verifier_account()
         if account is None:
             return []
-        _remove_account_leftovers(account, attempt_id, gone)
+        held = _remove_account_leftovers(account, attempt_id, gone)
         if path_absent(account.run_root):
             return []
         if not _is_dir(account.run_root):
             return ["verifier-account-root-unreadable"]
-        return leftovers(account.run_root, attempt_id)
+        return leftovers(account.run_root, attempt_id, held)
     except (
         IntakeRefused,
         VerifierAccountError,
@@ -180,18 +180,25 @@ def _remove_inside(root: Path, target: Path) -> None:
         shutil.rmtree(target, ignore_errors=True)
 
 
-def _remove_account_leftovers(account: VerifierAccount, attempt_id: str, gone: bool = True) -> None:
+def _remove_account_leftovers(
+    account: VerifierAccount, attempt_id: str, gone: bool = True
+) -> list[str]:
     """Remove the attempt's run directories under the account's OWN run root (owned by the
     account, so only ``account.remove`` can delete them); verify logs stay as evidence. While the
     processes are not shown ``gone`` a directory the owner can empty stays, empty, as under the
-    state's run root; one that still holds a file goes whole: no hidden test may stay."""
+    state's run root; one that still holds a file goes whole: no hidden test may stay. Returns the
+    names that hold a file all the same (while not ``gone``: a kept directory is expected then)."""
+    held: list[str] = []
     if not _run_attempt(attempt_id):  # the journal is a file: do not trust it for paths
-        return
+        return held
     with suppress(OSError):  # not listable or searchable: the re-scan names it
-        _remove_account_in(account, attempt_id, gone)
+        _remove_account_in(account, attempt_id, gone, held)
+    return held
 
 
-def _remove_account_in(account: VerifierAccount, attempt_id: str, gone: bool) -> None:
+def _remove_account_in(
+    account: VerifierAccount, attempt_id: str, gone: bool, held: list[str]
+) -> None:
     root = account.run_root
     if not _is_dir(root):
         return
@@ -199,11 +206,14 @@ def _remove_account_in(account: VerifierAccount, attempt_id: str, gone: bool) ->
     for target in works + privates + clones:
         if not gone and _emptied(root, target):
             continue
-        with suppress(VerifierAccountError):  # the re-scan reports what is still there
+        with suppress(VerifierAccountError, OSError):  # the re-scan reports what is still there
             account.remove(target)
         # the verifier checkout and its work dir are the OWNER's (verifiers.py makes them), so
         # the account's rm cannot remove them: the owner finishes what the account could not
-        _remove_inside(root, target)
+        with suppress(OSError):  # the other directories still go
+            _remove_inside(root, target)
+        if not gone and not _emptied(root, target):
+            held.append(str(target.relative_to(root)))
 
 
 def strip_run_dirs(root: Path, attempt_id: str) -> list[str]:
