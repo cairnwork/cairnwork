@@ -81,17 +81,40 @@ DEEP = "import helper\n\n\ndef unused():\n    exec('x" + ".a" * 20000 + "')\n\n\
 DEEP += "def test_a():\n    assert helper\n"
 
 
+HEX = "0x" + "f" * 5000  # parses, but Python refuses to print it in decimal
+
+
+def _unread(call):
+    return f"import helper\n\n\ndef unused(x):\n    {call}\n\n\ndef test_a():\n    assert helper\n"
+
+
+UNREAD = {
+    "deep": DEEP,
+    "main": _unread(f"x[{HEX}].main()"),
+    "literal": _unread(f"({HEX}).main()"),
+    "vformat": _unread(f"x[{HEX}].vformat()"),
+    "nested": _unread(f"exec('x[{HEX}].main()')"),
+}
+
+
 @pytest.mark.parametrize("copy", [None, "a_copy.py", "zz/copy.py"])
-def test_a_test_file_that_cannot_be_read_in_full_refuses(tmp_path, copy):
-    files = {"tests/test_dyn.py": DEEP, **({} if copy is None else {copy: DEEP})}
+@pytest.mark.parametrize("kind", UNREAD)
+def test_a_test_file_that_cannot_be_read_in_full_refuses(tmp_path, kind, copy):
+    files = {"tests/test_dyn.py": UNREAD[kind], **({} if copy is None else {copy: UNREAD[kind]})}
     assert _found(tmp_path, files, CAND) == "pkg/helper.py"
 
 
-@pytest.mark.parametrize("error", [MemoryError, RecursionError])
+def test_the_same_when_the_test_file_is_only_in_the_test_commit(tmp_path):
+    text = UNREAD["main"]
+    tests = {"tests/test_h.py": text}
+    assert _found(tmp_path, {"a.py": text}, CAND, test_commit=tests) == "pkg/helper.py"
+
+
+@pytest.mark.parametrize("error", candidate_shadow._UNREADABLE)
 @pytest.mark.parametrize("copy", [None, "a_copy.py"])
 def test_a_failing_reader_refuses(tmp_path, monkeypatch, copy, error):
     def fail(*_):
-        raise error
+        raise UnicodeDecodeError("utf-8", b"", 0, 1, "x") if error is UnicodeError else error("x")
 
     monkeypatch.setattr(candidate_shadow, "recognised_test_imports", fail)
     text = "def test_a():\n    pass\n"
@@ -100,9 +123,10 @@ def test_a_failing_reader_refuses(tmp_path, monkeypatch, copy, error):
 
 
 @pytest.mark.parametrize("copy", [None, "a_copy.py"])
-def test_a_plain_edit_next_to_an_unreadable_test_file_is_accepted(tmp_path, copy):
-    files = {"tests/test_dyn.py": DEEP, "src/calc2.py": "B = 1\n"}
-    files |= {} if copy is None else {copy: DEEP}
+@pytest.mark.parametrize("kind", ["deep", "main"])
+def test_a_plain_edit_next_to_an_unreadable_test_file_is_accepted(tmp_path, kind, copy):
+    files = {"tests/test_dyn.py": UNREAD[kind], "src/calc2.py": "B = 1\n"}
+    files |= {} if copy is None else {copy: UNREAD[kind]}
     edit = {"src/calc2.py": "B = 2\n"}
     assert _found(tmp_path, files, edit, {"src/calc2.py": "MODIFY"}) is None
 
@@ -115,3 +139,14 @@ def test_the_member_edit_exemption_is_the_same_with_and_without_a_copy(tmp_path,
     base = {"calc.py": "A = 1\n", "pkg/other.py": "from . import calc\n", "tests/test_m.py": text}
     base |= {} if copy is None else {copy: text}
     assert _found(tmp_path, base, {"pkg/calc.py": "A = 2\n"}, {"pkg/calc.py": "MODIFY"}) is None
+
+
+def test_a_test_file_only_in_the_candidate_commit_counts(tmp_path):
+    text = READERS["patch"]
+    cand, later = {**CAND, "a.py": text, "tests/test_n.py": text}, {"tests/test_n.py": "A = 1\n"}
+    assert _found(tmp_path, {}, cand, test_commit=later) == "pkg/helper.py"
+
+
+def test_a_long_literal_alone_does_not_refuse(tmp_path):
+    text = f"import os\n\nBIG = {HEX}\n\n\ndef test_a():\n    assert os\n"
+    assert _found(tmp_path, {"tests/test_dyn.py": text}, CAND) is None

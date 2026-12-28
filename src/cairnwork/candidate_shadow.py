@@ -25,6 +25,7 @@ from cairnwork.test_commit_paths import _keys
 
 _OID = re.compile(r"^[0-9a-f]{40}$")
 _IMPORT_CALLS = frozenset({"import_module", "__import__", "importorskip"})
+_UNREADABLE = (SyntaxError, ValueError, UnicodeError, MemoryError, RecursionError)
 
 
 def find_shadow_file(
@@ -108,7 +109,7 @@ def _tree_imports(repo, commits, trees, base_roots, changed):
                     warnings.simplefilter("ignore")
                     parsed[oid] = _parse_imports(raw_blob, read_as[oid], base_roots)
                     parsed_top[oid] = _parse_top_level_imports(raw_blob, first_path[oid])
-            except (SyntaxError, ValueError, UnicodeError, MemoryError, RecursionError):
+            except _UNREADABLE:
                 parsed[oid] = None
                 parsed_top[oid] = set()
     redirected = tree_has_redirect(source_bytes, first_path, local, local_files)
@@ -307,7 +308,7 @@ def _parse_imports(raw: bytes, path: str, base_roots: frozenset[str] = frozenset
     if _is_test_file(path):
         try:
             names.update(recognised_test_imports(tree, base_roots))
-        except (MemoryError, RecursionError):  # what else it reads is unknown: fail closed
+        except _UNREADABLE:  # what else it reads is unknown: fail closed
             names.add("*")
     called = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
     for node in ast.walk(tree):
