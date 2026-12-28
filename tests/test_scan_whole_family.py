@@ -191,7 +191,8 @@ def test_an_unclear_cleanup_leaves_no_file_of_the_verifier_account(
     assert done["kept"] == [ATTEMPT]
     assert not [n for n in done["leftovers"][ATTEMPT] if n.startswith("files-not-removed")]
     assert (emptied / NAME).is_dir() and not list(emptied.rglob("*.py"))
-    assert set(removed) == {emptied, stuck} and not stuck.exists()
+    assert set(removed) == {emptied, stuck}
+    assert (stuck / "run").is_dir() and not (stuck / "run" / "log").exists()
 
 
 def test_the_cleanup_and_an_account_that_fails_to_load_once(tmp_path, monkeypatch, world):  # noqa: F811

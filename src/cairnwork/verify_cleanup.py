@@ -213,9 +213,20 @@ def _remove_account_in(
         # the verifier checkout and its work dir are the OWNER's (verifiers.py makes them), so
         # the account's rm cannot remove them: the owner finishes what the account could not
         with suppress(OSError):  # the other directories still go
-            _remove_inside(root, target)
+            (_remove_inside if gone else _drop_files)(root, target)
         if not gone and _may_hold(target):  # only a look: what is left stays open to the account
             held.append(str(target.relative_to(root)))
+
+
+def _drop_files(root: Path, top: Path) -> None:
+    """Delete the files and links the owner can; the directories stay, with their modes."""
+    if _is_link(top):
+        _unlink(top)
+    elif Path(os.path.realpath(root)) in Path(os.path.realpath(top)).parents:
+        for _, dirnames, files, at in os.fwalk(top):
+            for name in files + [n for n in dirnames if _linked(n, at)]:
+                with suppress(OSError):
+                    os.unlink(name, dir_fd=at)
 
 
 def _shut(root: Path, top: Path) -> bool:

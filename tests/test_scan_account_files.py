@@ -156,6 +156,70 @@ def test_one_failed_delete_by_the_account_does_not_shut_its_files_in(
     _assert_nothing_left(account, shape)
 
 
+@pytest.mark.parametrize("theirs", ["empty-directory", "file"])
+@pytest.mark.parametrize("shape", SHAPES)
+def test_an_unclear_cleanup_keeps_every_directory_a_process_may_be_in(
+    tmp_path, monkeypatch, shape, theirs
+):
+    """Also when the account's delete failed and the owner could remove all of it: the takeover
+    ties a hidden process to the attempt by these directories."""
+    account = _made(tmp_path / "acct", shape, monkeypatch, ["raises"])
+    account._may = True
+    shutil.rmtree(account.theirs)
+    account._may = False
+    if theirs == "file":
+        account.theirs.write_text("x")
+    else:
+        account.theirs.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "kept").write_text("x")
+    (account.parents[-1] / "link").symlink_to(outside)
+    modes = {p: p.stat().st_mode for p in account.parents}
+    assert _clean(account, False) == []
+    assert {p: p.stat().st_mode for p in account.parents} == modes  # there, and open
+    assert not account.theirs.is_file() and (outside / "kept").exists()
+    assert not (account.parents[-1] / "link").is_symlink()
+    _clean(account, True)
+    _assert_nothing_left(account, shape)
+
+
+def test_the_modes_that_come_back_are_the_ones_that_were_there(tmp_path, monkeypatch):
+    """And a link put in the place of a directory meanwhile is not followed."""
+    top, outside = tmp_path / "top", tmp_path / "outside"
+    for path, mode in ((top, 0o2750), (top / "a", 0o711), (top / "b", 0o755), (outside, 0o755)):
+        path.mkdir()
+        path.chmod(mode)
+
+    def shut(*_):
+        (top / "a").chmod(0o700)
+        (top / "b").rmdir()
+        (top / "b").symlink_to(outside)
+        outside.chmod(0o700)
+        return False
+
+    monkeypatch.setattr(verify_cleanup, "_emptied", shut)
+    assert not verify_cleanup._shut(tmp_path, top)
+    found = [stat.S_IMODE(p.stat().st_mode) for p in (top, top / "a", outside)]
+    assert found == [0o2750, 0o711, 0o700]
+
+
+@pytest.mark.parametrize("look, answer", [("_holds_files", True), ("_exists", False)])
+def test_a_look_that_fails_counts_as_the_unsafe_answer(tmp_path, monkeypatch, look, answer):
+    def fail(path):
+        raise PermissionError(errno.EACCES, "x")
+
+    monkeypatch.setattr(verify_cleanup, look, fail)
+    ask = verify_cleanup._may_hold if answer else verify_cleanup._all_ours
+    assert ask(tmp_path) is answer
+
+
+def test_a_file_of_the_account_is_seen_among_the_owners(tmp_path, monkeypatch):
+    (tmp_path / "f").touch()
+    monkeypatch.setattr(verify_cleanup, "_owner", lambda p: -1 if p.name == "f" else os.getuid())
+    assert not verify_cleanup._all_ours(tmp_path)
+
+
 def test_the_directories_are_not_even_shut_for_a_moment_over_the_accounts_files(
     tmp_path, monkeypatch
 ):
