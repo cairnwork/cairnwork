@@ -13,12 +13,13 @@ Nothing here is deleted unless ``lstat`` shows ``private`` and ``run`` are real 
 ``realpath`` is strictly inside the run root, and the private directory's name is one
 ``mkdtemp`` makes (``<checkout>.<8 chars>``). A symlink is not removed and not followed.
 ``shutil.rmtree`` is used only where ``avoids_symlink_attacks`` is true. An expected failure of
-``close_private`` (``OSError``, a subprocess error, ``VerifierAccountError``) does not raise: the
-verdict is already decided, and the next account run refuses to start while the residue is still
-there. That refusal names the path and how the owner cleans it up by hand. Any other exception is
-a bug and propagates on purpose, replacing the verdict (fail-closed). ``private`` is chmod'd to
-0700 only after ``run/`` is actually gone: locking it sooner would stop the account from
-entering, and the printed recovery steps would not work.
+``close_private`` (``OSError``, a subprocess error, ``VerifierAccountError``, a ``RecursionError``
+from a tree too deep for the Python that runs this) does not raise: the verdict is already decided,
+and the next account run refuses to start while the residue is still there. That refusal names the
+path and how the owner cleans it up by hand. Any other exception is a bug and propagates on purpose,
+replacing the verdict (fail-closed). ``private`` is chmod'd to 0700 only after ``run/`` is actually
+gone: locking it sooner would stop the account from entering, and the printed recovery steps would
+not work.
 Inode quotas are a separate issue.
 
 Who can write which parent, after ``share_run`` (this is why the check-then-delete gap is not

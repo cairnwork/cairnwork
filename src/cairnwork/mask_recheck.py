@@ -130,7 +130,7 @@ def _verify(backend: Any, policy: Policy, held: _Held) -> None:
                     changed = sorted(set(old) ^ set(new)) or ["a credential mask"]
                 else:  # same masks, same order: a difference elsewhere (tree links, reach)
                     outside = True
-    except (OSError, SandboxError, ValueError) as exc:
+    except (OSError, SandboxError, ValueError, RecursionError) as exc:
         if isinstance(exc, MaskChanged):
             raise
         raise MaskChanged(
