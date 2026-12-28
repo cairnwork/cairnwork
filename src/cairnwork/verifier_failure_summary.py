@@ -192,5 +192,6 @@ def labelled_why(batch, reason, spec, verdict, log_path, returncode, timed_out):
             verdict.collect_errors,
             verdict.outcomes,
             verdict.collected,
+            verdict.collection_finished,
         )
     return why
