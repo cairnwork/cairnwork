@@ -44,6 +44,7 @@ boundary.
 
 from __future__ import annotations
 
+import errno
 import os
 import stat
 from pathlib import Path
@@ -122,6 +123,14 @@ def _target_dirs(targets: tuple[str, ...]) -> tuple[str, ...]:
     )
 
 
+def _walk(top: Path, errors: list[OSError]):
+    """``os.walk``; one that Python 3.11 cannot finish (it walks by recursion) is an error too."""
+    try:
+        yield from os.walk(top, onerror=errors.append)
+    except RecursionError:
+        errors.append(OSError(errno.ELOOP, "directories nested too deep"))
+
+
 def forged_bytecode(
     prefix: Path, checkout: Path, write_roots: tuple[Path, ...], targets: tuple[str, ...] = ()
 ) -> tuple[str, ...]:
@@ -141,7 +150,7 @@ def forged_bytecode(
     found: list[str] = []
     entries = 0
     errors: list[OSError] = []
-    for directory, dirs, files in os.walk(prefix, onerror=errors.append):
+    for directory, dirs, files in _walk(prefix, errors):
         entries += len(dirs) + len(files)
         if entries > MAX_ENTRIES:
             return (*found, f"{PYCACHE_DIR} has more than {MAX_ENTRIES} entries")

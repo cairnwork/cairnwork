@@ -92,6 +92,8 @@ def discard_runs(runs) -> None:
     deep would end the removal before it reaches them (``close_private`` has named that one)."""
     for run in runs:
         private = Path(run.log_path).parent
+        if _real_dir(private) is None:
+            continue  # a link: what it points at is not this run's
         with suppress(OSError):
             for entry in [e for e in private.iterdir() if e.name != "run"]:
                 remove_tree(entry)  # not a file or a link
