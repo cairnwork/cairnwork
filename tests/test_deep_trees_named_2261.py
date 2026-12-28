@@ -2,21 +2,30 @@
 is named where the owner looks, and does not end the run or the clean-up of the others."""
 
 import json
+import re
 import shutil
 import types
+from pathlib import Path
+from typing import Any
 
 import pytest
+from test_deferred_tests import CHECK as DEFERRED_CHECK
+from test_deferred_tests import REGRESSION, make_test_commit
 from test_state_scratch_stays import CHECK
-from verify_helpers import FIX, base_of, candidate
+from verify_helpers import FIX, base_of, candidate, configure_origin
 
 import cairnwork.verifiers as verifiers
 from cairnwork import account_checkout, route
 from cairnwork import verify_candidate as module
 from cairnwork.intake import Intake
 from cairnwork.run_scrub import close_private
+from cairnwork.run_tree import discard_runs
+from cairnwork.workers import agy_dispatch
 from cairnwork.workspace import WorkspaceError
 
 REAL = shutil.rmtree
+CHECKS = {True: DEFERRED_CHECK, False: CHECK}
+WRONG = "def add(a, b):\n    return a + b + 2\n"
 
 
 @pytest.fixture
@@ -103,3 +112,69 @@ def test_a_verify_runs_own_clone_that_stays_is_named_until_it_is_gone(
         assert module.cleanup(Intake(state))["kept"] == [name]
     monkeypatch.undo()
     assert module.cleanup(Intake(state)) == {"cleaned": [name]} and not (runs / name).exists()
+
+
+PRIVATE = re.compile(r"[\w-]+\.[a-z0-9_]{8}")
+
+
+def _keeps_run(path):
+    """The ``run/`` of a private directory, and that directory as long as it holds one."""
+    path = Path(path)
+    if path.name == "run":
+        return bool(PRIVATE.fullmatch(path.parent.name))
+    return bool(PRIVATE.fullmatch(path.name)) and (path / "run").exists()
+
+
+@pytest.mark.sandbox
+@pytest.mark.parametrize("deferred", [True, False], ids=["test-commit", "no-test-commit"])
+@pytest.mark.parametrize(("code", "status"), [(FIX, "VERIFIED"), (WRONG, "FAILED")])
+def test_no_removal_of_a_base_run_ends_the_verdict(
+    project, state, too_deep, capsys, deferred, code, status
+):
+    """Every place that discards a run removes its directory a second time after ``close_private``;
+    these runs reach the collection, base, replay, P2P and environment probes."""
+    base = base_of(project)
+    tests: dict[str, Any] = {}
+    if deferred:
+        _, commit = make_test_commit(project, {"tests/test_regression.py": REGRESSION})
+        tests = {"test_commit": commit}
+        configure_origin(state, project)
+    cand = candidate(project, base, {"src/calc.py": code})
+    too_deep(_keeps_run)
+    out = module.verify_candidate(
+        Intake(state), repo=project, base=base, candidate=cand, allowed_files=("src/calc.py",),
+        verifiers=CHECKS[deferred], **tests,
+    )  # fmt: skip
+    assert out["status"] == status, json.dumps(out, default=str)
+    assert "ALERT verifier cleanup" in capsys.readouterr().err
+    names = [sorted(c.name for c in p.iterdir()) for p in Intake(state).run_root.glob("*.*")]
+    assert names.count(["run"]) >= (3 if deferred else 1), names  # nothing else of a base run stays
+
+
+def test_a_discarded_run_loses_its_logs_first_and_the_next_one_goes_too(tmp_path, too_deep):
+    runs = []
+    for name in ("one.abcd1234", "two.abcd1234"):
+        (tmp_path / name / "run").mkdir(parents=True)
+        (tmp_path / name / "guard").mkdir()
+        (tmp_path / name / "guard" / "copy.txt").write_text("a hidden test")
+        (log := tmp_path / name / "log.txt").write_text("a hidden test")
+        runs.append(types.SimpleNamespace(log_path=str(log)))
+    too_deep(lambda path: Path(path).name == "one.abcd1234")
+    discard_runs(runs)
+    assert [p.name for p in tmp_path.rglob("*")] == ["one.abcd1234", "run"]
+
+
+def test_every_discarded_run_goes_through_that_function():
+    source = Path(route.__file__).parent
+    direct = re.compile(r"rmtree\([^\n]*log_path")
+    assert [p.name for p in source.rglob("*.py") if direct.search(p.read_text())] == []
+
+
+def test_a_worker_run_that_stays_is_not_a_clean_sweep(tmp_path, monkeypatch, too_deep):
+    done = types.SimpleNamespace(returncode=0, stdout=agy_dispatch.SWEEP_CLEAN + "\n")
+    monkeypatch.setattr(agy_dispatch.subprocess, "run", lambda *_, **__: done)
+    dispatch: Any = types.SimpleNamespace(run_as_user="worker")
+    (root := tmp_path / "run-root").mkdir()
+    too_deep(lambda path: Path(path) == root)
+    assert agy_dispatch.sweep_worker_run(dispatch, str(root)) is False
+    assert root.exists()

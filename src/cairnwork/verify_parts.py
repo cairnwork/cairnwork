@@ -3,14 +3,13 @@ of the run's scratch clones."""
 
 from __future__ import annotations
 
-import shutil
-from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
 from cairnwork.deferred_tests import OVERLAY_RULE
 from cairnwork.gitcmd import run_git
 from cairnwork.notary_verify import binding_extras
+from cairnwork.run_tree import remove_tree as remove_tree
 from cairnwork.verify_cleanup import path_absent
 from cairnwork.workspace import WorkspaceError
 
@@ -25,14 +24,6 @@ def binding_of(task, head: str, test_files: tuple[str, ...], judged: str, plan) 
         "test_commit": task.test_commit, "test_paths": sorted(test_files), "executed_tree": tree,
         "verifiers": [[verifier_id, list(argv)] for verifier_id, argv in task.verifiers],
     }  # fmt: skip
-
-
-def remove_tree(path: Path) -> None:
-    """Remove what can be removed. A tree too deep for a Python that walks by recursion stays: it
-    must not end the run or the clean-up of the others. What stays keeps the attempt's marker
-    (``drop_marker``, and ``cleanup`` looks for itself)."""
-    with suppress(RecursionError):
-        shutil.rmtree(path, ignore_errors=True)
 
 
 def drop_marker(marker: Path, *clones: Path) -> None:

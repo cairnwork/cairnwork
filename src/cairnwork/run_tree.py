@@ -1,15 +1,17 @@
 """Which ``private`` and ``private/run`` directories ``run_scrub`` may delete or seal (Issue #392).
 
-Moved out of ``run_scrub`` unchanged. Nothing is deleted or chmod'd unless ``lstat`` shows a real
-directory (never a symlink), its ``realpath`` is strictly inside the run root, and the private
-directory's name is one ``mkdtemp`` makes (``<checkout>.<8 chars>``).
+Nothing is deleted or chmod'd unless ``lstat`` shows a real directory (never a symlink), its
+``realpath`` is strictly inside the run root, and the private directory's name is one ``mkdtemp``
+makes (``<checkout>.<8 chars>``). The removals that must not end a run are here too.
 """
 
 from __future__ import annotations
 
 import os
 import re
+import shutil
 import stat
+from contextlib import suppress
 from pathlib import Path
 
 # tempfile.mkdtemp(prefix=f"{checkout.name}.") appends 8 chars from [a-z0-9_]. checkout.name
@@ -74,3 +76,25 @@ def root_problem(root: Path) -> str | None:
             f"is writable by group or others (mode {stat.S_IMODE(info.st_mode):o}; chmod g-w,o-w)"
         )
     return None
+
+
+def remove_tree(path: Path) -> None:
+    """Remove what can be removed. A tree too deep for a Python that walks by recursion stays: it
+    must not end the run or the clean-up of the others. What stays keeps the attempt's marker
+    (``verify_parts.drop_marker``, and ``cleanup`` looks for itself)."""
+    with suppress(RecursionError):
+        shutil.rmtree(path, ignore_errors=True)
+
+
+def discard_runs(runs) -> None:
+    """Remove the private directories of ``runs`` whose results are read and are no evidence for
+    Core. All but ``run/`` goes first: the logs can show hidden tests, and a ``run/`` that is too
+    deep would end the removal before it reaches them (``close_private`` has named that one)."""
+    for run in runs:
+        private = Path(run.log_path).parent
+        with suppress(OSError):
+            for entry in [e for e in private.iterdir() if e.name != "run"]:
+                remove_tree(entry)  # not a file or a link
+                with suppress(OSError):
+                    entry.unlink()
+        remove_tree(private)
