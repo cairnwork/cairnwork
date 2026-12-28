@@ -9,9 +9,7 @@ does, so they can add a refusal but never grant an exemption."""
 from __future__ import annotations
 
 import ast
-import io
 import re
-import tokenize
 import unicodedata
 import warnings
 from collections.abc import Callable, Iterable, Iterator, Mapping
@@ -20,7 +18,7 @@ UNREADABLE = (SyntaxError, ValueError, UnicodeError, MemoryError, RecursionError
 
 # A statement starts a line or follows ";" or ":". No pattern may retry a long text from many
 # places: an open bracket therefore reads on to the end of the file instead of failing there.
-_START = r"(?:^|[;:])[ \t]*"
+_START = r"(?:^|[;:])[ \t]*(?:lazy[ \t]+)?"  # "lazy": Python 3.15
 _WORD = r"[\w\x80-\U0010ffff]"  # Python allows more characters in a name than \w
 _IMPORT = re.compile(_START + r"import[ \t]+([^\n#;]+)", re.MULTILINE)
 _FROM = re.compile(
@@ -28,11 +26,15 @@ _FROM = re.compile(
     r"(\((?:[^)#]++|#[^\n]*+)*+|[^\n#;]*)",
     re.MULTILINE,
 )
-_DOTTED = re.compile(rf"""["'](?!\d)({_WORD}+(?:\.{_WORD}+)+)["']""")
+_DOTTED = re.compile(rf"""["'](?!\d)({_WORD}+(?:\.{_WORD}+)+) *["']""")
 _ROUTE = re.compile(  # what can import a name that is written in any other way
-    r"import_module|importlib|importorskip|__import__|\b(?:imp|pydoc|pkgutil|runpy|resolve|"
-    r"code|codeop|exec|execfile|eval|compile|run_module|run_path|load_module)\b"
+    r"import_module|importlib|importorskip|__import__|loadTestsFrom|\b(?:imp|pydoc|pkgutil|runpy|"
+    r"resolve|code|codeop|exec|execfile|eval|compile|run_module|run_path|load_module|exec_module|"
+    r"main|modules|timeit|cProfile|profile|pdb|zipimport|pickle)\b"
 )
+_CODING = re.compile(rb"(?:[^\n]*\n)?[ \t\f]*#[^\n]*?coding[:=][ \t]*([-\w.]+)")
+_LONGEST = 1024  # characters: no file has a longer name, and normalising takes quadratic time
+_OPTION = re.compile(rf"""["']-[pm]({_WORD}+)""")  # pytest.main(["-pname"])
 _NAME = re.compile(_WORD + "+")
 
 
@@ -68,30 +70,34 @@ def _read(raw: bytes, path: str, parse: Callable[[bytes, str], set[str]]) -> set
 def _names_in_text(raw: bytes) -> set[str]:
     """The names in import statements and in quoted dotted names (``patch("pkg.mod.X")``), and every
     word of a file that has another way to import. Not every word of every file: that refused 42 of
-    1,535 honest changes in one project's history, this 9. A name the file puts together as it
+    1,535 honest changes in one project's history, this 11. A name the file puts together as it
     runs is not seen."""
     text = "\n".join(_texts(raw))
-    if _ROUTE.search(text):
-        return set(_NAME.findall(text))
+    words = _words(text)
+    if any(map(_ROUTE.search, words)):
+        return words | _words("\n".join(_OPTION.findall(text)))
     found = [*_IMPORT.findall(text), *_DOTTED.findall(text)]
     found += [part for pair in _FROM.findall(text) for part in pair]
-    return {name for part in found for name in _NAME.findall(part)} - {"as", "import"}
+    return _words("\n".join(found)) - {"as", "import"}
+
+
+def _words(text: str) -> set[str]:
+    """The words of ``text`` as Python compares names (NFKC)."""
+    short = {word for word in _NAME.findall(text) if len(word) <= _LONGEST}
+    return {name for word in short for name in _NAME.findall(unicodedata.normalize("NFKC", word))}
 
 
 def _texts(raw: bytes) -> Iterator[str]:
     """``raw`` as UTF-8 and in the encoding it declares, each with and without joined lines: a
     backslash at the end of a comment joins nothing, and what is a comment is not known here."""
-    try:
-        declared = tokenize.detect_encoding(io.BytesIO(raw).readline)[0]
-    except UNREADABLE:
-        declared = "utf-8"
+    coding = _CODING.match(re.sub(rb"\r\n?", b"\n", raw[:4096]))
+    declared = coding[1].decode("ascii", "replace") if coding else "utf-8"
     for encoding in dict.fromkeys(("utf-8", declared)):
         try:
             text = raw.decode(encoding, "replace")
         except (LookupError, *UNREADABLE):  # not an encoding of text
             continue
-        text = re.sub(r"\r\n?", "\n", unicodedata.normalize("NFKC", text))
-        text = text.replace("\f", " ").replace("\ufeff", " ")
+        text = re.sub(r"\r\n?", "\n", text).replace("\f", " ").replace("\ufeff", " ")
         yield text
         if "\\\n" in text:
             yield text.replace("\\\n", " ")

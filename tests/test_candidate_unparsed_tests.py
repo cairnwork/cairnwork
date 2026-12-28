@@ -38,6 +38,14 @@ NAMED = {
     "resolver": "import pydoc\npydoc.locate('helper')\n",
     "loader": "import runpy\nrunpy.run_path('./helper.py')\n",
     "in-a-string": "exec('import helper')\n",
+    "lazy": "lazy import os, helper as h\n",
+    "lazy-from": "if x: lazy from pkg import helper\n",
+    "test-loader": "loader.loadTestsFromNames(['helper'])\n",
+    "test-runner": "pytest.main(['-phelper'])\n",
+    "module-table": "sys.modules['helper']\n",
+    "space-before-the-quote": "patch('helper.FLAG ')\n",
+    "full-width-route": "\uff45xec('import helper')\n",
+    "encoding-after-a-carriage-return": "#\r# coding: utf-7\rimport +AGg-elper\r",
     "form-feed": "from\fhelper\fimport FLAG\n",
     "comment-ends-in-a-backslash": "# see below \\\nimport helper\n",
     "byte-order-mark": "\ufeffimport helper\n",
@@ -50,6 +58,8 @@ NOT_NAMED = {
     "a-plain-string": "x = 'helper'\n",
     "another-name": "import helpers\nfrom helper2 import x\n",
     "nothing": "",
+    "lazy-is-a-name": "lazy = 1\nhelper = 2\n",
+    "lazy-another-name": "lazy import helpers\n",
 }
 
 
@@ -83,19 +93,44 @@ def test_a_name_with_a_character_that_is_no_letter_is_read_whole():
     assert _names_in_text("import a\u00b7b, cafe\u0301\n".encode()) == {"a\u00b7b", "caf\u00e9"}
 
 
-@pytest.mark.parametrize("coding", ["no-such-codec", "hex", "rot13", "undefined"])
-def test_an_encoding_that_cannot_be_used_leaves_the_utf8_reading(coding):
-    assert "helper" in _names_in_text(f"# coding: {coding}\nimport helper\n".encode())
+NO_TEXT = (
+    "hex",
+    "rot13",
+    "rot_13",
+    "bz2",
+    "zlib",
+    "base64",
+    "uu",
+    "quopri",
+    "undefined",
+    "no-such",
+)
+
+
+@pytest.mark.parametrize("coding", NO_TEXT)
+def test_an_encoding_that_cannot_be_used_leaves_the_utf8_reading(tmp_path, coding):
+    """Python 3.14 raises LookupError for some of these where 3.13 raises SyntaxError."""
+    (one := tmp_path / "one").mkdir()
+    (two := tmp_path / "two").mkdir()
+    named, other = (f"# coding: {coding}\nimport {name}\n" + BAD for name in ("helper", "os"))
+    assert _found(one, {"tests/test_dyn.py": named}, CAND) == "pkg/helper.py"
+    assert _found(two, {"tests/test_dyn.py": other}, CAND) is None
+
+
+def test_a_byte_that_is_no_utf8_does_not_hide_the_encoding():
+    assert "helper" in _names_in_text(b"# \xff coding: utf-7\nimport +AGg-elper\n")
 
 
 HOSTILE = (
     "from a import (\n", "from a ", "import ", ";import a", "import_module(", "import_module('.",
-    "'a.", "'a", "a.", " ", "\f", "#\n", "\n ", ":from a", "import_module(a ", "#(", "\\\n",
+    "'a.", "'a", "a.", " ", "\f", "#\n", "\u0315\u0334", "\n ", ":from a", "import_module(a ",
+    "#(", "\\\n",
 )  # fmt: skip
+HEADS = ("", "#", "from a import (", "from ", "import a", "'", "import_module(")
 
 
 @pytest.mark.parametrize("piece", HOSTILE)
-@pytest.mark.parametrize("head", ["", "from a import (", "from ", "'", "import_module("])
+@pytest.mark.parametrize("head", HEADS)
 def test_a_text_made_to_be_slow_is_read_in_linear_time(head, piece):
     """CPU time of 4 times the text, at most about 4 times as long: 16 when a match starts over."""
 
