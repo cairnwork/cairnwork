@@ -56,6 +56,20 @@ def test_a_copy_of_the_test_file_does_not_hide_what_it_reads(tmp_path, reader, c
     assert found == first
 
 
+@pytest.mark.parametrize("copy", [None, *COPIES])
+@pytest.mark.parametrize(
+    ("named", "added"),
+    [("Helper", "helper"), ("helper", "HELPER"), ("cafe\u0301", "caf\u00e9")],
+    ids=["upper-in-test", "upper-in-path", "unicode-form"],
+)
+def test_a_name_that_differs_only_in_case_or_unicode_form_counts(tmp_path, named, added, copy):
+    text = READERS["patch"].replace("helper", named)
+    extra = {} if copy is None else {copy: text}
+    path = f"pkg/{added}.py"
+    found = _found(tmp_path, {"tests/test_dyn.py": text}, {path: "FLAG = 1\n", **extra})
+    assert found == path
+
+
 @pytest.mark.parametrize("copy", [None, "a_copy.py"])
 def test_a_module_no_test_reads_is_still_accepted(tmp_path, copy):
     text = "def test_a():\n    pass\n"
