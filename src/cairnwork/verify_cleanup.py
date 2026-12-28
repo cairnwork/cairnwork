@@ -20,7 +20,7 @@ from cairnwork.run_tags import RUN_TAGS as _RUN_TAGS
 from cairnwork.verifier_account import VerifierAccount, VerifierAccountError
 from cairnwork.workspace import ATTEMPT_ID, _make_tree_writable
 
-# what a walk that could not see everything raises; Python 3.11 walks a tree by recursion
+# what a walk that could not see everything raises; some Python versions walk by recursion
 _UNSEEN = (OSError, RecursionError)
 
 
@@ -176,7 +176,8 @@ def _remove_inside(root: Path, target: Path) -> None:
         return
     real = Path(os.path.realpath(target))
     if Path(os.path.realpath(root)) in real.parents:
-        shutil.rmtree(target, ignore_errors=True)
+        with suppress(RecursionError):
+            shutil.rmtree(target, ignore_errors=True)
 
 
 def _remove_account_leftovers(
