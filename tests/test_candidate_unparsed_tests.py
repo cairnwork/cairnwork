@@ -202,8 +202,18 @@ def test_a_route_module_takes_no_name_away():
 
 @pytest.mark.parametrize("protocol", range(6))
 def test_a_name_in_a_pickle_is_read_in_every_protocol(protocol):
-    data = pickle.dumps(collections.OrderedDict, protocol)
-    assert "collections" in _names_in_text(f"pickle.loads({data!r})\n".encode())
+    cls, many = collections.OrderedDict, [str(n) * 9 for n in range(99)]  # 99: a memo of letters
+    for value in (
+        cls,
+        (None, cls),
+        [1, cls],
+        [[], cls, 2],
+        {"a": cls},
+        {5: (True, cls)},
+        [many, cls],
+    ):
+        data = pickle.dumps(value, protocol)
+        assert "collections" in _names_in_text(f"pickle.loads({data!r})\n".encode()), data
 
 
 @pytest.mark.parametrize(
