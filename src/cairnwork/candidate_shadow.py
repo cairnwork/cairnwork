@@ -6,6 +6,7 @@ import ast
 import re
 import warnings
 from collections import Counter
+from functools import partial
 from importlib.machinery import all_suffixes
 from itertools import chain
 from pathlib import Path
@@ -18,6 +19,7 @@ from cairnwork.candidate_shadow_member import _ALWAYS_SHADOW, tree_layout
 from cairnwork.candidate_shadow_member import member_edit as _member_edit
 from cairnwork.candidate_shadow_member import package_member_edit as _package_member_edit
 from cairnwork.candidate_shadow_scope import tree_has_redirect, tree_is_quiet
+from cairnwork.candidate_test_reading import UNREADABLE, names_read_by_tests
 from cairnwork.git_read_cap import read_git_bytes
 from cairnwork.gitcmd import GitCommandError
 from cairnwork.stdlib_names import STDLIB_NAMES
@@ -45,7 +47,7 @@ def find_shadow_file(
     for commit in commits:
         _validate_oid(commit)
         trees[commit] = _tree_entries(repo, commit)
-    sources, first_path, source_bytes, imported, importer_dirs, top_importers, redirected = (
+    sources, first_path, source_bytes, readings, importer_dirs, top_importers, redirected = (
         _tree_imports(repo, commits, trees, base_roots, changed)
     )
     paths = tuple(path for _, _, _, path in trees[candidate])
@@ -65,21 +67,10 @@ def find_shadow_file(
     quiet = tree_is_quiet(
         repo, base_commit, candidate, changed, chain(*trees.values()), redirected, commits[-1]
     )
+    rest = (counts, init_dirs, importer_dirs, top_importers, quiet, directories, entries, repo)
     for path in sorted(changed):
-        if _is_shadow(
-            path,
-            changed,
-            always,
-            imported,
-            counts,
-            init_dirs,
-            importer_dirs,
-            top_importers,
-            quiet,
-            directories,
-            entries,
-            repo,
-        ):
+        # with the names of the test files' second reading, and without: either answer refuses
+        if any(_is_shadow(path, changed, always, names, *rest) for names in readings):
             return path
     return None
 
@@ -106,7 +97,7 @@ def _tree_imports(repo, commits, trees, base_roots, changed):
                     warnings.simplefilter("ignore")
                     parsed[oid] = _parse_imports(raw_blob, first_path[oid], base_roots)
                     parsed_top[oid] = _parse_top_level_imports(raw_blob, first_path[oid])
-            except (SyntaxError, ValueError, UnicodeError, MemoryError, RecursionError):
+            except UNREADABLE:
                 parsed[oid] = None
                 parsed_top[oid] = set()
     redirected = tree_has_redirect(source_bytes, first_path, local, local_files)
@@ -125,7 +116,16 @@ def _tree_imports(repo, commits, trees, base_roots, changed):
                 top_importers.setdefault(top_name, set()).add(dir_name)  # blocks the exemption
             if path not in changed:  # grants it: stays casefold-only, a wider key would exempt more
                 importer_dirs.setdefault(raw_top.casefold(), set()).add(dir_name)
-    return sources, first_path, source_bytes, imported, importer_dirs, top_importers, redirected
+    more = names_read_by_tests(
+        sources,
+        first_path,
+        source_bytes,
+        parsed,
+        _is_test_file,
+        partial(_parse_imports, base_roots=base_roots),
+    )
+    readings = (imported, imported.union(*map(_keys, more)))
+    return sources, first_path, source_bytes, readings, importer_dirs, top_importers, redirected
 
 
 def _base_roots(repo: Path, base_commit: str | None) -> frozenset[str]:
