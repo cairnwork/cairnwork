@@ -54,6 +54,7 @@ import shutil
 import stat
 import subprocess
 import sys
+from contextlib import suppress
 from pathlib import Path
 
 from cairnwork.textclean import shown
@@ -257,7 +258,8 @@ def make_account_checkout(account, python: str, repo: Path, commit: str, work: P
             remove_attempt_clone(stage, clone_id)
         except WorkspaceError:
             pass  # a leftover staging clone is only disk space; rmtree below tries again
-        shutil.rmtree(stage, ignore_errors=True)
+        with suppress(RecursionError):  # a tree too deep for some Python versions stays
+            shutil.rmtree(stage, ignore_errors=True)
     return target
 
 
@@ -358,6 +360,7 @@ def remove_checkout(work: Path, clone_id: str, account) -> None:
     except (WorkspaceError, VerifierAccountError, OSError, subprocess.SubprocessError):
         pass  # the run's verdict stands; what is left is reported below
     finally:  # whatever the first removal did, the owner removes what it can
-        shutil.rmtree(work, ignore_errors=True)
+        with suppress(RecursionError):  # a tree too deep for some Python versions stays
+            shutil.rmtree(work, ignore_errors=True)
         if os.path.lexists(work):
             print(f"ALERT verifier cleanup: {work} was not removed", file=sys.stderr, flush=True)

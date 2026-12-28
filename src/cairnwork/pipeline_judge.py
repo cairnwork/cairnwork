@@ -9,10 +9,8 @@ Declared blackbox checks run first (#303/#311).
 
 from __future__ import annotations
 
-import shutil
 from dataclasses import replace
 from functools import partial
-from pathlib import Path
 
 from cairnwork import candidate_env, deferred_collected, failure_evidence, protection
 from cairnwork.account_check import unusable
@@ -46,6 +44,7 @@ from cairnwork.p2p import P2PPlan, run_plan
 from cairnwork.preburn_source import source_problem
 from cairnwork.pytest_config import PytestConfigError, gate_import_paths, test_file_rule
 from cairnwork.reasons import explain, verdict_reason
+from cairnwork.run_tree import discard_runs
 from cairnwork.runtime_source import recorded_refusal
 from cairnwork.seed_detail import seed_sensitive_detail
 from cairnwork.skip_evidence import raise_for_env_skips
@@ -168,8 +167,7 @@ def tests_with_teeth(
     for run in runs:  # #797 step 1: recorded only, no verdict reads it yet (deny_channel.py)
         if run.deny_evidence:
             result.logs.append(f"base deny evidence {run.spec.verifier_id}: {run.deny_evidence}")
-    for run in runs:  # not evidence for Core; would show the tests to later workers
-        shutil.rmtree(Path(run.log_path).parent, ignore_errors=True)
+    discard_runs(runs)  # not evidence for Core; would show the tests to later workers
     if comparison.kind == "UNCOMPARABLE":
         raise BaseUncomparable(comparison)
     if comparison.kind != "TEETH":
@@ -195,8 +193,7 @@ def _check_seed_replay(ctx, result, runs, targets, base, test_commit, is_test) -
                 f"second base deny evidence {result.attempt_id}-s/{run.spec.verifier_id} "
                 f"(seed {second_ctx.hash_seed}): {run.deny_evidence}"
             )
-    for run in second_runs:
-        shutil.rmtree(Path(run.log_path).parent, ignore_errors=True)
+    discard_runs(second_runs)
     first_failed = _failed_targets(runs, targets)
     second_failed = _failed_targets(second_runs, targets)
     if second_comparison.kind != "TEETH" or first_failed != second_failed:

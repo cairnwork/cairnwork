@@ -21,13 +21,13 @@ that part is the signer's word.
 
 from __future__ import annotations
 
-import shutil
 from pathlib import Path
 
 from cairnwork.conftest_check import conftest_of
 from cairnwork.deferred_tests import TestCommitRejected, deleted_of, lay_tests_over
 from cairnwork.node_ids import unmatched_note, without_case
 from cairnwork.p2p_nodes import clean
+from cairnwork.run_tree import discard_runs
 from cairnwork.verifier_spec import VerifierSpec
 from cairnwork.verifiers import run_verifiers
 
@@ -92,7 +92,7 @@ def _side(ctx, commit, files, result, budget, tag) -> tuple[dict[str, str], str]
     try:
         return _outcomes(run)
     finally:
-        shutil.rmtree(Path(run.log_path).parent, ignore_errors=True)  # not evidence for Core
+        discard_runs((run,))  # not evidence for Core
 
 
 def complete(run) -> bool:

@@ -34,7 +34,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import shutil
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -51,6 +50,7 @@ from cairnwork.node_ids import show, unmatched_note
 from cairnwork.p2p_function import _function
 from cairnwork.p2p_nodes import changed_tests, module_changed
 from cairnwork.p2p_selection import MODULE_DIR_CAP
+from cairnwork.run_tree import discard_runs
 from cairnwork.verifier_spec import VerifierSpec
 from cairnwork.verifiers import run_verifiers
 
@@ -291,8 +291,7 @@ def _collect(task, files, ctx, budget, attempt_id):
     try:
         got = read_collected(runs[0])
     finally:
-        for run in runs:  # evidence for this plan only, not for Core (as the base probe)
-            shutil.rmtree(Path(run.log_path).parent, ignore_errors=True)
+        discard_runs(runs)  # evidence for this plan only, not for Core (as the base probe)
     if got.unusable:
         detail = f"{got.unusable} on the test commit"
         raise BaseUncomparable(Comparison("UNCOMPARABLE", "P2P_TEST_COLLECT_UNUSABLE", detail))

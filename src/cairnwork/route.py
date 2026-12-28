@@ -282,6 +282,9 @@ def _run(intake: Intake, task_id: str) -> dict[str, Any]:
         verifier_account=account,
         verifier_python=config["verifier_python"],
     )
+    for line in result.logs:  # not in the output below; the runner log is where the owner looks
+        if line.startswith("cleanup failed"):
+            print(f"ALERT {line}", file=sys.stderr, flush=True)
     return {k: v for k, v in result.__dict__.items() if k != "logs"}
 
 

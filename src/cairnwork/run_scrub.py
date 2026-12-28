@@ -50,6 +50,7 @@ import shutil
 import stat
 import subprocess
 import sys
+from contextlib import suppress
 from pathlib import Path
 
 from cairnwork.run_scrub_unlock import UNLOCK as _UNLOCK
@@ -228,7 +229,8 @@ def _delete_run(account, run: Path) -> None:
         return
     if account is not None:
         _account_remove(account, run)
-    shutil.rmtree(run, ignore_errors=True)
+    with suppress(RecursionError):  # a tree too deep for some Python versions stays, and is named
+        shutil.rmtree(run, ignore_errors=True)
     if os.path.lexists(run):
         _alert(f"{_shown(run)} was not removed")
 
@@ -260,7 +262,7 @@ def close_private(private: Path, account, discard: bool = False) -> None:
             if discard and account is None and own and base and own.parent == base:
                 if _private_name(private.name) and shutil.rmtree.avoids_symlink_attacks:
                     shutil.rmtree(private)
-    except OSError:
+    except (OSError, RecursionError):
         _alert(f"{_shown(private)} could not be closed")
 
 
