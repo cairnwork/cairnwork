@@ -348,9 +348,9 @@ def _marked(intake: Intake, attempt_id: str) -> Iterator[None]:
             break
         os.close(fd)
     write_start_mark(fd)
-    work = intake.state / "verify-scratch" / attempt_id
+    clones = intake.state / "verify-scratch" / attempt_id, intake.run_root / attempt_id
     try:  # an interrupt keeps the marker: the next run's cleanup then sweeps this attempt
-        with unless_interrupted(partial(drop_marker, path, work)):
+        with unless_interrupted(partial(drop_marker, path, *clones)):
             yield
     finally:
         os.close(fd)

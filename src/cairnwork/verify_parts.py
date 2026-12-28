@@ -35,10 +35,10 @@ def remove_tree(path: Path) -> None:
         shutil.rmtree(path, ignore_errors=True)
 
 
-def drop_marker(marker: Path, scratch: Path) -> None:
-    """The run ended: its marker goes once its scratch clone is gone. A clone that stayed keeps it,
-    so every later clean-up names the attempt and tries again."""
-    if path_absent(scratch):
+def drop_marker(marker: Path, *clones: Path) -> None:
+    """The run ended: its marker goes once its clones are gone. A clone that stayed keeps it, so
+    every later clean-up names the attempt and tries again."""
+    if all(map(path_absent, clones)):
         marker.unlink(missing_ok=True)
 
 
