@@ -202,9 +202,17 @@ def plain_test_failure(sandboxed: bool, returncode, clean: bool, outcomes) -> bo
 
 
 def candidate_unusable_label(
-    candidate_commit, base_commit, returncode, timed_out, collect_errors, outcomes, collected
+    candidate_commit,
+    base_commit,
+    returncode,
+    timed_out,
+    collect_errors,
+    outcomes,
+    collected,
+    finished,
 ) -> str:
-    """Describe observed conditions that made a candidate run unusable."""
+    """Describe observed conditions that made a candidate run unusable. No record of a ``finished``
+    collection (the process ended early): exit 5 does not show that there were no tests."""
     if not base_commit or candidate_commit == base_commit or "failed" in outcomes.values():
         return ""
     causes = []
@@ -212,16 +220,31 @@ def candidate_unusable_label(
         causes.append("timeout")
     if collect_errors:
         causes.append("collection error")
-    if returncode == 5 and not outcomes and not collected:
+    if returncode == 5 and finished and not outcomes and not collected:
         causes.append("no tests")
     return f"candidate run unusable ({', '.join(causes)})" if causes else ""
 
 
 def with_candidate_unusable_label(
-    why, candidate_commit, base_commit, returncode, timed_out, collect_errors, outcomes, collected
+    why,
+    candidate_commit,
+    base_commit,
+    returncode,
+    timed_out,
+    collect_errors,
+    outcomes,
+    collected,
+    finished,
 ):
     label = candidate_unusable_label(
-        candidate_commit, base_commit, returncode, timed_out, collect_errors, outcomes, collected
+        candidate_commit,
+        base_commit,
+        returncode,
+        timed_out,
+        collect_errors,
+        outcomes,
+        collected,
+        finished,
     )
     return f"{label}; {why}" if label and why else label or why
 

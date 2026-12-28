@@ -82,7 +82,7 @@ def test_recorded_failure_suppresses_the_label_even_with_a_collection_error() ->
     from cairnwork.reasons import candidate_unusable_label
 
     failed = {"tests/test_f.py::test_f": "failed"}
-    assert candidate_unusable_label("cand", "base", 1, False, ["tests/x.py"], failed, 1) == ""
-    assert candidate_unusable_label("cand", "base", 1, False, ["tests/x.py"], {}, 0) == (
+    assert candidate_unusable_label("cand", "base", 1, False, ["tests/x.py"], failed, 1, True) == ""
+    assert candidate_unusable_label("cand", "base", 1, False, ["tests/x.py"], {}, 0, True) == (
         "candidate run unusable (collection error)"
     )

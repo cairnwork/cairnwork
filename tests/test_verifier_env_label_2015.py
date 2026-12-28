@@ -90,6 +90,21 @@ def test_exit_five_after_recorded_outcome_is_not_no_tests(verifier_project, tmp_
 
 
 @pytest.mark.sandbox
+@pytest.mark.parametrize("before", ["def test_a():\n    assert False\n", ""])
+def test_a_process_that_ends_early_with_exit_five_is_not_no_tests(
+    verifier_project, tmp_path, before
+):
+    """#2252: nothing was recorded, which does not mean that there were no tests."""
+    repo = verifier_project
+    base = git(repo, "rev-parse", "HEAD")
+    source = "import os\n" + before + "def test_b():\n    os._exit(5)\n"
+    candidate = commit_change(repo, {"tests/test_early.py": source})
+    run = _run(repo, tmp_path, base, candidate, "tests/test_early.py")
+    assert run.returncode == 5 and "no tests" not in run.why
+    assert run.observation.passed is False
+
+
+@pytest.mark.sandbox
 def test_failed_outcome_suppresses_label(verifier_project, tmp_path):
     repo = verifier_project
     base = git(repo, "rev-parse", "HEAD")
