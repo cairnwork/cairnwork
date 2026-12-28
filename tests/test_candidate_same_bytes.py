@@ -1,9 +1,10 @@
-"""A copy of a file, byte for byte, at another path never turns a refusal into an acceptance."""
+"""A copy of a test file, byte for byte, at another path does not hide what the test file reads."""
 
 import subprocess
 
 import pytest
 
+from cairnwork import candidate_shadow
 from cairnwork.candidate_shadow import find_shadow_file
 
 BASE = {"helper.py": "FLAG = 0\n", "pkg/__init__.py": "", "pkg/calc.py": "A = 1\n"}
@@ -34,11 +35,13 @@ def _commit(repo, files):
     return done.stdout.strip()
 
 
-def _found(repo, test_file, candidate):
+def _found(repo, test_file, candidate, kinds=None, test_commit=None):
     subprocess.run(["git", "init", "-q", str(repo)], check=True)  # noqa: S603, S607
     base = _commit(repo, {**BASE, **test_file})
     head = _commit(repo, candidate)
-    return find_shadow_file(repo, head, changed=dict.fromkeys(candidate, "ADD"), base_commit=base)
+    tests = _commit(repo, test_commit) if test_commit else None
+    changed = {**dict.fromkeys(candidate, "ADD"), **(kinds or {})}
+    return find_shadow_file(repo, head, tests, changed=changed, base_commit=base)
 
 
 @pytest.mark.parametrize("copy", [None, *COPIES])
@@ -57,3 +60,58 @@ def test_a_module_no_test_reads_is_still_accepted(tmp_path, copy):
     text = "def test_a():\n    pass\n"
     extra = {} if copy is None else {copy: text}
     assert _found(tmp_path, {"tests/test_dyn.py": text}, {**CAND, **extra}) is None
+
+
+@pytest.mark.parametrize("in_base", [False, True])
+@pytest.mark.parametrize("copy", ["a.py", "pkg/zz.py", "zz/c.py"])
+def test_a_copy_does_not_hide_a_test_file_of_the_test_commit(tmp_path, copy, in_base):
+    text = READERS["patch"]
+    base, cand = ({copy: text}, CAND) if in_base else ({}, {**CAND, copy: text})
+    assert _found(tmp_path, base, cand, test_commit={"tests/test_h.py": text}) == "pkg/helper.py"
+
+
+@pytest.mark.parametrize("name", ["test_r.py", "lib/x_test.py", "pkg/tests/t.py", "conftest.py"])
+def test_every_kind_of_test_file_counts(tmp_path, name):
+    text = READERS["patch"]
+    assert _found(tmp_path, {name: text, "a.py": text}, CAND) == "pkg/helper.py"
+
+
+# too deep to parse on Python 3.11 to 3.13; the test below forces the errors on every version
+DEEP = "import helper\n\n\ndef unused():\n    exec('x" + ".a" * 20000 + "')\n\n\n"
+DEEP += "def test_a():\n    assert helper\n"
+
+
+@pytest.mark.parametrize("copy", [None, "a_copy.py", "zz/copy.py"])
+def test_a_test_file_that_cannot_be_read_in_full_refuses(tmp_path, copy):
+    files = {"tests/test_dyn.py": DEEP, **({} if copy is None else {copy: DEEP})}
+    assert _found(tmp_path, files, CAND) == "pkg/helper.py"
+
+
+@pytest.mark.parametrize("error", [MemoryError, RecursionError])
+@pytest.mark.parametrize("copy", [None, "a_copy.py"])
+def test_a_failing_reader_refuses(tmp_path, monkeypatch, copy, error):
+    def fail(*_):
+        raise error
+
+    monkeypatch.setattr(candidate_shadow, "recognised_test_imports", fail)
+    text = "def test_a():\n    pass\n"
+    files = {"tests/test_dyn.py": text, **({} if copy is None else {copy: text})}
+    assert _found(tmp_path, files, CAND) == "pkg/helper.py"
+
+
+@pytest.mark.parametrize("copy", [None, "a_copy.py"])
+def test_a_plain_edit_next_to_an_unreadable_test_file_is_accepted(tmp_path, copy):
+    files = {"tests/test_dyn.py": DEEP, "src/calc2.py": "B = 1\n"}
+    files |= {} if copy is None else {copy: DEEP}
+    edit = {"src/calc2.py": "B = 2\n"}
+    assert _found(tmp_path, files, edit, {"src/calc2.py": "MODIFY"}) is None
+
+
+@pytest.mark.parametrize("copy", [None, "a.py", "zz/a.py"])
+def test_the_member_edit_exemption_is_the_same_with_and_without_a_copy(tmp_path, copy):
+    """The names a test file gives also count as "the package is imported"; a copy of the test file
+    used to hide them, and the same edit was then refused."""
+    text = "def patch(name):\n    return name\n\n\ndef test_a():\n    patch('pkg.calc')\n"
+    base = {"calc.py": "A = 1\n", "pkg/other.py": "from . import calc\n", "tests/test_m.py": text}
+    base |= {} if copy is None else {copy: text}
+    assert _found(tmp_path, base, {"pkg/calc.py": "A = 2\n"}, {"pkg/calc.py": "MODIFY"}) is None

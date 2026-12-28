@@ -305,7 +305,10 @@ def _parse_imports(raw: bytes, path: str, base_roots: frozenset[str] = frozenset
     tree = ast.parse(raw, filename=path)
     names: set[str] = set()
     if _is_test_file(path):
-        names.update(recognised_test_imports(tree, base_roots))
+        try:
+            names.update(recognised_test_imports(tree, base_roots))
+        except (MemoryError, RecursionError):  # what else it reads is unknown: fail closed
+            names.add("*")
     called = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
