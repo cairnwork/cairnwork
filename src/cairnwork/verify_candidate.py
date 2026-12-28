@@ -21,7 +21,6 @@ from __future__ import annotations
 import fcntl
 import os
 import secrets
-import shutil
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
@@ -67,7 +66,7 @@ from cairnwork.verify_cleanup import (
 )
 from cairnwork.verify_context import VerifyContext, verifier_interpreter
 
-from cairnwork.verify_parts import binding_of as _binding, remove_clone  # isort: skip
+from cairnwork.verify_parts import binding_of as _binding, remove_clone, remove_tree  # isort: skip
 from cairnwork.workspace import (
     Attempt,
     CandidateRejected,
@@ -207,12 +206,12 @@ def _scratch(intake: Intake, source: Path, repo: Path, task: TaskSpec, candidate
             run_git(path, "remote", "remove", "origin")  # source has none: neither do we
         run_git(path, "fetch", "--quiet", "--no-tags", str(repo), task.base_commit, candidate)
     except GitCommandError as exc:
-        shutil.rmtree(path, ignore_errors=True)
+        remove_tree(path)
         raise WorkspaceError(f"cannot prepare a scratch clone: {shown(exc)}") from exc
     try:
         yield path
     finally:
-        shutil.rmtree(path, ignore_errors=True)
+        remove_tree(path)
 
 
 def _check_parent(repo: Path, base: str, candidate: str) -> None:
@@ -381,7 +380,7 @@ def cleanup(intake: Intake) -> dict[str, Any]:
             look = cleanup_sweep.look_for(sweep_marked, intake, marker.name, read_start_mark(fd))
             swept = confirm_gone(look(), look)
             unremoved = clear_run_dirs(intake.run_root, marker.name, swept.gone)
-            shutil.rmtree(work := intake.state / "verify-scratch" / marker.name, ignore_errors=True)
+            remove_tree(work := intake.state / "verify-scratch" / marker.name)
             left = leftovers(intake.run_root, marker.name, unremoved)
             left += clear_account(intake, marker.name, swept.gone)
             if left:  # a clone or index that would not go is named, not dropped

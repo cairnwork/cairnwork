@@ -1,8 +1,11 @@
-"""Two helpers of a verify run: the receipt binding with deferred tests (#229), and the removal
-of the run's scratch clone."""
+"""Small helpers of a verify run: the receipt binding with deferred tests (#229), and the removal
+of the run's scratch clones."""
 
 from __future__ import annotations
 
+import shutil
+from contextlib import suppress
+from pathlib import Path
 from typing import Any
 
 from cairnwork.deferred_tests import OVERLAY_RULE
@@ -21,6 +24,13 @@ def binding_of(task, head: str, test_files: tuple[str, ...], judged: str, plan) 
         "test_commit": task.test_commit, "test_paths": sorted(test_files), "executed_tree": tree,
         "verifiers": [[verifier_id, list(argv)] for verifier_id, argv in task.verifiers],
     }  # fmt: skip
+
+
+def remove_tree(path: Path) -> None:
+    """Remove what can be removed; the caller looks for itself what is left. A tree too deep for a
+    Python that walks by recursion stays: it must not end the run or the clean-up of the others."""
+    with suppress(RecursionError):
+        shutil.rmtree(path, ignore_errors=True)
 
 
 def remove_clone(remover, run_root, result) -> None:
