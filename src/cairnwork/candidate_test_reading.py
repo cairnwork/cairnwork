@@ -13,6 +13,7 @@ import re
 import unicodedata
 import warnings
 from collections.abc import Callable, Iterable, Iterator, Mapping
+from itertools import islice
 
 UNREADABLE = (SyntaxError, ValueError, UnicodeError, MemoryError, RecursionError)
 
@@ -27,14 +28,27 @@ _FROM = re.compile(
     re.MULTILINE,
 )
 _DOTTED = re.compile(rf"""["'](?!\d)({_WORD}+(?:\.{_WORD}+)+) *["']""")
-_ROUTE = re.compile(  # what can import a name that is written in any other way
-    r"import_module|importlib|importorskip|__import__|loadTestsFrom|\b(?:imp|pydoc|pkgutil|runpy|"
-    r"resolve|code|codeop|exec|execfile|eval|compile|run_module|run_path|load_module|exec_module|"
-    r"main|modules|timeit|cProfile|profile|pdb|zipimport|pickle)\b"
+# What can import a name that is written in any other way: parts of a word, whole words, and
+# modules that count only when the file imports them (as plain words they are too common).
+ROUTE_PARTS = ("import_module", "importlib", "importorskip", "__import__", "loadTestsFrom")
+ROUTE_WORDS = (
+    "imp pydoc pkgutil runpy resolve code codeop exec execfile eval compile run_module run_path "
+    "load_module exec_module main modules dictConfig timeit cProfile profile pdb zipimport "
+    "pickle _pickle"
+).split()
+ROUTE_MODULES = frozenset(
+    "bdb trace doctest shelve marshal pkg_resources dill cloudpickle joblib".split()
 )
-_CODING = re.compile(rb"(?:[^\n]*\n)?[ \t\f]*#[^\n]*?coding[:=][ \t]*([-\w.]+)")
+_ROUTE = re.compile(rf"{'|'.join(ROUTE_PARTS)}|\b(?:{'|'.join(ROUTE_WORDS)})\b")
+_CODING = re.compile(rb"[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)")
+_LATIN_1 = re.compile(r"(?:latin|iso-8859|iso-latin)-1(?:-.*)?")  # as Python's tokenizer reads it
 _LONGEST = 1024  # characters: no file has a longer name, and normalising takes quadratic time
 _OPTION = re.compile(rf"""["']-[pm]({_WORD}+)""")  # pytest.main(["-pname"])
+_ESCAPE = re.compile(r"\\(?:x[0-9a-fA-F]{2}|[0-7]{1,3}|[abfnrtv])")
+# b"\x80\x02Nchelper\nattr\n.": the name ends its line, after the letter c, i or V and what stands
+# before that (opcodes, a string). Each of the first four such letters counts as the opcode.
+_LINE_END = re.compile(rf"((?:{_WORD}|\.)++)([\0\n]?)")
+_OPCODE = re.compile("[ciV]")
 _NAME = re.compile(_WORD + "+")
 
 
@@ -74,11 +88,16 @@ def _names_in_text(raw: bytes) -> set[str]:
     runs is not seen."""
     text = "\n".join(_texts(raw))
     words = _words(text)
-    if any(map(_ROUTE.search, words)):
-        return words | _words("\n".join(_OPTION.findall(text)))
-    found = [*_IMPORT.findall(text), *_DOTTED.findall(text)]
-    found += [part for pair in _FROM.findall(text) for part in pair]
-    return _words("\n".join(found)) - {"as", "import"}
+    found = [*_IMPORT.findall(text), *(part for pair in _FROM.findall(text) for part in pair)]
+    imported = _words("\n".join(found))
+    named = (imported | _words("\n".join(_DOTTED.findall(text)))) - {"as", "import"}
+    if imported & ROUTE_MODULES or any(map(_ROUTE.search, words)):
+        plain = _ESCAPE.sub("\0", text)
+        ends = {m[1] for m in _LINE_END.finditer(plain) if m[2] and len(m[1]) <= _LONGEST}
+        pickled = (e[m.end() :] for e in ends for m in islice(_OPCODE.finditer(e), 4))
+        glued = [*_OPTION.findall(text), *pickled, plain]
+        return named | words | _words("\n".join(glued))
+    return named
 
 
 def _words(text: str) -> set[str]:
@@ -90,9 +109,10 @@ def _words(text: str) -> set[str]:
 def _texts(raw: bytes) -> Iterator[str]:
     """``raw`` as UTF-8 and in the encoding it declares, each with and without joined lines: a
     backslash at the end of a comment joins nothing, and what is a comment is not known here."""
-    coding = _CODING.match(re.sub(rb"\r\n?", b"\n", raw[:4096]))
-    declared = coding[1].decode("ascii", "replace") if coding else "utf-8"
-    for encoding in dict.fromkeys(("utf-8", declared)):
+    lines = re.split(rb"\r\n?|\n", raw, maxsplit=2)[:2]
+    declared = [m[1].decode("ascii", "replace") for m in map(_CODING.match, lines) if m]
+    latin_1 = [_LATIN_1.fullmatch(name.lower().replace("_", "-")) for name in declared]
+    for encoding in dict.fromkeys(("utf-8", *declared, *["latin-1"][: any(latin_1)])):
         try:
             text = raw.decode(encoding, "replace")
         except (LookupError, *UNREADABLE):  # not an encoding of text
