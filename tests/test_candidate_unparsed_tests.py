@@ -6,7 +6,12 @@ import time
 import pytest
 from test_candidate_same_bytes import BASE, CAND, _found
 
-from cairnwork.candidate_test_reading import _names_in_text
+from cairnwork.candidate_test_reading import (
+    ROUTE_MODULES,
+    ROUTE_PARTS,
+    ROUTE_WORDS,
+    _names_in_text,
+)
 
 BAD = "\n\ndef broken(:\n    pass\n"  # stands in for a syntax of another Python version
 NAMED = {
@@ -46,6 +51,7 @@ NAMED = {
     "space-before-the-quote": "patch('helper.FLAG ')\n",
     "full-width-route": "\uff45xec('import helper')\n",
     "encoding-after-a-carriage-return": "#\r# coding: utf-7\rimport +AGg-elper\r",
+    "pickle-opcode": "pickle.loads(b'chelper\\nFLAG\\n.')\n",
     "form-feed": "from\fhelper\fimport FLAG\n",
     "comment-ends-in-a-backslash": "# see below \\\nimport helper\n",
     "byte-order-mark": "\ufeffimport helper\n",
@@ -58,6 +64,7 @@ NOT_NAMED = {
     "a-plain-string": "x = 'helper'\n",
     "another-name": "import helpers\nfrom helper2 import x\n",
     "nothing": "",
+    "a-module-word-that-is-not-imported": "trace = bdb = 1\nhelper = 2\n",
     "lazy-is-a-name": "lazy = 1\nhelper = 2\n",
     "lazy-another-name": "lazy import helpers\n",
 }
@@ -148,3 +155,44 @@ def test_bytes_that_are_no_utf8_are_read_too():
 
 def test_the_base_of_these_tests_is_accepted_without_the_test_file(tmp_path):
     assert "helper.py" in BASE and _found(tmp_path, {}, CAND) is None
+
+
+@pytest.mark.parametrize("route", [*ROUTE_PARTS, *ROUTE_WORDS])
+def test_a_route_makes_every_word_count(route):
+    assert "helper" in _names_in_text(f"{route}\nx = 'helper'\n".encode())
+    assert "helper" not in _names_in_text(f"q{route[1:]}\nx = 'helper'\n".encode())
+
+
+@pytest.mark.parametrize("module", sorted(ROUTE_MODULES))
+def test_a_route_module_counts_when_it_is_imported(module):
+    for line in (f"import {module}", f"import os, {module} as m", f"from {module} import f"):
+        assert "helper" in _names_in_text(f"{line}\nx = 'helper'\n".encode())
+    assert "helper" not in _names_in_text(f"{module}\nx = 'helper'\n".encode())
+
+
+def test_the_list_of_routes_is_not_cut_by_accident():
+    assert (len(ROUTE_PARTS), len(ROUTE_WORDS), len(ROUTE_MODULES)) == (5, 23, 9)
+
+
+@pytest.mark.parametrize("coding", ["latin-1-unix", "Latin_1-dos", "iso-8859-1-mac", "iso-latin-1"])
+def test_a_latin_1_spelling_that_only_python_knows(coding):
+    assert "caf\u00e9" in _names_in_text(
+        f"# coding: {coding}\nimport caf\u00e9\n".encode("latin-1")
+    )
+
+
+@pytest.mark.parametrize("first", [b"", b"#!/usr/bin/python\n"])
+def test_an_encoding_far_into_its_line_is_read(first):
+    line = b"#" + b"x" * 5000 + b" coding: utf-7\n"
+    assert "helper" in _names_in_text(first + line + b"import +AGg-elper\n")
+
+
+def test_both_lines_that_can_declare_an_encoding_are_used():
+    for pair in (("utf-7", "latin-1"), ("latin-1", "utf-7")):
+        head = "".join(f"# coding: {name}\n" for name in pair)
+        assert "helper" in _names_in_text(f"{head}import +AGg-elper\n".encode())
+
+
+def test_a_route_module_takes_no_name_away():
+    text = "from caf\u00c3\u00a9import trace\n"  # no space: read as one word, and as a name
+    assert {"caf\u00c3\u00a9", "trace"} <= _names_in_text(text.encode())
