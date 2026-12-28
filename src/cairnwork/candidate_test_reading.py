@@ -40,7 +40,7 @@ ROUTE_MODULES = frozenset(
     "bdb trace doctest shelve marshal pkg_resources dill cloudpickle joblib".split()
 )
 _ROUTE = re.compile(rf"{'|'.join(ROUTE_PARTS)}|\b(?:{'|'.join(ROUTE_WORDS)})\b")
-_CODING = re.compile(rb"[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)", re.DOTALL)
+_CODING = re.compile(rb"[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)")
 _LATIN_1 = re.compile(r"(?:latin|iso-8859|iso-latin)-1(?:-.*)?")  # as Python's tokenizer reads it
 _LONGEST = 1024  # characters: no file has a longer name, and normalising takes quadratic time
 _OPTION = re.compile(rf"""["']-[pm]({_WORD}+)""")  # pytest.main(["-pname"])

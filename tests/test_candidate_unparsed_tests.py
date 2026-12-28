@@ -138,17 +138,17 @@ HOSTILE = (
 HEADS = ("", "#", "from a import (", "from ", "import a", "'", "import_module(")
 
 
+def _cost(head, piece, tail, count):
+    raw, start = (head + piece * count + tail).encode(), time.process_time()
+    _names_in_text(raw)
+    return time.process_time() - start
+
+
 @pytest.mark.parametrize("piece", HOSTILE)
 @pytest.mark.parametrize("head", HEADS)
 def test_a_text_made_to_be_slow_is_read_in_linear_time(head, piece):
     """CPU time of 4 times the text, at most about 4 times as long: 16 when a match starts over."""
-
-    def cost(count):
-        raw, start = (head + piece * count).encode(), time.process_time()
-        _names_in_text(raw)
-        return time.process_time() - start
-
-    assert cost(80_000) < max(1.0, 9 * cost(20_000))
+    assert _cost(head, piece, "", 80_000) < max(1.0, 9 * _cost(head, piece, "", 20_000))
 
 
 def test_bytes_that_are_no_utf8_are_read_too():
@@ -159,21 +159,30 @@ def test_the_base_of_these_tests_is_accepted_without_the_test_file(tmp_path):
     assert "helper.py" in BASE and _found(tmp_path, {}, CAND) is None
 
 
-@pytest.mark.parametrize("route", [*ROUTE_PARTS, *ROUTE_WORDS])
+# Written out here: a word that is lost or changed in the module must turn a test red.
+ROUTES = (
+    "import_module importlib importorskip __import__ loadTestsFrom imp pydoc pkgutil runpy "
+    "resolve code codeop exec execfile eval compile run_module run_path load_module "
+    "exec_module main modules dictConfig timeit cProfile profile pdb zipimport pickle _pickle"
+).split()
+MODULES = ("bdb cloudpickle dill doctest joblib marshal pkg_resources shelve trace").split()
+
+
+@pytest.mark.parametrize("route", ROUTES)
 def test_a_route_makes_every_word_count(route):
     assert "helper" in _names_in_text(f"{route}\nx = 'helper'\n".encode())
     assert "helper" not in _names_in_text(f"q{route[1:]}\nx = 'helper'\n".encode())
 
 
-@pytest.mark.parametrize("module", sorted(ROUTE_MODULES))
+@pytest.mark.parametrize("module", MODULES)
 def test_a_route_module_counts_when_it_is_imported(module):
     for line in (f"import {module}", f"import os, {module} as m", f"from {module} import f"):
         assert "helper" in _names_in_text(f"{line}\nx = 'helper'\n".encode())
     assert "helper" not in _names_in_text(f"{module}\nx = 'helper'\n".encode())
 
 
-def test_the_list_of_routes_is_not_cut_by_accident():
-    assert (len(ROUTE_PARTS), len(ROUTE_WORDS), len(ROUTE_MODULES)) == (5, 25, 9)
+def test_every_route_has_a_case():
+    assert {*ROUTE_PARTS, *ROUTE_WORDS} == set(ROUTES) and set(MODULES) == ROUTE_MODULES
 
 
 @pytest.mark.parametrize("coding", ["latin-1-unix", "Latin_1-dos", "iso-8859-1-mac", "iso-latin-1"])
@@ -216,19 +225,50 @@ def test_a_name_in_a_pickle_is_read_in_every_protocol(protocol):
         assert "collections" in _names_in_text(f"pickle.loads({data!r})\n".encode()), data
 
 
-@pytest.mark.parametrize(
-    "stream",
-    [
-        r"(chelper\nf\n",
-        r"cos\nsep\n0chelper\nf\n",
-        r"\x63helper\nf\n",
-        r"(ihelper\nf\n",
-        r"Vhelper\nVf\n\x93",
-        r"N\012cp.helper\nf\n",
-    ],
+PICKLES = (
+    r"(chelper\nf\n",
+    r"cos\nsep\n0chelper\nf\n",
+    r"\x63helper\nf\n",
+    r"(ihelper\nf\n",
+    r"Vhelper\nVf\n\x93",
+    r"N\012chelper.sub\nf\n",
+    r"(lp0\nNachelper\nf\np1\na.",
+    r"(Nchelper\nf\np0\ntp1\n.",
+    r"\x80\x02Nchelper\nf\nq\x00\x86q\x01.",
+    r"(lp0\nI01\nachelper\nf\np1\na.",
+    r"(lp0\n(tachelper\nf\np1\na.",
+    r"K\x01schelper\nK\n",
+    r"cos\ngetcwd\n(tRchelper\nf\n.",
+    r"(lchelper\nf\n.",
+    r"(dchelper\nf\n.",
+    r"\143helper\nf\n.",
+    r"KiKVqcchelper\nf\n.",  # three letters of arguments that could be the opcode
+    *(rf"\x80\x04\x8c\{short}helper\x8c\x01f\x93." for short in "abfnrtv"),  # as a length
 )
-def test_a_name_behind_any_opcode_of_a_pickle_is_read(stream):
+
+
+@pytest.mark.parametrize("stream", PICKLES)
+def test_a_name_behind_other_opcodes_of_a_pickle_is_read(stream):
     assert "helper" in _names_in_text(f"pickle.loads(b'{stream}')\n".encode())
+
+
+def test_a_pickle_on_real_lines_is_read():
+    assert "helper" in _names_in_text(b"pickle.loads(b'''chelper\nf\n.''')\n")
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["trace = 1", "# import trace", "x = 'import trace'", "import tracemalloc", "import dis"],
+)
+def test_what_is_no_import_of_a_route_module(line):
+    assert "helper" not in _names_in_text(f"{line}\ny = helper\n".encode())
+
+
+@pytest.mark.parametrize("piece", ["c.", "i.", "V.", "0c.", "2c.", "c.a.", "\u00e9.c.", ".c", "c"])
+@pytest.mark.parametrize("head", ["exec(", "import trace\nx=", "pickle.loads(b'"])
+def test_a_text_made_like_a_pickle_is_read_in_linear_time(head, piece):
+    """The space matters: a run that ends in a line end matches at once."""
+    assert _cost(head, piece, " \n", 80_000) < max(1.0, 9 * _cost(head, piece, " \n", 20_000))
 
 
 def test_a_quoted_route_module_is_not_an_import():
