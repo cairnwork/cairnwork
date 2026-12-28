@@ -223,8 +223,9 @@ def _error(exc: Exception) -> str:
 
 def _clear(roots, account, other, attempt_id: str, gone: bool) -> tuple[list[str], list[str]]:
     """Clear the attempt's run directories: (names still there, names still holding files).
-    A FAILED task whose processes are not shown ``gone`` keeps its directory trees, without
-    files: the takeover's sweep ties a hidden process to the attempt by it, and removes it after.
+    A FAILED task whose processes are not shown ``gone`` keeps its own directories, without
+    files (what the account made goes): the takeover's sweep ties a hidden process to the
+    attempt by them, and removes them after.
     A COMPLETED task is never swept again. ``other``: only looked at, never touched."""
     left: list[str] = []
     unremoved: list[str] = []

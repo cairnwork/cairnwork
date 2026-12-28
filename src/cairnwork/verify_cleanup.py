@@ -204,17 +204,73 @@ def _remove_account_in(
         return
     works, privates, clones = _run_dirs(root, attempt_id)
     for target in works + privates + clones:
-        # first the account, whatever ``gone`` says: emptying shuts the owner's directories to it
+        # first the account, whatever ``gone`` says: emptying shuts the owner's directories to it,
+        # so what it could not delete yet, or made since, must not be there when they stay shut
         with suppress(VerifierAccountError, OSError):  # the re-scan reports what is still there
             account.remove(target)
-        if not gone and _emptied(root, target):
+        if not gone and _shut(root, target):
             continue
         # the verifier checkout and its work dir are the OWNER's (verifiers.py makes them), so
         # the account's rm cannot remove them: the owner finishes what the account could not
         with suppress(OSError):  # the other directories still go
             _remove_inside(root, target)
-        if not gone and not _emptied(root, target):
+        if not gone and _may_hold(target):  # only a look: what is left stays open to the account
             held.append(str(target.relative_to(root)))
+
+
+def _shut(root: Path, top: Path) -> bool:
+    """Empty and close ``top`` if nothing the account made is in it, before and after; otherwise
+    its directories keep their modes, so that a later ``account.remove`` can still get in."""
+    if not _all_ours(top):
+        return False
+    modes = _own_modes(top)
+    if _emptied(root, top) and _all_ours(top):
+        return True
+    for path, mode in modes.items():
+        with suppress(OSError):
+            fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                os.fchmod(fd, mode)  # fails for a directory that is not the owner's
+            finally:
+                os.close(fd)
+    return False
+
+
+def _owner(path: Path) -> int:
+    return os.lstat(path).st_uid
+
+
+def _all_ours(top: Path) -> bool:
+    """Whether everything at and below ``top`` is the owner's; False when it cannot be seen."""
+    unseen: list[OSError] = []
+    try:
+        if not _exists(top):
+            return True
+        paths = [top] + [
+            Path(here, name)
+            for here, dirnames, files in os.walk(top, onerror=unseen.append)
+            for name in dirnames + files
+        ]
+        return all(_owner(path) == os.getuid() for path in paths) and not unseen
+    except OSError:
+        return False
+
+
+def _own_modes(top: Path) -> dict[Path, int]:
+    """The modes of ``top`` and the directories below it (``_all_ours``), outermost first."""
+    found: dict[Path, int] = {}
+    if _is_dir(top) and not _is_link(top):
+        for here, _, _ in os.walk(top):
+            with suppress(OSError):
+                found[Path(here)] = stat.S_IMODE(os.lstat(here).st_mode)
+    return found
+
+
+def _may_hold(top: Path) -> bool:
+    try:
+        return _holds_files(top)
+    except OSError:
+        return True
 
 
 def strip_run_dirs(root: Path, attempt_id: str) -> list[str]:
