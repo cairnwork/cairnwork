@@ -93,6 +93,8 @@ def _tree_imports(repo, commits, trees, base_roots, changed):
         if _is_source(path)
     ]
     first_path = {oid: path for _, path, oid in reversed(sources)}
+    # the same bytes at two paths: read as a test file if either is one (reads more names)
+    read_as = first_path | {oid: path for _, path, oid in sources if _is_test_file(path)}
     parsed: dict[str, set[str] | None] = {}
     parsed_top: dict[str, set[str]] = {}
     source_bytes: dict[str, bytes] = {}
@@ -104,7 +106,7 @@ def _tree_imports(repo, commits, trees, base_roots, changed):
             try:
                 with warnings.catch_warnings():
                     warnings.simplefilter("ignore")
-                    parsed[oid] = _parse_imports(raw_blob, first_path[oid], base_roots)
+                    parsed[oid] = _parse_imports(raw_blob, read_as[oid], base_roots)
                     parsed_top[oid] = _parse_top_level_imports(raw_blob, first_path[oid])
             except (SyntaxError, ValueError, UnicodeError, MemoryError, RecursionError):
                 parsed[oid] = None
