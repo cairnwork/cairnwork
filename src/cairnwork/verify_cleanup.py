@@ -20,6 +20,9 @@ from cairnwork.run_tags import RUN_TAGS as _RUN_TAGS
 from cairnwork.verifier_account import VerifierAccount, VerifierAccountError
 from cairnwork.workspace import ATTEMPT_ID, _make_tree_writable
 
+# what a walk that could not see everything raises; Python 3.11 walks a tree by recursion
+_UNSEEN = (OSError, RecursionError)
+
 
 def path_absent(path: Path) -> bool:
     """True only when lstat says nothing is there (no such file, or a parent that is not a
@@ -106,12 +109,8 @@ def clear_account(intake: Any, attempt_id: str, gone: bool = True) -> list[str]:
         if not _is_dir(account.run_root):
             return ["verifier-account-root-unreadable"]
         return leftovers(account.run_root, attempt_id, held)
-    except (
-        IntakeRefused,
-        VerifierAccountError,
-        OSError,
-        ValueError,
-    ):  # an untrusted or unreadable account root: kept, retried later
+    # an untrusted or unreadable account root: kept, retried later
+    except (IntakeRefused, VerifierAccountError, OSError, ValueError):
         return ["verifier-account-root-unreadable"]
 
 
@@ -212,7 +211,7 @@ def _remove_account_in(
             continue
         # the verifier checkout and its work dir are the OWNER's (verifiers.py makes them), so
         # the account's rm cannot remove them: the owner finishes what the account could not
-        with suppress(OSError):  # the other directories still go
+        with suppress(*_UNSEEN):  # the other directories still go
             (_remove_inside if gone else _drop_files)(root, target)
         if not gone and _may_hold(target):  # only a look: what is left stays open to the account
             held.append(str(target.relative_to(root)))
@@ -263,7 +262,7 @@ def _all_ours(top: Path) -> bool:
             for name in dirnames + files
         ]
         return all(_owner(path) == os.getuid() for path in paths) and not unseen
-    except OSError:
+    except _UNSEEN:
         return False
 
 
@@ -280,7 +279,7 @@ def _own_modes(top: Path) -> dict[Path, int]:
 def _may_hold(top: Path) -> bool:
     try:
         return _holds_files(top)
-    except OSError:
+    except _UNSEEN:
         return True
 
 
@@ -300,7 +299,7 @@ def strip_run_dirs(root: Path, attempt_id: str) -> list[str]:
             try:
                 _strip_inside(root, top)
                 left = _holds_files(top)
-            except OSError:
+            except _UNSEEN:
                 left = True
             if left:
                 held.append(str(top.relative_to(root)))
@@ -313,7 +312,7 @@ def _emptied(root: Path, top: Path) -> bool:
     try:
         _strip_inside(root, top)
         return not _holds_files(top)
-    except OSError:
+    except _UNSEEN:
         return False
 
 
@@ -325,7 +324,7 @@ def _strip_inside(root: Path, top: Path) -> None:
         return
     if Path(os.path.realpath(root)) not in Path(os.path.realpath(top)).parents or not _is_dir(top):
         return
-    with suppress(OSError):  # what stays unwritable is found by _holds_files
+    with suppress(*_UNSEEN):  # what stays unwritable is found by _holds_files
         _make_tree_writable(top)
     fd = os.open(top, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
