@@ -15,11 +15,17 @@ from collections.abc import Callable, Iterable, Mapping
 
 UNREADABLE = (SyntaxError, ValueError, UnicodeError, MemoryError, RecursionError)
 
-_IMPORT = re.compile(r"^[ \t]*import[ \t]+([^\n#;]+)", re.MULTILINE)
-_FROM = re.compile(r"^[ \t]*from[ \t]+([\w.]+)[ \t]+import[ \t]*(\([^)]*\)|[^\n#;]*)", re.MULTILINE)
+# A statement starts a line or follows ";" or ":". No pattern may retry a long text from many
+# places: an open bracket therefore reads on to the end of the file instead of failing there.
+_START = r"(?:^|[;:])[ \t\f]*"
+_IMPORT = re.compile(_START + r"import[ \t]+([^\n#;]+)", re.MULTILINE)
+_FROM = re.compile(
+    _START + r"from(?=[ \t.])([\w. \t]*?)\bimport\b[ \t]*(\((?:[^)#]|#[^\n]*)*|[^\n#;]*)",
+    re.MULTILINE,
+)
 _DOTTED = re.compile(r"""["']([^\W\d]\w*(?:\.[^\W\d]\w*)+)["']""")
 _CALLED = re.compile(
-    r"""(?:import_module|__import__|importorskip)\([ \t\n]*["']\.*(\w[\w.]*)["']"""
+    r"(?:import_module|__import__|importorskip)\s*\(\s*(?:\w+\s*=\s*)?\w?[\"']\.*(\w[\w.]*)"
 )
 _NAME = re.compile(r"[^\W\d]\w*")
 
@@ -57,7 +63,7 @@ def _names_in_text(raw: bytes) -> set[str]:
     """The names in import lines and in quoted dotted names (``patch("pkg.mod.X")``). Not every
     word: that refused 42 of 1,535 honest changes in one project's history, this 1. A name the
     file puts together as it runs is not seen."""
-    text = raw.decode("utf-8", "replace")
+    text = re.sub(r"\r\n?", "\n", raw.decode("utf-8", "replace")).replace("\\\n", " ")
     found = [part for pattern in (_IMPORT, _DOTTED, _CALLED) for part in pattern.findall(text)]
     found += [part for pair in _FROM.findall(text) for part in pair]
     return {name for part in found for name in _NAME.findall(part)} - {"as", "import"}

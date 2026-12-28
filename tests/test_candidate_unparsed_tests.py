@@ -1,6 +1,8 @@
 """A test file this Python cannot parse, but the verifier's Python may: its names are read as
 text."""
 
+import time
+
 import pytest
 from test_candidate_same_bytes import BASE, CAND, _found
 
@@ -19,6 +21,17 @@ NAMED = {
     "import-module-dot": "importlib.import_module(\n    '.helper', 'pkg')\n",
     "importorskip": "pytest.importorskip('helper')\n",
     "other-case": "import Helper\n",
+    "after-a-semicolon": "x = 1; import helper\n",
+    "after-a-colon": "try: from pkg import helper\n",
+    "over-a-backslash": "from pkg import \\\n    helper\n",
+    "over-a-backslash-crlf": "import os, \\\r\n    helper\r\n",
+    "carriage-returns": "import os\rimport helper\r",
+    "bracket-in-a-comment": "from pkg import (\n    calc,  # (old)\n    helper,\n)\n",
+    "bracket-not-closed": "from pkg import (\n    calc,\n    helper,\n",
+    "no-space": "from.helper import FLAG\n",
+    "space-in-the-dots": "from . helper import FLAG\n",
+    "by-keyword": "import_module(name='helper')\n",
+    "raw-string": "__import__ (r'helper')\n",
 }
 NOT_NAMED = {
     "a-word": "helper = 1\nassert helper\n",
@@ -53,6 +66,25 @@ def test_its_names_can_refuse_an_edit_too(tmp_path, text, found):
     base = {"calc.py": "A = 1\n", "tests/test_m.py": text + BAD}
     edit, kinds = {"pkg/calc.py": "A = 2\n"}, {"pkg/calc.py": "MODIFY"}
     assert _found(tmp_path, base, edit, kinds) == found
+
+
+HOSTILE = (
+    "from a import (\n", "from a ", "import ", ";import a", "import_module(", "import_module('.",
+    "'a.", "'a", "a.", " ", "\n ", ":from a", "import_module(a ", "#(", "\\\n",
+)  # fmt: skip
+
+
+@pytest.mark.parametrize("piece", HOSTILE)
+@pytest.mark.parametrize("head", ["", "from a import (", "from ", "'", "import_module("])
+def test_a_text_made_to_be_slow_is_read_in_linear_time(head, piece):
+    """CPU time of 4 times the text, at most about 4 times as long: 16 when a match starts over."""
+
+    def cost(count):
+        raw, start = (head + piece * count).encode(), time.process_time()
+        _names_in_text(raw)
+        return time.process_time() - start
+
+    assert cost(80_000) < max(1.0, 9 * cost(20_000))
 
 
 def test_bytes_that_are_no_utf8_are_read_too():
