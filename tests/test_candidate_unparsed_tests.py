@@ -1,6 +1,8 @@
 """A test file this Python cannot parse, but the verifier's Python may: its names are read as
 text."""
 
+import collections
+import pickle
 import time
 
 import pytest
@@ -171,7 +173,7 @@ def test_a_route_module_counts_when_it_is_imported(module):
 
 
 def test_the_list_of_routes_is_not_cut_by_accident():
-    assert (len(ROUTE_PARTS), len(ROUTE_WORDS), len(ROUTE_MODULES)) == (5, 23, 9)
+    assert (len(ROUTE_PARTS), len(ROUTE_WORDS), len(ROUTE_MODULES)) == (5, 25, 9)
 
 
 @pytest.mark.parametrize("coding", ["latin-1-unix", "Latin_1-dos", "iso-8859-1-mac", "iso-latin-1"])
@@ -196,3 +198,28 @@ def test_both_lines_that_can_declare_an_encoding_are_used():
 def test_a_route_module_takes_no_name_away():
     text = "from caf\u00c3\u00a9import trace\n"  # no space: read as one word, and as a name
     assert {"caf\u00c3\u00a9", "trace"} <= _names_in_text(text.encode())
+
+
+@pytest.mark.parametrize("protocol", range(6))
+def test_a_name_in_a_pickle_is_read_in_every_protocol(protocol):
+    data = pickle.dumps(collections.OrderedDict, protocol)
+    assert "collections" in _names_in_text(f"pickle.loads({data!r})\n".encode())
+
+
+@pytest.mark.parametrize(
+    "stream",
+    [
+        r"(chelper\nf\n",
+        r"cos\nsep\n0chelper\nf\n",
+        r"\x63helper\nf\n",
+        r"(ihelper\nf\n",
+        r"Vhelper\nVf\n\x93",
+        r"N\012cp.helper\nf\n",
+    ],
+)
+def test_a_name_behind_any_opcode_of_a_pickle_is_read(stream):
+    assert "helper" in _names_in_text(f"pickle.loads(b'{stream}')\n".encode())
+
+
+def test_a_quoted_route_module_is_not_an_import():
+    assert "helper" not in _names_in_text(b"x = 'opentelemetry.trace'\ny = helper\n")

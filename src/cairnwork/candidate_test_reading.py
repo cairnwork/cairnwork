@@ -32,7 +32,8 @@ _DOTTED = re.compile(rf"""["'](?!\d)({_WORD}+(?:\.{_WORD}+)+) *["']""")
 ROUTE_PARTS = ("import_module", "importlib", "importorskip", "__import__", "loadTestsFrom")
 ROUTE_WORDS = (
     "imp pydoc pkgutil runpy resolve code codeop exec execfile eval compile run_module run_path "
-    "load_module exec_module main modules timeit cProfile profile pdb zipimport pickle"
+    "load_module exec_module main modules dictConfig timeit cProfile profile pdb zipimport "
+    "pickle _pickle"
 ).split()
 ROUTE_MODULES = frozenset(
     "bdb trace doctest shelve marshal pkg_resources dill cloudpickle joblib".split()
@@ -41,8 +42,9 @@ _ROUTE = re.compile(rf"{'|'.join(ROUTE_PARTS)}|\b(?:{'|'.join(ROUTE_WORDS)})\b")
 _CODING = re.compile(rb"[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)", re.DOTALL)
 _LATIN_1 = re.compile(r"(?:latin|iso-8859|iso-latin)-1(?:-.*)?")  # as Python's tokenizer reads it
 _LONGEST = 1024  # characters: no file has a longer name, and normalising takes quadratic time
-# A name with letters in front of it: pytest.main(["-pname"]), pickle.loads(b"cname\\nattr\\n.")
-_OPTION = re.compile(rf"""["'](?:-[pm]|c)({_WORD}+)""")
+_OPTION = re.compile(rf"""["']-[pm]({_WORD}+)""")  # pytest.main(["-pname"])
+_ESCAPE = re.compile(r"\\(?:x[0-9a-fA-F]{2}|[0-7]{1,3}|[abfnrtv])")
+_PICKLED = re.compile(rf"\b[02]?[ciV]((?:{_WORD}|\.)+)[\0\n]")  # b"\x80\x02chelper\nattr\n."
 _NAME = re.compile(_WORD + "+")
 
 
@@ -82,11 +84,13 @@ def _names_in_text(raw: bytes) -> set[str]:
     runs is not seen."""
     text = "\n".join(_texts(raw))
     words = _words(text)
-    found = [*_IMPORT.findall(text), *_DOTTED.findall(text)]
-    found += [part for pair in _FROM.findall(text) for part in pair]
-    named = _words("\n".join(found)) - {"as", "import"}
-    if named & ROUTE_MODULES or any(map(_ROUTE.search, words)):
-        return named | words | _words("\n".join(_OPTION.findall(text)))
+    found = [*_IMPORT.findall(text), *(part for pair in _FROM.findall(text) for part in pair)]
+    imported = _words("\n".join(found))
+    named = (imported | _words("\n".join(_DOTTED.findall(text)))) - {"as", "import"}
+    if imported & ROUTE_MODULES or any(map(_ROUTE.search, words)):
+        plain = _ESCAPE.sub("\0", text)
+        glued = [*_OPTION.findall(text), *_PICKLED.findall(plain), plain]
+        return named | words | _words("\n".join(glued))
     return named
 
 
