@@ -136,6 +136,7 @@ def _clean_run(run: Any) -> bool:
         and not run.timed_out
         and not run.mutated
         and not run.survivors
+        and not run.forged
         and not run.log_too_big
         and not run.report_too_big
     )

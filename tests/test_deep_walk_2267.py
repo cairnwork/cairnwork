@@ -69,8 +69,11 @@ def test_what_a_linked_private_directory_points_at_stays(tmp_path):
     (other / "log").write_text("keep")
     link = tmp_path / "private"
     link.symlink_to(other)
-    discard_runs([types.SimpleNamespace(log_path=link / "log")])
+    after = tmp_path / "after"
+    after.mkdir()
+    discard_runs([types.SimpleNamespace(log_path=p / "log") for p in (link, after)])
     assert (other / "log").read_text() == "keep"
+    assert not after.exists()
 
 
 @pytest.fixture
