@@ -368,6 +368,7 @@ class Intake:
                 run_root=self.run_root,
                 leftovers_log=self.state / "cleanup-leftovers.jsonl",
                 left=left,
+                verifier=self.verifier_account,
             )
         except InvalidStatusTransition as exc:
             raise IntakeRefused("NOT_SUPERSEDABLE", str(exc)) from exc

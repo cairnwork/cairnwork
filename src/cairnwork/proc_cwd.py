@@ -191,7 +191,7 @@ def attempt_dirs(roots, attempt_id: str, unseen: list | None = None) -> tuple[Pa
     found: list[Path] = []
     for root in roots:
         try:
-            base = os.path.realpath(root)
+            base = os.path.realpath(root, strict=True)  # unresolved: nothing would match
             with os.scandir(base) as entries:
                 for entry in entries:
                     if entry.name != attempt_id and not name.fullmatch(entry.name):
