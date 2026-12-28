@@ -11,9 +11,9 @@ Rules (from Nexus-new's experience, see docs/LESSONS_FROM_NEXUS.md):
   To try again, supersede it and submit a new key (pipeline.py);
 - kill any worker the dead run left behind (found by its CAIRNWORK_ATTEMPT
   environment marker), look again until they are shown gone (``confined.confirm_gone``: a
-  delivered SIGKILL is not a death), and remove the attempt's clones (under the state's run
-  root only the emptied directories stay while a FAILED task's processes are not shown gone,
-  until the takeover). A worker that ran as a worker account (journaled at WORKER_STARTED) is
+  delivered SIGKILL is not a death), and remove the attempt's clones (only the
+  owner's emptied directories stay while a FAILED task's processes are not shown gone, until the
+  takeover). A worker that ran as a worker account (journaled at WORKER_STARTED) is
   shown gone only when that account is idle.
   When they are not shown gone (the process table cannot be read: SWEEP_UNAVAILABLE; or
   survivors, hidden environments, a busy account, a run root that cannot be listed) the
@@ -278,8 +278,8 @@ def _log_leftovers(path: Path, task_id: str, attempt_id: str, left: list[str]) -
 
 ROOT_UNSEEN = (
     "SWEEP_UNAVAILABLE: the run root cannot be listed (the state's or the verifier account's),"
-    " or when its directories were made cannot be read, so processes in the attempt's directories"
-    " were not looked for and may still run"
+    " or (recover, on macOS) when its directories were made cannot be read, so processes in the"
+    " attempt's directories were not looked for and may still run"
 )
 _UNKNOWN_ACCOUNT = (
     "SWEEP_UNAVAILABLE: the account the worker ran as is unknown (journaled before #244)"

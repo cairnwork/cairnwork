@@ -557,9 +557,11 @@ So that a later sweep still has them, `recover` (for a task it marks FAILED) and
 shown gone, emptied: files, links and `.git` are deleted, only the other directories stay. What
 could not be deleted is named (`FILES_NOT_REMOVED`, `files-not-removed`), also when `recover` cannot
 read the verdict and leaves the task in flight. In a run root that cannot be listed nothing is
-emptied: it is named `run-root-unsearchable` instead. Under the verifier account's run root a
-directory the owner cannot empty is removed whole: a process in it is then no longer found by its
-directory, but no hidden test stays. Directory names stay readable until the takeover or
+emptied: it is named `run-root-unsearchable` instead. Under the verifier account's run root the
+account first deletes what it made, directories included, and the owner's directories stay emptied:
+a process whose working directory was inside a directory the account made may no longer be found by
+it. The check before the next run as that account may remove a kept private run directory earlier.
+Directory names stay readable until the takeover or
 the next clean cleanup removes them; what the takeover cannot remove it names in `leftovers`.
 
 Testing rule: no live probe or mutant of `proc_cwd` on a real host (a mutant that dropped the

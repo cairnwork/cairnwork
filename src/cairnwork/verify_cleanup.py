@@ -185,9 +185,9 @@ def _remove_account_leftovers(
 ) -> list[str]:
     """Remove the attempt's run directories under the account's OWN run root (owned by the
     account, so only ``account.remove`` can delete them); verify logs stay as evidence. While the
-    processes are not shown ``gone`` a directory the owner can empty stays, empty, as under the
-    state's run root; one that still holds a file goes whole: no hidden test may stay. Returns the
-    names that hold a file all the same (while not ``gone``: a kept directory is expected then)."""
+    processes are not shown ``gone`` the owner's own directories stay, emptied, as under the
+    state's run root; what the account made goes, its directories too. Returns the names that hold
+    a file all the same (while not ``gone``: a kept directory is expected then)."""
     held: list[str] = []
     if not _run_attempt(attempt_id):  # the journal is a file: do not trust it for paths
         return held
@@ -204,10 +204,11 @@ def _remove_account_in(
         return
     works, privates, clones = _run_dirs(root, attempt_id)
     for target in works + privates + clones:
-        if not gone and _emptied(root, target):
-            continue
+        # first the account, whatever ``gone`` says: emptying shuts the owner's directories to it
         with suppress(VerifierAccountError, OSError):  # the re-scan reports what is still there
             account.remove(target)
+        if not gone and _emptied(root, target):
+            continue
         # the verifier checkout and its work dir are the OWNER's (verifiers.py makes them), so
         # the account's rm cannot remove them: the owner finishes what the account could not
         with suppress(OSError):  # the other directories still go

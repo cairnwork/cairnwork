@@ -18,7 +18,8 @@ readable tag, so the sweep also ties one to the attempt by a working directory i
 then, so its path is named, not listed. The attempt's other run directories still there (verifier
 checkouts, private run dirs: proc_cwd.attempt_dirs) are listed too: recovery keeps them, emptied
 of files, while the processes are not shown gone, and they are removed here once the takeover is
-done. Only a process that began after the attempt's DISPATCHED entry is touched. Without
+done; the same under the verifier account's run root (``verifier``). Only a process that began
+after the attempt's DISPATCHED entry is touched. Without
 ``run_root`` or that entry only marked ones are found.
 
 A refusal names what keeps the fence (``Sweep.kept_by``: pids with a fixed label each, never
