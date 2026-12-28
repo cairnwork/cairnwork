@@ -66,7 +66,7 @@ from cairnwork.verify_cleanup import (
 )
 from cairnwork.verify_context import VerifyContext, verifier_interpreter
 
-from cairnwork.verify_parts import binding_of as _binding, remove_clone, remove_tree  # isort: skip
+from cairnwork.verify_parts import binding_of as _binding, drop_marker, remove_clone, remove_tree  # isort: skip
 from cairnwork.workspace import (
     Attempt,
     CandidateRejected,
@@ -348,8 +348,9 @@ def _marked(intake: Intake, attempt_id: str) -> Iterator[None]:
             break
         os.close(fd)
     write_start_mark(fd)
+    work = intake.state / "verify-scratch" / attempt_id
     try:  # an interrupt keeps the marker: the next run's cleanup then sweeps this attempt
-        with unless_interrupted(partial(path.unlink, missing_ok=True)):
+        with unless_interrupted(partial(drop_marker, path, work)):
             yield
     finally:
         os.close(fd)

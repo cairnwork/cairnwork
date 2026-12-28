@@ -11,6 +11,7 @@ from typing import Any
 from cairnwork.deferred_tests import OVERLAY_RULE
 from cairnwork.gitcmd import run_git
 from cairnwork.notary_verify import binding_extras
+from cairnwork.verify_cleanup import path_absent
 from cairnwork.workspace import WorkspaceError
 
 
@@ -27,10 +28,18 @@ def binding_of(task, head: str, test_files: tuple[str, ...], judged: str, plan) 
 
 
 def remove_tree(path: Path) -> None:
-    """Remove what can be removed; the caller looks for itself what is left. A tree too deep for a
-    Python that walks by recursion stays: it must not end the run or the clean-up of the others."""
+    """Remove what can be removed. A tree too deep for a Python that walks by recursion stays: it
+    must not end the run or the clean-up of the others. What stays keeps the attempt's marker
+    (``drop_marker``, and ``cleanup`` looks for itself)."""
     with suppress(RecursionError):
         shutil.rmtree(path, ignore_errors=True)
+
+
+def drop_marker(marker: Path, scratch: Path) -> None:
+    """The run ended: its marker goes once its scratch clone is gone. A clone that stayed keeps it,
+    so every later clean-up names the attempt and tries again."""
+    if path_absent(scratch):
+        marker.unlink(missing_ok=True)
 
 
 def remove_clone(remover, run_root, result) -> None:
