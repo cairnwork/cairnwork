@@ -1,0 +1,150 @@
+"""A test file this Python cannot parse, but the verifier's Python may: its names are read as
+text."""
+
+import time
+
+import pytest
+from test_candidate_same_bytes import BASE, CAND, _found
+
+from cairnwork.candidate_test_reading import _names_in_text
+
+BAD = "\n\ndef broken(:\n    pass\n"  # stands in for a syntax of another Python version
+NAMED = {
+    "import": "import os, helper\n",
+    "import-as": "    import helper as h\n",
+    "from": "from helper import FLAG\n",
+    "from-package": "from pkg import helper\n",
+    "from-dot": "from . import helper\n",
+    "from-in-brackets": "from pkg import (\n    calc,\n    helper,\n)\n",
+    "patch": '@patch("helper.FLAG", 1)\n',
+    "import-module": "importlib.import_module('helper')\n",
+    "import-module-dot": "importlib.import_module(\n    '.helper', 'pkg')\n",
+    "importorskip": "pytest.importorskip('helper')\n",
+    "other-case": "import Helper\n",
+    "after-a-semicolon": "x = 1; import helper\n",
+    "after-a-colon": "try: from pkg import helper\n",
+    "over-a-backslash": "from pkg import \\\n    helper\n",
+    "over-a-backslash-crlf": "import os, \\\r\n    helper\r\n",
+    "carriage-returns": "import os\rimport helper\r",
+    "bracket-in-a-comment": "from pkg import (\n    calc,  # (old)\n    helper,\n)\n",
+    "bracket-not-closed": "from pkg import (\n    calc,\n    helper,\n",
+    "no-space": "from.helper import FLAG\n",
+    "space-in-the-dots": "from . helper import FLAG\n",
+    "by-keyword": "import_module(name='helper')\n",
+    "raw-string": "__import__ (r'helper')\n",
+    "as-a-value": "f = importlib.import_module\nf('helper')\n",
+    "imported-as": "from importlib import import_module as im\nim('helper')\n",
+    "by-keyword-second": "import_module(package='x', name='helper')\n",
+    "resolver": "import pydoc\npydoc.locate('helper')\n",
+    "loader": "import runpy\nrunpy.run_path('./helper.py')\n",
+    "in-a-string": "exec('import helper')\n",
+    "lazy": "lazy import os, helper as h\n",
+    "lazy-from": "if x: lazy from pkg import helper\n",
+    "test-loader": "loader.loadTestsFromNames(['helper'])\n",
+    "test-runner": "pytest.main(['-phelper'])\n",
+    "module-table": "sys.modules['helper']\n",
+    "space-before-the-quote": "patch('helper.FLAG ')\n",
+    "full-width-route": "\uff45xec('import helper')\n",
+    "encoding-after-a-carriage-return": "#\r# coding: utf-7\rimport +AGg-elper\r",
+    "form-feed": "from\fhelper\fimport FLAG\n",
+    "comment-ends-in-a-backslash": "# see below \\\nimport helper\n",
+    "byte-order-mark": "\ufeffimport helper\n",
+    "full-width": "import \uff48elper\n",
+    "declared-encoding": "# coding: utf-7\nimport +AGg-elper\n",
+}
+NOT_NAMED = {
+    "a-word": "helper = 1\nassert helper\n",
+    "a-comment": "import os  # helper\n",
+    "a-plain-string": "x = 'helper'\n",
+    "another-name": "import helpers\nfrom helper2 import x\n",
+    "nothing": "",
+    "lazy-is-a-name": "lazy = 1\nhelper = 2\n",
+    "lazy-another-name": "lazy import helpers\n",
+}
+
+
+@pytest.mark.parametrize("copy", [None, "a_copy.py", "zz/copy.py"])
+@pytest.mark.parametrize("case", NAMED)
+def test_a_name_an_unparsed_test_file_imports_is_refused(tmp_path, case, copy):
+    text = NAMED[case] + BAD
+    files = {"tests/test_dyn.py": text, **({} if copy is None else {copy: text})}
+    assert _found(tmp_path, files, CAND) == "pkg/helper.py"
+
+
+@pytest.mark.parametrize("case", NOT_NAMED)
+def test_an_unparsed_test_file_alone_does_not_refuse(tmp_path, case):
+    assert _found(tmp_path, {"tests/test_dyn.py": NOT_NAMED[case] + BAD}, CAND) is None
+
+
+def test_an_unparsed_file_that_is_no_test_file_counts_for_nothing(tmp_path):
+    assert _found(tmp_path, {"tools/data.py": NAMED["import"] + BAD}, CAND) is None
+
+
+@pytest.mark.parametrize(("text", "found"), [("", None), ("import pkg.calc\n", "pkg/calc.py")])
+def test_its_names_can_refuse_an_edit_too(tmp_path, text, found):
+    """A member that two places could import: its edit is accepted while nothing names it. That
+    these names grant nothing is pinned in test_candidate_same_bytes (the second reading)."""
+    base = {"calc.py": "A = 1\n", "tests/test_m.py": text + BAD}
+    edit, kinds = {"pkg/calc.py": "A = 2\n"}, {"pkg/calc.py": "MODIFY"}
+    assert _found(tmp_path, base, edit, kinds) == found
+
+
+def test_a_name_with_a_character_that_is_no_letter_is_read_whole():
+    assert _names_in_text("import a\u00b7b, cafe\u0301\n".encode()) == {"a\u00b7b", "caf\u00e9"}
+
+
+NO_TEXT = (
+    "hex",
+    "rot13",
+    "rot_13",
+    "bz2",
+    "zlib",
+    "base64",
+    "uu",
+    "quopri",
+    "undefined",
+    "no-such",
+)
+
+
+@pytest.mark.parametrize("coding", NO_TEXT)
+def test_an_encoding_that_cannot_be_used_leaves_the_utf8_reading(tmp_path, coding):
+    """Python 3.14 raises LookupError for some of these where 3.13 raises SyntaxError."""
+    (one := tmp_path / "one").mkdir()
+    (two := tmp_path / "two").mkdir()
+    named, other = (f"# coding: {coding}\nimport {name}\n" + BAD for name in ("helper", "os"))
+    assert _found(one, {"tests/test_dyn.py": named}, CAND) == "pkg/helper.py"
+    assert _found(two, {"tests/test_dyn.py": other}, CAND) is None
+
+
+def test_a_byte_that_is_no_utf8_does_not_hide_the_encoding():
+    assert "helper" in _names_in_text(b"# \xff coding: utf-7\nimport +AGg-elper\n")
+
+
+HOSTILE = (
+    "from a import (\n", "from a ", "import ", ";import a", "import_module(", "import_module('.",
+    "'a.", "'a", "a.", " ", "\f", "#\n", "\u0315\u0334", "\n ", ":from a", "import_module(a ",
+    "#(", "\\\n",
+)  # fmt: skip
+HEADS = ("", "#", "from a import (", "from ", "import a", "'", "import_module(")
+
+
+@pytest.mark.parametrize("piece", HOSTILE)
+@pytest.mark.parametrize("head", HEADS)
+def test_a_text_made_to_be_slow_is_read_in_linear_time(head, piece):
+    """CPU time of 4 times the text, at most about 4 times as long: 16 when a match starts over."""
+
+    def cost(count):
+        raw, start = (head + piece * count).encode(), time.process_time()
+        _names_in_text(raw)
+        return time.process_time() - start
+
+    assert cost(80_000) < max(1.0, 9 * cost(20_000))
+
+
+def test_bytes_that_are_no_utf8_are_read_too():
+    assert _names_in_text(b"import helper\n\xff\xfe") == {"helper"}
+
+
+def test_the_base_of_these_tests_is_accepted_without_the_test_file(tmp_path):
+    assert "helper.py" in BASE and _found(tmp_path, {}, CAND) is None
