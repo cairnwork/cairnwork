@@ -11,6 +11,7 @@ import shutil
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import inv_profiles  # noqa: F401  (Hypothesis default/deep profiles)
 import pytest
@@ -79,7 +80,7 @@ def _fail(patch, built, walkers, error, after) -> None:
             patch.setattr(os, name, walker(getattr(os, name)))
 
 
-def _account(root: Path):
+def _account(root: Path) -> Any:
     def remove(path):
         raise VerifierAccountError("the account cannot remove the owner's directory")
 
