@@ -101,26 +101,23 @@ def check_roots_on_base(repo: Path, base: str, roots: tuple[str, ...]) -> None:
     a symlink or file there could point the tests (or verifier targets) outside the root."""
     for root in roots:
         parts = root.split("/")
-        found_parts = []
+        # A parent is listed by its tree id, not its path: with core.precomposeunicode, git on
+        # macOS rewrites an NFD path argument to NFC and lists nothing (#2306).
+        where = [base]
         for i, part in enumerate(parts):
             try:  # the parent's entries: a case variant (Tests/) may alias the root
-                where = ["--", "/".join(found_parts) + "/"] if i else []
-                raw = run_git(repo, "ls-tree", "-z", base, *where)
+                raw = run_git(repo, "ls-tree", "-z", *where)
             except GitCommandError as exc:
                 raise TestCommitRejected("TEST_ROOT_UNREADABLE", str(exc)) from exc
             want = set(_keys(part))  # case and Unicode form alike (#1714)
-            found = [
-                e
-                for e in raw.split("\0")
-                if want & set(_keys(e.rsplit("\t", 1)[-1].rsplit("/", 1)[-1]))
-            ]
+            found = [e for e in raw.split("\0") if want & set(_keys(e.rsplit("\t", 1)[-1]))]
             if not found:
                 break  # absent on the base: nothing to hide behind (a test commit may add it)
             if len(found) > 1 or not found[0].startswith("040000 tree "):
                 raise TestCommitRejected(
                     "TEST_ROOT_NOT_A_DIRECTORY", f"{parts[: i + 1]} on the base"
                 )
-            found_parts.append(found[0].rsplit("\t", 1)[-1].rsplit("/", 1)[-1])
+            where = ["--full-tree", found[0].split()[2]]
 
 
 def test_paths(
