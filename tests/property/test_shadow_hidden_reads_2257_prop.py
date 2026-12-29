@@ -12,6 +12,7 @@ import os
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import Any, cast
 
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -67,7 +68,7 @@ def _found(module: str, tests: dict[str, str], copies: dict[str, str]) -> str | 
 def test_copies_of_a_test_file_never_hide_what_it_reads(module, reader, test_path, copies):
     text = reader.format(m=module)
     assert _found(module, {test_path: text}, {}) is not None
-    assert _found(module, {test_path: text}, dict.fromkeys(copies, text)) is not None
+    assert _found(module, {test_path: text}, cast(Any, dict.fromkeys(copies, text))) is not None
 
 
 @PROP_SETTINGS
