@@ -14,20 +14,28 @@ import cairnwork.verify_candidate as verify_candidate
 ENDS = [KeyboardInterrupt(), SystemExit(3), RuntimeError("ordinary")]
 
 
+def _none() -> None:  # no verifier account: only the state's run root is looked at
+    return None
+
+
 def _kept(exc: BaseException) -> bool:
     return not isinstance(exc, Exception)
 
 
 @pytest.mark.parametrize("end", ENDS, ids=type)
 def test_the_run_marker_is_kept_only_on_an_interrupt(tmp_path, end):
-    intake: Any = SimpleNamespace(state=tmp_path, run_root=tmp_path / "runs")
+    intake: Any = SimpleNamespace(
+        state=tmp_path, run_root=tmp_path / "runs", verifier_account=_none
+    )
     with pytest.raises(type(end)), verify_candidate._marked(intake, "a1"):
         raise end
     assert (tmp_path / "verify-runs" / "a1").exists() is _kept(end)
 
 
 def test_a_finished_run_removes_its_marker(tmp_path):
-    intake: Any = SimpleNamespace(state=tmp_path, run_root=tmp_path / "runs")
+    intake: Any = SimpleNamespace(
+        state=tmp_path, run_root=tmp_path / "runs", verifier_account=_none
+    )
     with verify_candidate._marked(intake, "a1"):
         pass
     assert not (tmp_path / "verify-runs" / "a1").exists()
