@@ -12,7 +12,7 @@ from pathlib import Path
 
 import inv_profiles  # noqa: F401  (Hypothesis default/deep profiles)
 import pytest
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from cairnwork import cleanup_sweep, proc_cwd
@@ -62,7 +62,12 @@ def _root(path: Path, state: str, names) -> set[str]:
     return set()
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a 000 directory")
 @given(ROOT, ROOT, DIRS, DIRS, ACCOUNT, ERRORS, st.booleans(), st.booleans())
+@example("listable", "absent", [AID], [], "unset", OSError, True, False)
+@example("listable", "listable", [AID], [f"{AID}-v-v1"], "loads", OSError, False, True)
+@example("listable", "absent", [AID], [], "unset", OSError, False, False)
+@example("absent", "file", [], [AID], "loads", OSError, True, False)
 def test_a_look_that_missed_something_is_never_gone(
     own, theirs, own_dirs, their_dirs, kind, error, macos, dated
 ):
@@ -96,5 +101,7 @@ def test_a_look_that_missed_something_is_never_gone(
             or bool(macos and want and not dated)
         )
         assert set(seen["cwd_dirs"]) == want
+        assert seen["cwd_roots"] == [run_root, *([account_root] if kind == "loads" else [])]
+        assert seen["cwd_since"] == (1.0 if want and dated else None)
         assert got.listed is not missed, "listed (so maybe gone) must mean nothing was missed"
         assert got.gone is not missed
