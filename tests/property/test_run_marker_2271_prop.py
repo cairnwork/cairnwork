@@ -95,6 +95,8 @@ def test_the_marker_stays_exactly_while_the_run_left_something(commits, plants, 
         )  # fmt: skip
 
         left = [k for k, where in plants if k in STAYS and (where == "state" or with_account)]
-        markers = [path.name for path in (state / "verify-runs").iterdir()]
+        names = sorted(path.name for path in (state / "verify-runs").iterdir())
+        markers = [n for n in names if not n.endswith(".root")]  # .root: a marker's sidecar (#2276)
+        assert set(names) - set(markers) <= {f"{m}.root" for m in markers}, names
         assert (out["status"], out["attempt_id"]) == ("REFUSED", ran[0]), out
         assert markers == (ran if left else []), f"left {left}, markers {markers}"
