@@ -111,4 +111,5 @@ def discard_runs(runs) -> None:
                     entry.unlink()
         remove_tree(private)
         if os.path.lexists(private):
-            print(f"ALERT verifier cleanup: {_shown(private)} was not removed", file=sys.stderr)
+            with suppress(OSError, ValueError):  # a closed stderr does not end the removal
+                print(f"ALERT verifier cleanup: {_shown(private)} was not removed", file=sys.stderr)
