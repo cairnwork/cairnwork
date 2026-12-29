@@ -243,7 +243,8 @@ def _env_run(reason: int = 0, outcome: str = "skipped", log: Path | None = None)
     se = _need("cairnwork.skip_evidence")
     return SimpleNamespace(
         spec=SimpleNamespace(verifier_id="v1", collect_only=False), returncode=0, recorded=True,
-        timed_out=False, mutated=(), survivors=0, log_too_big=False, report_too_big=False,
+        timed_out=False, mutated=(), survivors=0, forged=(), log_too_big=False,
+        report_too_big=False,
         collection_finished=True, collected=(_NODE,), outcomes={_NODE: outcome},
         skips={_NODE: ("marker", se.ENV_SKIP_REASONS[reason])}, log_path=log,
     )  # fmt: skip
