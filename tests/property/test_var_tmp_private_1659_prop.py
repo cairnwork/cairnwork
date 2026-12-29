@@ -40,7 +40,7 @@ def _at(lines: list[str], *want: str) -> list[int]:
     return [i for i in range(len(lines)) if lines[i : i + len(want)] == list(want)]
 
 
-@settings(max_examples=20, deadline=None)
+@settings(deadline=None)
 @given(roots=ROOTS, owner=st.booleans())
 def test_each_temporary_tree_is_empty_read_only_and_holds_only_the_runs_roots(roots, owner):
     with (
@@ -65,6 +65,14 @@ def test_each_temporary_tree_is_empty_read_only_and_holds_only_the_runs_roots(ro
                     back = _at(lines, flag, root, root)
                     assert back and tmpfs < back[0] < sealed, (tree, flag, root, lines)
         assert not [line for line in lines if str(other) in line], lines
+        # empty: nothing under (or holding) a tree is bound but the run's own roots
+        mine = {str(r) for r in (*reads, *writes)}
+        for i, flag in enumerate(lines[:-1]):
+            if flag in ("--ro-bind", "--bind") and lines[i + 1] != "/":
+                src = lines[i + 1]
+                for tree in map(os.path.realpath, TEMP):
+                    if src == tree or src.startswith(tree + "/") or tree.startswith(src + "/"):
+                        assert src in mine, (src, lines)
 
 
 @pytest.mark.parametrize("tree", TEMP)
@@ -77,6 +85,8 @@ def test_a_whole_temporary_tree_is_never_a_root(tree, writable):
 
 @pytest.mark.parametrize("tree", TEMP)
 def test_a_write_root_holding_a_temporary_tree_is_refused(tree):
+    """The holder (/, /var, or a home ancestor) is already refused as too broad, so this pins
+    the outcome, not the private-tree loop in ``bwrap_private.private_flags``."""
     holder = Path(os.path.realpath(tree)).parent
     with tempfile.TemporaryDirectory() as home, pytest.raises(SandboxError):
         _lines(Path(home), writes=(holder,))
