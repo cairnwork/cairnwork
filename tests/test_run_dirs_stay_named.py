@@ -2,6 +2,7 @@
 marker, so every later clean-up names the directory and tries again. Before, only that run's
 ALERT named it: the marker went with the two clones."""
 
+import os
 import shutil
 from pathlib import Path
 
@@ -96,6 +97,16 @@ def test_a_run_that_leaves_nothing_has_no_marker(project, state, files, status):
 OTHER = "from calc import add\ndef test_other():\n    assert add(0, 0) == 1\n"  # passes on the base
 
 
+def _p2p_logs(out) -> list[str]:
+    """The verifier logs ``logs`` names when P2P ran: the verifier's and the P2P run's (every
+    run directory carries the opaque tag, so the names do not tell them apart). Not any path
+    that only says "p2p": the test's own temporary directory does."""
+    assert out["p2p"]["applied"] == "whole-suite", out.get("p2p")
+    logs = [p for p in out["logs"] if Path(p).is_absolute() and Path(p).name == "verifier.log"]
+    assert len(logs) == 2, out["logs"]
+    return logs
+
+
 def _logs_left(out) -> list[str]:
     return [p for p in out["logs"] if Path(p).is_absolute() and not Path(p).exists()]
 
@@ -125,13 +136,13 @@ def test_a_run_with_p2p_keeps_its_logs_and_no_marker(project, state, fix, status
 
     out = run()
     assert out["status"] == status, out
-    assert any("-q-v" in p or "p2p" in p for p in out["logs"]), out["logs"]  # P2P did run
+    p2p = _p2p_logs(out)
+    assert all(map(os.path.isfile, p2p)), out["logs"]  # P2P ran; its logs are kept
     assert _markers(state) == [] and _logs_left(out) == []
     assert module.cleanup(Intake(state)) == {"cleaned": []}
-    assert _logs_left(out) == []
-    assert _run(state, project, {"src/calc.py": fix})[
-        "status"
-    ]  # a next run (a test commit runs once)
+    assert all(map(os.path.isfile, p2p))
+    nxt = _run(state, project, {"src/calc.py": fix})  # a next run (a test commit runs once)
+    assert nxt["status"] and all(map(os.path.isfile, p2p))
     assert _markers(state) == [] and _logs_left(out) == []
 
 
@@ -141,7 +152,7 @@ class _Account:
 
 
 ATTEMPT = "a" + "0" * 16
-TAG = f"{ATTEMPT}-q-v0"
+TAG = f"{ATTEMPT}-x-v0"  # every verifier run directory carries the opaque tag (run_tags)
 
 
 def _drop(tmp_path, account, *, root=None) -> bool:
@@ -171,15 +182,15 @@ STAYS = {
     "evidence-private-with-run": lambda r: _make(r, f"{TAG}.priv1", run=True, evidence=True),
     "clone": lambda r: (r / f"{ATTEMPT}-x-v3").mkdir(),
     "index": lambda r: (r / f"{ATTEMPT}.index").write_text(""),
-    # a base run's private directory meant to go whole: what stops its removal is its run/
-    "discarded-private-with-run": lambda r: _make(r, f"{ATTEMPT}-b-v0.priv1", run=True),
+    # a private directory meant to go whole (base run): what stops its removal is its run/
+    "discarded-private-with-run": lambda r: _make(r, f"{ATTEMPT}-x-v9.priv2", run=True),
 }
 GOES = {
     "nothing": lambda r: None,
     "p2p-private-kept": lambda r: _make(r, f"{TAG}.priv1"),
-    "control-private-kept": lambda r: _make(r, f"{ATTEMPT}-c-v0.priv1"),
+    "control-private-kept": lambda r: _make(r, f"{ATTEMPT}-x-v8.priv3"),
     "evidence-private-kept": lambda r: _make(r, f"{ATTEMPT}-v-v0.priv1", evidence=True),
-    "other-attempt": lambda r: _make(r, "a" + "1" * 16 + "-q-v0.priv1", run=True),
+    "other-attempt": lambda r: _make(r, "a" + "1" * 16 + "-x-v0.priv1", run=True),
 }
 
 
@@ -234,3 +245,20 @@ def test_the_run_s_account_reaches_drop_marker(tmp_path, monkeypatch):
     assert seen == [account]
     with pytest.raises(TypeError):
         module._marked(Intake(tmp_path), ATTEMPT)  # type: ignore[call-arg]
+
+
+@pytest.mark.parametrize("which", ["run", "private"])
+def test_a_path_that_cannot_be_looked_at_keeps_the_marker(tmp_path, monkeypatch, which):
+    """A run/ (or its private directory) whose lstat fails is not gone: "cannot see" never lets
+    the marker go, nor ends the run with an error (review of bcb2c3e6)."""
+    (account := tmp_path / "account").mkdir()
+    private = _make(account, f"{TAG}.priv1", run=True)
+    target, real = str(private / "run" if which == "run" else private), os.lstat
+
+    def lstat(path, *args, **kwargs):
+        if os.fspath(path) == target:
+            raise PermissionError(13, "denied", target)
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", lstat)
+    assert _drop(tmp_path, _Account(account))

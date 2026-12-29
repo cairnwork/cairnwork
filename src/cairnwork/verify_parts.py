@@ -3,7 +3,6 @@ of the run's scratch clones."""
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Any
 
@@ -42,17 +41,18 @@ def _stuck(root: Path, attempt_id: str) -> bool:
     private directory's ``run/`` (also of one meant to go whole: its ``run/`` is what stops it).
     A private directory kept without ``run/`` is not: the Core log, the P2P logs ``logs`` names
     and a control run's are kept on purpose (``cleanup`` may still sweep them later). A root that
-    cannot be listed, or is not a directory, counts as something left."""
+    cannot be listed, or is not a directory, and a path that cannot be looked at, count as
+    something left: only "no such file" is gone (``path_absent``)."""
     if path_absent(root):
         return False
     try:
         works, privates, clones = _run_dirs(root, attempt_id)
+        dirs = [p.parent if p.name == "run" else p for p in privates]
+        runs = [d if _is_link(d) else d / "run" for d in dirs]
     except OSError:
         return True
-    dirs = [p.parent if p.name == "run" else p for p in privates]
-    runs = [d for d in dirs if _is_link(d)] + [d / "run" for d in dirs if not _is_link(d)]
     own = [root / n for n in (attempt_id, *_index_names(attempt_id))]
-    return any(os.path.lexists(p) for p in works + runs + clones + own)
+    return not all(map(path_absent, works + runs + clones + own))
 
 
 def remove_clone(remover, run_root, result) -> None:
