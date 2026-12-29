@@ -62,11 +62,11 @@ from cairnwork.verify_cleanup import (
     list_markers,
     path_absent,
     read_start_mark,
-    write_start_mark,
 )
 from cairnwork.verify_context import VerifyContext, verifier_interpreter
 
 from cairnwork.verify_parts import binding_of as _binding, drop_marker, remove_clone, remove_tree  # isort: skip
+from cairnwork import verify_parts as parts  # isort: skip
 from cairnwork.workspace import (
     Attempt,
     CandidateRejected,
@@ -347,7 +347,7 @@ def _marked(intake: Intake, attempt_id: str, account: Any) -> Iterator[None]:
         if _same_file(fd, path):
             break
         os.close(fd)
-    write_start_mark(fd)
+    parts.mark_start(fd, path, account)
     clones = intake.state / "verify-scratch" / attempt_id, intake.run_root / attempt_id
     try:  # an interrupt keeps the marker: the next run's cleanup then sweeps this attempt
         with unless_interrupted(partial(drop_marker, path, intake.run_root, account, *clones)):
@@ -383,13 +383,13 @@ def cleanup(intake: Intake) -> dict[str, Any]:
             unremoved = clear_run_dirs(intake.run_root, marker.name, swept.gone)
             remove_tree(work := intake.state / "verify-scratch" / marker.name)
             left = leftovers(intake.run_root, marker.name, unremoved)
-            left += clear_account(intake, marker.name, swept.gone)
+            left += clear_account(intake, marker.name, swept.gone) + parts.start_root_left(marker)
             if left:  # a clone or index that would not go is named, not dropped
                 out.setdefault("leftovers", {})[marker.name] = left
             done = swept.gone and path_absent(work) and not left
             if done:
                 try:
-                    marker.unlink(missing_ok=True)
+                    parts.unlink_marker(marker)  # and its sidecar (#2272)
                 except OSError:
                     done = False  # a marker that stays is retried, it must not abort the run
             out.setdefault("cleaned" if done else "kept", []).append(marker.name)
