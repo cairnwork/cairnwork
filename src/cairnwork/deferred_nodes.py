@@ -63,7 +63,7 @@ _ASSIGNS = (ast.Assign, ast.AnnAssign, ast.AugAssign)
 _ACTS = (ast.Call, ast.NamedExpr, ast.Await, ast.Yield, ast.YieldFrom)  # may act when evaluated
 _XUNIT = frozenset({"setup_module", "teardown_module", "setup_function", "teardown_function",
                     "setUpModule", "tearDownModule", "setup", "teardown"})  # fmt: skip
-# cw#2223: ``Test*`` helper classes with an ``__init__`` of their own, which pytest never collects
+_IMPORTABLE = frozenset({"py", "pyc", "pyo", "pyw", "so", "pyd"})  # cw#2223
 _HELPERS = {"fastapi.testclient": "TestClient", "starlette.testclient": "TestClient",
             "_pytest.reports": "TestReport", "pytest": "TestReport"}  # fmt: skip
 
@@ -361,9 +361,9 @@ def _binds_test(node: ast.AST, local: Container[str] | None) -> bool:
         names = [alias.asname or alias.name for alias in node.names]
         top = (node.module or "").split(".", 1)[0]
         if local is not None and not node.level and top not in local:
-            own = {a.name for a in node.names if a.asname in (None, a.name)}
-            names = [n for n in names if n != "TestCase"]
-            names = [n for n in names if not (n in own and n == _HELPERS.get(node.module or ""))]
+            helper = _HELPERS.get(node.module or "")  # other aliases onto it still bind: cw#2223
+            others = {a.asname for a in node.names if a.asname == helper != a.name}
+            names = [n for n in names if n not in ("TestCase", helper) or n in others]
         if "*" in names:
             return True
     elif isinstance(node, ast.Import):  # a plain import binds a module, which pytest never collects
@@ -384,10 +384,9 @@ def _literal(value: ast.expr | None) -> bool:
 
 
 def local_names(repo: Path, commit: str) -> frozenset[str]:
-    """#925: every name the test commit's tree may give a top-level module: the stem of each
-    ``.py`` file and the name of each directory, at any depth (prepend mode or a ``pythonpath``
-    entry may put any directory first on ``sys.path``). One ``ls-tree -r`` of the whole tree; an
-    imported ``TestCase`` whose top-level module has such a name is not trusted."""
+    """#925, cw#2223: every name the tree may give a top-level module, at any depth: directories,
+    the first dot segment of ``_IMPORTABLE`` files, suffix-less identifiers (a symlink). An
+    imported ``TestCase`` or helper from one is not trusted."""
     try:
         raw = run_git_bytes(repo, "ls-tree", "-r", "-z", "--name-only", commit, "--")
     except GitCommandError as exc:
@@ -395,5 +394,7 @@ def local_names(repo: Path, commit: str) -> frozenset[str]:
     names: set[str] = set()
     for path in raw.decode("utf-8", "surrogateescape").split("\0"):
         *dirs, name = path.split("/")
-        names.update([*dirs, name[:-3]] if name.endswith(".py") else dirs)
+        stem, dot, suffix = name.partition(".")
+        ok = suffix.rsplit(".", 1)[-1] in _IMPORTABLE if dot else stem.isidentifier()
+        names.update([*dirs, stem] if ok else dirs)
     return frozenset(names)
