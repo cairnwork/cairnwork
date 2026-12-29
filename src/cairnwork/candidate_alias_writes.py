@@ -5,7 +5,7 @@ from __future__ import annotations
 import ast
 import re
 
-from cairnwork.candidate_alias_targets import target_binding_values
+from cairnwork.candidate_alias_targets import binding_count, target_binding_values
 
 _WRITE_ATTRS = frozenset(
     {
@@ -242,7 +242,9 @@ def _module_aliases(tree: ast.Module) -> dict[str, str]:
             if single:  # only for naming a writer module; calls on it are not judged by it
                 aliases[name] = imports[0][2]
             continue
-        if single:
+        if name == "os" and _only_real_os_imports(tree, imports):
+            aliases[name] = "os"
+        elif single:
             node, alias, module = imports[0]
             aliases[name] = (
                 _LEGACY_MODULE_ALIAS + module
@@ -254,35 +256,22 @@ def _module_aliases(tree: ast.Module) -> dict[str, str]:
     return aliases
 
 
+def _only_real_os_imports(tree: ast.Module, imports: list[tuple[ast.AST, ast.alias, str]]) -> bool:
+    """Re-importing the real ``os`` rebinds it to the same object (#1225): every binding of the
+    name is ``import os`` or ``import os.x``, and at least one is a direct module-body import."""
+    return (
+        all(alias.asname is None for _, alias, _ in imports)
+        and any(node in tree.body for node, _, _ in imports)
+        and binding_count(tree, "os") == len(imports)
+    )
+
+
 def _has_only_import_binding(
     tree: ast.Module, name: str, import_node: ast.AST, import_alias: ast.alias
 ) -> bool:
     """Trust only one direct module-body import and no other binding of its name."""
-    bindings = 0
-    for node in ast.walk(tree):
-        if (
-            isinstance(node, ast.Name)
-            and node.id == name
-            and isinstance(node.ctx, (ast.Store, ast.Del))
-        ):
-            bindings += 1
-        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            bindings += node.name == name
-        elif isinstance(node, ast.arg):
-            bindings += node.arg == name
-        elif isinstance(node, ast.alias):
-            bound = node.asname or node.name.split(".")[0]
-            bindings += bound == name
-        elif isinstance(node, (ast.Global, ast.Nonlocal)):
-            bindings += name in node.names
-        elif isinstance(node, ast.ExceptHandler):
-            bindings += node.name == name
-        elif isinstance(node, (ast.MatchAs, ast.MatchStar)):
-            bindings += node.name == name
-        elif isinstance(node, ast.MatchMapping):
-            bindings += node.rest == name
     return (
-        bindings == 1
+        binding_count(tree, name) == 1
         and isinstance(import_node, (ast.Import, ast.ImportFrom))
         and import_node in tree.body
         and import_alias in import_node.names

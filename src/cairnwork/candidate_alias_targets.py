@@ -27,3 +27,31 @@ def target_binding_values(node: ast.AST) -> list[ast.AST]:
         called = {id(part.func) for part in ast.walk(source) if isinstance(part, ast.Call)}
         values.extend(part for part in ast.walk(source) if id(part) not in called)
     return values
+
+
+def binding_count(tree: ast.Module, name: str) -> int:
+    """How many places anywhere in ``tree`` bind (or delete, or declare) ``name``."""
+    bindings = 0
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Name)
+            and node.id == name
+            and isinstance(node.ctx, (ast.Store, ast.Del))
+        ):
+            bindings += 1
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            bindings += node.name == name
+        elif isinstance(node, ast.arg):
+            bindings += node.arg == name
+        elif isinstance(node, ast.alias):
+            bound = node.asname or node.name.split(".")[0]
+            bindings += bound == name
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            bindings += name in node.names
+        elif isinstance(node, ast.ExceptHandler):
+            bindings += node.name == name
+        elif isinstance(node, (ast.MatchAs, ast.MatchStar)):
+            bindings += node.name == name
+        elif isinstance(node, ast.MatchMapping):
+            bindings += node.rest == name
+    return bindings
