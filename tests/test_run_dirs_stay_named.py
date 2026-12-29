@@ -181,6 +181,8 @@ STAYS = {
     "private-with-run": lambda r: _make(r, f"{TAG}.priv1", run=True),
     "evidence-private-with-run": lambda r: _make(r, f"{TAG}.priv1", run=True, evidence=True),
     "clone": lambda r: (r / f"{ATTEMPT}-x-v3").mkdir(),
+    # a private directory that is itself a link counts as it is, not as its target's run/
+    "private-link": lambda r: (r / f"{TAG}.priv1").symlink_to(_make(r, "elsewhere")),
     "index": lambda r: (r / f"{ATTEMPT}.index").write_text(""),
     # a private directory meant to go whole (base run): what stops its removal is its run/
     "discarded-private-with-run": lambda r: _make(r, f"{ATTEMPT}-x-v9.priv2", run=True),

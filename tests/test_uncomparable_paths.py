@@ -237,6 +237,7 @@ class UnusableAccount:
 
     user = "cairnwork-verifier"
     python = sys.executable
+    run_root = Path("/nonexistent-cairnwork-account-runs")  # a VerifierAccount always has one
 
     def __init__(self):
         self.probed = 0

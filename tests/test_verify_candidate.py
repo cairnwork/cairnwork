@@ -250,16 +250,22 @@ def test_the_run_reports_sandbox_only_when_no_verifier_account_is_used(project, 
 
 
 def test_the_run_reports_account_when_a_verifier_account_object_is_used(
-    project, state, monkeypatch
+    project, state, monkeypatch, tmp_path
 ):
     from types import SimpleNamespace
 
     from cairnwork import verify_candidate as vc
     from cairnwork.intake import Intake
 
-    fake: Any = SimpleNamespace(python=None)  # stands in for the account; never used for real
+    fake: Any = SimpleNamespace(
+        python=None, run_root=tmp_path / "account-runs"
+    )  # never used for real
     monkeypatch.setattr(Intake, "verifier_account", lambda self: fake)
     monkeypatch.setattr(vc, "precheck", lambda *args: None)
+    seen, marked = [], vc._marked  # #2271: the run's own account reaches the marker's end check
+    monkeypatch.setattr(
+        vc, "_marked", lambda i, a, account: seen.append(account) or marked(i, a, account)
+    )
     base = base_of(project)
     cand = candidate(project, base, {"src/calc.py": FIX, "src/other.py": "x = 1\n"})
     out = vc.verify_candidate(
@@ -269,6 +275,7 @@ def test_the_run_reports_account_when_a_verifier_account_object_is_used(
         verifiers=(("v", ("python3", "-m", "pytest", "-q", "tests/test_calc.py")),),
     )  # fmt: skip
     assert out["status"] == "REFUSED" and out["verifier_mode"] == "account"
+    assert seen == [fake]
 
 
 @pytest.mark.parametrize("mode", [m for m in p2p_selection.MODES if m != "off"])
