@@ -126,8 +126,6 @@ def _discard(root, stuck, privates, discard):
 @given(st.lists(st.tuples(PRIVATE, DEPTH), min_size=1, max_size=4), st.booleans())
 @example([("deep run", 0), ("gone", 0)], False)
 def test_every_private_directory_that_stays_is_named(privates, discard):
-    if not discard:  # nobody names these: see the xfail below
-        privates = [(w if w.endswith(("run", "gone")) else "gone", d) for w, d in privates]
     with world() as (root, stuck, err):
         dirs = _discard(root, stuck, privates, discard)
         stay = {p for p, (where, _) in zip(dirs, privates, strict=True) if where != "gone"}
@@ -139,12 +137,6 @@ def test_every_private_directory_that_stays_is_named(privates, discard):
                 assert not (private / "log.txt").exists()  # the logs go although run/ stays
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="close_private(discard=False) does not try the private directory and discard_runs "
-    "drops every error, so one that stays for a reason outside run/ is named nowhere. Shown by "
-    "fault injection only: the sandbox cannot write there.",
-)
 @pytest.mark.parametrize("where", ["deep private", "denied beside"])
 def test_a_private_directory_that_stays_outside_run_is_named(where):
     with world() as (root, stuck, err):
