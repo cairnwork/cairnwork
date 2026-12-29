@@ -335,7 +335,7 @@ def _same_file(fd: int, path: Path) -> bool:
 
 
 @contextmanager
-def _marked(intake: Intake, attempt_id: str, account: Any = None) -> Iterator[None]:
+def _marked(intake: Intake, attempt_id: str, account: Any) -> Iterator[None]:
     """Hold a locked marker file for the duration of a run. The lock is taken before the marker
     counts, and only if the path still names the file we locked (a cleaner may have removed it)."""
     path = intake.state / "verify-runs" / attempt_id

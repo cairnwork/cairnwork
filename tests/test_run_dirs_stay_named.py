@@ -3,9 +3,12 @@ marker, so every later clean-up names the directory and tries again. Before, onl
 ALERT named it: the marker went with the two clones."""
 
 import shutil
+from pathlib import Path
 
 import pytest
-from verify_helpers import FIX, base_of, candidate
+from conftest import commit_change
+from test_deferred_tests import REGRESSION, make_test_commit
+from verify_helpers import FIX, base_of, candidate, configure_origin
 
 from cairnwork import verify_candidate as module
 from cairnwork.intake import Intake
@@ -90,31 +93,144 @@ def test_a_run_that_leaves_nothing_has_no_marker(project, state, files, status):
     assert module.cleanup(Intake(state)) == {"cleaned": []}
 
 
+OTHER = "from calc import add\ndef test_other():\n    assert add(0, 0) == 1\n"  # passes on the base
+
+
+def _logs_left(out) -> list[str]:
+    return [p for p in out["logs"] if Path(p).is_absolute() and not Path(p).exists()]
+
+
+@pytest.mark.sandbox
+@pytest.mark.parametrize(
+    ("fix", "status"),
+    [
+        ("def add(a, b):\n    return a + b + (a == b == 0)\n", "VERIFIED"),
+        (FIX, "FAILED"),  # breaks test_other: FAILED by P2P only
+    ],
+    ids=["verified", "failed-by-p2p"],
+)
+def test_a_run_with_p2p_keeps_its_logs_and_no_marker(project, state, fix, status):
+    """The P2P run's private directory is kept on purpose (``logs`` names its verifier log): it
+    is no leftover, the marker goes, and neither the next clean-up nor the next run removes it."""
+    commit_change(project, {"tests/test_other.py": OTHER})
+    base, test_commit = make_test_commit(project, {"tests/test_regression.py": REGRESSION})
+    configure_origin(state, project)
+
+    def run():
+        return module.verify_candidate(
+            Intake(state), repo=project, base=base, allowed_files=("src/calc.py",),
+            candidate=candidate(project, base, {"src/calc.py": fix}), test_commit=test_commit,
+            verifiers=(("v", ("python3", "-m", "pytest", "-q", "tests/test_regression.py")),),
+        )  # fmt: skip
+
+    out = run()
+    assert out["status"] == status, out
+    assert any("-q-v" in p or "p2p" in p for p in out["logs"]), out["logs"]  # P2P did run
+    assert _markers(state) == [] and _logs_left(out) == []
+    assert module.cleanup(Intake(state)) == {"cleaned": []}
+    assert _logs_left(out) == []
+    assert _run(state, project, {"src/calc.py": fix})[
+        "status"
+    ]  # a next run (a test commit runs once)
+    assert _markers(state) == [] and _logs_left(out) == []
+
+
 class _Account:
     def __init__(self, root):
         self.run_root = root
 
 
 ATTEMPT = "a" + "0" * 16
+TAG = f"{ATTEMPT}-q-v0"
 
 
-def _drop(tmp_path, account) -> bool:
+def _drop(tmp_path, account, *, root=None) -> bool:
     marker = tmp_path / ATTEMPT
     marker.write_text("")
-    (runs := tmp_path / "runs").mkdir(exist_ok=True)
+    runs = root or tmp_path / "runs"
+    runs.mkdir(exist_ok=True)
     drop_marker(marker, runs, account, tmp_path / "no-clone")
     return marker.exists()
 
 
-def test_a_checkout_left_under_the_run_s_account_root_keeps_the_marker(tmp_path):
+def _make(root, name, run=False, evidence=False):
+    path = root / name
+    path.mkdir(parents=True)
+    (path / "verifier.log").write_text("log")
+    if run:
+        (path / "run").mkdir()
+    if evidence:
+        (path / ".evidence").write_text("")
+    return path
+
+
+STAYS = {
+    "work-dir": lambda r: (r / f"{ATTEMPT}-x-v1.work").mkdir(),
+    "work-dangling-link": lambda r: (r / f"{ATTEMPT}-x-v1.work").symlink_to(r / "gone"),
+    "private-with-run": lambda r: _make(r, f"{TAG}.priv1", run=True),
+    "evidence-private-with-run": lambda r: _make(r, f"{TAG}.priv1", run=True, evidence=True),
+    "clone": lambda r: (r / f"{ATTEMPT}-x-v3").mkdir(),
+    "index": lambda r: (r / f"{ATTEMPT}.index").write_text(""),
+    # a base run's private directory meant to go whole: what stops its removal is its run/
+    "discarded-private-with-run": lambda r: _make(r, f"{ATTEMPT}-b-v0.priv1", run=True),
+}
+GOES = {
+    "nothing": lambda r: None,
+    "p2p-private-kept": lambda r: _make(r, f"{TAG}.priv1"),
+    "control-private-kept": lambda r: _make(r, f"{ATTEMPT}-c-v0.priv1"),
+    "evidence-private-kept": lambda r: _make(r, f"{ATTEMPT}-v-v0.priv1", evidence=True),
+    "other-attempt": lambda r: _make(r, "a" + "1" * 16 + "-q-v0.priv1", run=True),
+}
+
+
+@pytest.mark.parametrize("where", ["state", "account"])
+@pytest.mark.parametrize("make", STAYS.values(), ids=STAYS.keys())
+def test_what_the_run_could_not_remove_keeps_the_marker(tmp_path, where, make):
+    (account := tmp_path / "account").mkdir()
+    (tmp_path / "runs").mkdir()
+    make(tmp_path / ("runs" if where == "state" else "account"))
+    assert _drop(tmp_path, _Account(account))
+
+
+@pytest.mark.parametrize("where", ["state", "account"])
+@pytest.mark.parametrize("make", GOES.values(), ids=GOES.keys())
+def test_what_a_run_keeps_on_purpose_lets_the_marker_go(tmp_path, where, make):
+    (account := tmp_path / "account").mkdir()
+    (tmp_path / "runs").mkdir()
+    make(tmp_path / ("runs" if where == "state" else "account"))
+    assert not _drop(tmp_path, _Account(account))
+
+
+@pytest.mark.parametrize("kind", ["unlistable", "file", "dangling-link"])
+def test_an_account_root_that_cannot_be_looked_at_keeps_the_marker(tmp_path, kind):
+    root = tmp_path / "account"
+    if kind == "unlistable":
+        root.mkdir(mode=0o000)
+    elif kind == "file":
+        root.write_text("")
+    else:
+        root.symlink_to(tmp_path / "gone")
+    try:
+        assert _drop(tmp_path, _Account(root))
+    finally:
+        if kind == "unlistable":
+            root.chmod(0o700)
+
+
+def test_only_the_account_the_run_started_with_is_looked_at(tmp_path):
     (root := tmp_path / "account").mkdir()
-    assert not _drop(tmp_path, _Account(root))  # nothing there: the marker goes
     (root / f"{ATTEMPT}-v-v0.work").mkdir()
-    assert _drop(tmp_path, _Account(root))  # the account the run started with, not looked up again
+    assert _drop(tmp_path, _Account(root))
     assert not _drop(tmp_path, None)  # without it the state's run root alone is clean
 
 
-def test_a_checkout_left_under_the_state_s_run_root_keeps_the_marker(tmp_path):
-    (tmp_path / "runs").mkdir()
-    (tmp_path / "runs" / f"{ATTEMPT}-v-v0.priv" / "run").mkdir(parents=True)
-    assert _drop(tmp_path, None)
+def test_the_run_s_account_reaches_drop_marker(tmp_path, monkeypatch):
+    """``_marked`` hands the account it is given to ``drop_marker``; it has no default."""
+    seen = []
+    monkeypatch.setattr(module, "drop_marker", lambda m, r, a, *c: seen.append(a))
+    account = _Account(tmp_path / "account")
+    with module._marked(Intake(tmp_path), ATTEMPT, account):
+        pass
+    assert seen == [account]
+    with pytest.raises(TypeError):
+        module._marked(Intake(tmp_path), ATTEMPT)  # type: ignore[call-arg]
