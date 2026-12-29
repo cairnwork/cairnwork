@@ -63,6 +63,9 @@ _ASSIGNS = (ast.Assign, ast.AnnAssign, ast.AugAssign)
 _ACTS = (ast.Call, ast.NamedExpr, ast.Await, ast.Yield, ast.YieldFrom)  # may act when evaluated
 _XUNIT = frozenset({"setup_module", "teardown_module", "setup_function", "teardown_function",
                     "setUpModule", "tearDownModule", "setup", "teardown"})  # fmt: skip
+# cw#2223: ``Test*`` helper classes with an ``__init__`` of their own, which pytest never collects
+_HELPERS = {"fastapi.testclient": "TestClient", "starlette.testclient": "TestClient",
+            "_pytest.reports": "TestReport", "pytest": "TestReport"}  # fmt: skip
 
 
 def test_functions(tree: ast.Module) -> tuple[dict[str, str], frozenset[str]]:
@@ -346,7 +349,8 @@ def _binds_test(node: ast.AST, local: Container[str] | None) -> bool:
     or ``match`` capture target, an imported name (``from x import test_y``, ``import x as
     test_y``), or a star import, which binds whatever ``test*`` the other module holds. A
     ``TestCase`` from an absolute import whose top-level module name is not in ``local``
-    (unittest's, a framework's) does not count: such a base class holds no tests."""
+    (unittest's, a framework's) does not count: such a base class holds no tests; nor, so
+    imported under its own name, a ``_HELPERS`` class, which pytest does not collect."""
     if isinstance(node, ast.Name):
         names = [node.id] if isinstance(node.ctx, ast.Store) else []
     elif isinstance(node, (ast.MatchAs, ast.MatchStar)):
@@ -357,7 +361,9 @@ def _binds_test(node: ast.AST, local: Container[str] | None) -> bool:
         names = [alias.asname or alias.name for alias in node.names]
         top = (node.module or "").split(".", 1)[0]
         if local is not None and not node.level and top not in local:
-            names = [name for name in names if name != "TestCase"]
+            own = {a.name for a in node.names if a.asname in (None, a.name)}
+            names = [n for n in names if n != "TestCase"]
+            names = [n for n in names if not (n in own and n == _HELPERS.get(node.module or ""))]
         if "*" in names:
             return True
     elif isinstance(node, ast.Import):  # a plain import binds a module, which pytest never collects
