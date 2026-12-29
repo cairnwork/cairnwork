@@ -6,34 +6,44 @@ from __future__ import annotations
 import ast
 
 from cairnwork.node_file import file_part
+from cairnwork.p2p_bindings import binds_in_scope
 
 
 def cases_edited(base, test, owners: list[str], name: str, defines) -> bool:
-    """Both files define the test itself and the ``parametrize`` decorators on it or its classes
-    differ. A case that goes away any other way (a fixture's params, a hook, a constant the
-    decorator only names) is not shown to be an edit of the cases: it stays dropped."""
+    """Both files define the test itself and only the ``pytest.mark.parametrize`` decorators on it
+    or its classes differ. A case that goes away any other way (a fixture's params, a hook, a
+    constant the decorator only names), another decorator that changed, or a name bound a second
+    time is not shown to be an edit of the cases: it stays dropped."""
     if not (defines(base, owners, name) and defines(test, owners, name)):
         return False
     try:
-        return _marks(base, [*owners, name]) != _marks(test, [*owners, name])
+        before, after = (_decorators(tree, [*owners, name]) for tree in (base, test))
     except RecursionError:  # ast.dump of a very deep expression: not provably edited
         return False
+    if before is None or after is None:
+        return False
+    return before[0] != after[0] and before[1] == after[1]
 
 
-def _marks(tree: ast.Module, chain: list[str]) -> list[list[str]]:
-    """The ``parametrize`` decorators of each definition along ``chain`` (last one of a name)."""
-    body, marks = tree.body, []
-    kinds = (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+def _decorators(tree: ast.Module, chain: list[str]) -> tuple[list, list] | None:
+    """The ``parametrize`` decorators and the other ones of each definition along ``chain``, or
+    None unless every name is bound exactly once in its scope, by the class or function itself."""
+    if any(isinstance(n, ast.Global) and chain[0] in n.names for n in ast.walk(tree)):
+        return None
+    body, marks, others = tree.body, [], []
     for part in chain:
-        found = [n for n in body if isinstance(n, kinds) and n.name == part]
-        if not found:  # defined under an ``if``: nothing to compare
-            return []
-        calls = [d for d in found[-1].decorator_list if isinstance(d, ast.Call)]
-        marks.append(
-            [ast.dump(c) for c in calls if ast.unparse(c.func).endswith("mark.parametrize")]
-        )
-        body = found[-1].body
-    return marks
+        bound = [stmt for stmt in body if binds_in_scope(stmt, part)]
+        kinds = (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+        if len(bound) != 1 or not (isinstance(bound[0], kinds) and bound[0].name == part):
+            return None
+        split: tuple[list[str], list[str]] = ([], [])
+        for d in bound[0].decorator_list:
+            case = isinstance(d, ast.Call) and ast.unparse(d.func) == "pytest.mark.parametrize"
+            split[0 if case else 1].append(ast.dump(d))
+        marks.append(split[0])
+        others.append(split[1])
+        body = bound[0].body
+    return marks, others
 
 
 def runtime_exposes(exposed, path: str, name: str) -> bool:

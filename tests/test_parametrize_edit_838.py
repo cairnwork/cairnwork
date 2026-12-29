@@ -17,6 +17,14 @@ CONSTANT = "import pytest\nCASES = {}\n@pytest.mark.parametrize('n', CASES)\ndef
 ELSEWHERE = CASES + "class Helper:\n    def test_a(self):\n        pass\n"
 
 
+ONE = CASES.format("[1]")
+WRAPS = (
+    "import functools\ndef w(f):\n    @functools.wraps(f)\n    def g(*a, **k):\n        pass\n"
+    "    return g\n@w\n"
+)
+SECOND = "def test_a(n=0):\n    pass\n"
+
+
 def run(base, test, gone, kept, exposed=()):
     ids = {f"t.py::{n}" for n in (gone, kept)}
     side = classify(
@@ -50,11 +58,41 @@ def test_an_edited_parametrize_case_is_removed(base, test, gone, kept):
         (CONSTANT.format("[1, 2]"), CONSTANT.format("[1]")),
         (CASES.format("[1, 2]"), "from helpers import test_a\n"),
         (CASES.format("[1, 2]"), ELSEWHERE.format("[1]")),
+        (CASES.format("[1, 2]"), ONE + SECOND),
+        (CASES.format("[1, 2]"), CASES.format("[1, 2]") + ONE.removeprefix("import pytest\n")),
+        (CASES.format("[1, 2]"), ONE.replace("@pytest", WRAPS + "@pytest")),
+        (CASES.format("[1, 2]") + SECOND, ONE),
+        (CASES.format("[1, 2]"), ONE + "if True:\n    test_a = test_a\n"),
+        (CASES.format("[1, 2]"), ONE + "def f():\n    global test_a\n    test_a = None\nf()\n"),
     ],
-    ids=["decorator-unchanged", "only-a-constant", "not-defined-there", "copy-elsewhere"],
+    ids=[
+        "decorator-unchanged",
+        "only-a-constant",
+        "not-defined-there",
+        "copy-elsewhere",
+        "second-def-later",
+        "second-def-same-decorator",
+        "wraps-wrapper-added",
+        "bound-twice-on-base",
+        "rebound-in-a-block",
+        "rebound-through-global",
+    ],
 )
 def test_a_case_lost_without_a_shown_edit_is_still_dropped(base, test):
     assert run(base, test, "test_a[2]", "test_a[1]") == (set(), {"t.py::test_a[2]"})
+
+
+@pytest.mark.parametrize(
+    "test",
+    [
+        CLASS_CASES.format("[1]") + "    def test_a(self, n=0):\n        pass\n",
+        CLASS_CASES.format("[1]").replace("@pytest", WRAPS + "@pytest"),
+    ],
+    ids=["second-method", "wrapper-on-the-class"],
+)
+def test_a_class_case_with_another_change_is_still_dropped(test):
+    got = run(CLASS_CASES.format("[1, 2]"), test, "TestA::test_a[2]", "TestA::test_a[1]")
+    assert got == (set(), {"t.py::TestA::test_a[2]"})
 
 
 def test_an_edit_without_the_collect_fact_is_still_dropped():
