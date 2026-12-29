@@ -11,6 +11,7 @@ import os
 import stat
 import tempfile
 from pathlib import Path
+from typing import Any, cast
 
 import inv_profiles  # noqa: F401  (Hypothesis default/deep profiles)
 import pytest
@@ -108,7 +109,7 @@ def test_an_unclear_cleanup_removes_no_directory(kind, entries):
         patch.setattr(verify_cleanup, "_owner", lambda p: -1 if p in theirs else real_owner(p))
         before, _ = _snapshot(root)
 
-        held = verify_cleanup._remove_account_leftovers(_Account(root), AID, False)
+        held = verify_cleanup._remove_account_leftovers(cast(Any, _Account(root)), AID, False)
 
         after, others = _snapshot(root)
         assert set(after) == set(before), "a directory a process may work in was removed"
@@ -119,5 +120,5 @@ def test_an_unclear_cleanup_removes_no_directory(kind, entries):
         assert (outside / "kept").read_text() == "x"
 
         patch.setattr(os, "unlink", real_unlink)
-        assert verify_cleanup._remove_account_leftovers(_Account(root), AID, True) == []
+        assert verify_cleanup._remove_account_leftovers(cast(Any, _Account(root)), AID, True) == []
         assert not base.exists() and (outside / "kept").exists()
