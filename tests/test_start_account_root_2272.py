@@ -4,6 +4,7 @@ off. That root is only looked at; removal stays under the account a clean-up loo
 
 from __future__ import annotations
 
+import errno
 import os
 
 import pytest
@@ -123,3 +124,27 @@ def test_a_sidecar_that_cannot_be_written_keeps_the_start_mark(tmp_path, monkeyp
     finally:
         os.close(fd)
     assert marker.exists()
+
+
+@pytest.mark.parametrize("fault", [errno.ENOSPC, errno.EDQUOT, errno.EIO, "short"])
+def test_a_sidecar_whose_write_fails_is_not_left_behind(tmp_path, monkeypatch, fault):
+    """As without a sidecar: once nothing of the attempt is left, a clean-up drops the marker."""
+    (root := tmp_path / "account").mkdir()
+    real, payload = os.write, os.fsencode(str(root))
+
+    def write(fd, data):
+        if bytes(data) != payload:
+            return real(fd, data)
+        if fault == "short":
+            return real(fd, data[:-3])
+        raise OSError(fault, os.strerror(fault))
+
+    monkeypatch.setattr(os, "write", write)
+    intake = _intake(tmp_path)
+    with module._marked(intake, AID, _Account(root)):
+        (clone := intake.run_root / AID).mkdir(parents=True)  # stays: the run keeps its marker
+    clone.rmdir()
+    marker = intake.state / "verify-runs" / AID
+    assert marker.exists() and not marker.with_name(f"{AID}.root").exists()
+    _clean_looks(monkeypatch)
+    assert module.cleanup(intake) == {"cleaned": [AID]}

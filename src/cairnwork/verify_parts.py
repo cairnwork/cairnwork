@@ -58,7 +58,11 @@ def mark_start(fd: int, marker: Path, account: Any) -> None:
     with suppress(OSError):
         side = os.open(_side(marker), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
         try:
-            os.write(side, os.fsencode(str(account.run_root)))
+            data = os.fsencode(str(account.run_root))
+            if os.write(side, data) != len(data):
+                raise OSError("short write")
+        except OSError:
+            _side(marker).unlink(missing_ok=True)
         finally:
             os.close(side)
 
@@ -72,7 +76,7 @@ def start_root_left(marker: Path) -> list[str]:
     if path_absent(side):
         return []
     try:
-        fd = os.open(side, os.O_RDONLY | os.O_NOFOLLOW)
+        fd = os.open(side, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         try:
             root = Path(os.fsdecode(os.read(fd, 4096)))
         finally:
