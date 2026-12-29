@@ -256,7 +256,7 @@ def test_a_marker_removed_between_open_and_lock_is_recreated(state, monkeypatch)
         calls.append(1)
 
     monkeypatch.setattr(module, "_gap", cleaner_strikes)
-    with module._marked(intake, "a1"):
+    with module._marked(intake, "a1", None):
         held = os.stat(state / "verify-runs" / "a1")  # the path names the file we hold
         assert held.st_nlink == 1 and len(calls) == 2
     assert not (state / "verify-runs" / "a1").exists()
