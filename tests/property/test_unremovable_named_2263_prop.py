@@ -163,7 +163,7 @@ def test_a_verify_run_is_named_until_its_clones_are_gone(attempts):
         for i, (scratch, clone, depth) in enumerate(attempts):
             attempt = f"a{i:016x}"
             paths[attempt] = (state / "verify-scratch" / attempt, intake.run_root / attempt)
-            with module._marked(intake, attempt):
+            with module._marked(intake, attempt, None):  # None: a run with no verifier account
                 for path, how in zip(paths[attempt], (scratch, clone), strict=True):
                     if how != "gone":
                         stuck.make(path, how, depth)
