@@ -78,7 +78,7 @@ def _marker(tmp_path):
 
 @pytest.mark.parametrize(
     "side",
-    ["dir", "link", "relative", "unreadable"],
+    ["dir", "link", "relative", "nul", "unreadable"],
 )
 def test_a_sidecar_that_cannot_be_read_or_trusted_is_named(tmp_path, side):
     marker = _marker(tmp_path)
@@ -91,6 +91,8 @@ def test_a_sidecar_that_cannot_be_read_or_trusted_is_named(tmp_path, side):
         path.symlink_to(target)  # O_NOFOLLOW: a link is not read, even to a clean root
     elif side == "relative":
         path.write_text("account")
+    elif side == "nul":
+        path.write_bytes(b"/\x00x")
     else:
         path.write_text(str(tmp_path))
         path.chmod(0o000)

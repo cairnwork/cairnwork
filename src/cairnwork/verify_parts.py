@@ -79,7 +79,9 @@ def start_root_left(marker: Path) -> list[str]:
             os.close(fd)
     except (OSError, ValueError):
         return [START_ROOT]
-    return [START_ROOT] if not root.is_absolute() or _stuck(root, marker.name) else []
+    if not root.is_absolute() or "\x00" in str(root):  # no path a lookup takes
+        return [START_ROOT]
+    return [START_ROOT] if _stuck(root, marker.name) else []
 
 
 def unlink_marker(marker: Path) -> None:
