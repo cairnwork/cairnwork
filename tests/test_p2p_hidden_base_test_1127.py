@@ -104,10 +104,9 @@ def test_hidden_base_test_is_dropped(case):
     assert _split(base, test, base_ids, test_ids) == (set(), {nodeid})
 
 
-# --- #1128 false refusals (P2, not this fix): an honest deletion is refused as
-# TEST_COMMIT_DROPS_BASE_TESTS. Kept strict xfail so #1127 is seen not to change them.
+# --- #1128 false refusals: an honest deletion was refused as TEST_COMMIT_DROPS_BASE_TESTS.
 REFUSED = {
-    # #842 item 2: one parametrized case deleted, the function kept (not addressed by #1072)
+    # #842 item 2: one parametrized case deleted, the function kept (accepted since #2223)
     "parametrized-case-deleted": (
         "import pytest\n@pytest.mark.parametrize('n', [1, 2])\ndef test_x(n):\n    assert n\n",
         "import pytest\n@pytest.mark.parametrize('n', [1])\ndef test_x(n):\n    assert n\n",
@@ -148,7 +147,6 @@ def test_annotation_only_is_not_a_rebinding_1128():  # item 3, fixed
     assert _split(base, test, base_ids, test_ids) == (gone, set())
 
 
-@pytest.mark.xfail(strict=True, reason="#842/#1072: deleted parametrized case stays refused")
 @pytest.mark.parametrize("case", sorted(REFUSED))
 def test_honest_deletion_is_removed_1128(case):
     base, test, base_ids, test_ids, gone = REFUSED[case]

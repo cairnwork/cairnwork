@@ -67,6 +67,7 @@ ALLOWED = {
     "src/cairnwork/deferred_tests.py": "node_id there is a name only; the prefix walk of a whole"
     " node id starts at two parts",
     "src/cairnwork/p2p_classify_child.py": "rpartition: the last name segment, any path",
+    "src/cairnwork/p2p_cases.py": "rpartition: the last name segment, any path",
     "src/cairnwork/report_guard_exposed.py": "runs inside the pytest process; a Module collector's"
     " nodeid has no ::, and _without_params reassembles path::rest unchanged",
     "src/cairnwork/collect_reader.py": "split of the name part after file_part",

@@ -20,6 +20,7 @@ from cairnwork.p2p_bindings import (
     rebinds_by_string,
     walk_without_nested_classes,
 )
+from cairnwork.p2p_cases import cases_edited, runtime_exposes
 from cairnwork.p2p_function import _function
 from cairnwork.p2p_import_time import _import_time_uses_changed
 from cairnwork.p2p_simple_module import _simple_test_module, _utf8_source
@@ -52,14 +53,17 @@ def classify_payload(data: dict) -> dict:
     for nodeid in base_ids - test_ids:
         path = _file(nodeid)
         gone = False
-        if "::" in nodeid and path in edited and _function(nodeid) not in collected_funcs:
+        if "::" in nodeid and path in edited:
             if path not in texts:
                 texts[path] = data["sources"]["test"][path]
                 bases[path] = _tree(data["sources"]["base"][path])
                 test_trees[path] = _tree(texts[path])
             *owners, name = name_part(_function(nodeid)).split("::")
             test_tree = test_trees[path]
-            if _defines(bases[path], owners, name):
+            if _function(nodeid) in collected_funcs:  # #2223: a case of a test that still runs
+                gone = cases_edited(bases[path], test_tree, owners, name, _defines)
+                gone = gone and not hidden(path, name)
+            elif _defines(bases[path], owners, name):
                 if path not in import_time:
                     import_time[path] = test_tree is not None and _import_time_uses_changed(
                         bases[path], test_tree
@@ -89,7 +93,7 @@ def classify_payload(data: dict) -> dict:
                         for func in collected_funcs
                     )
                 )
-            if gone and _runtime_exposes(exposed, path, name):
+            if gone and runtime_exposes(exposed, path, name):
                 gone = False
         (removed if gone else dropped).add(nodeid)
     return {"removed": sorted(removed), "dropped": sorted(dropped)}
@@ -120,13 +124,6 @@ def _hidden(tree, base, name, path, test_ids, base_ids) -> bool:
         return bool(kept - excused)  # counts, not a set
     except RecursionError:  # ast.dump of a very deep expression: not provably gone
         return True
-
-
-def _runtime_exposes(exposed, path, name) -> bool:
-    """Whether collect-only found an uncollected live test with this name in the file."""
-    return exposed is None or any(
-        _file(item) == path and item.rpartition("::")[2] == name for item in exposed
-    )
 
 
 def _kept_uncollected(tree, name, path, test_ids) -> bool:

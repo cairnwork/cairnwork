@@ -10,7 +10,9 @@ guard (collect_reader.py), on the test commit (``test_ids``). A base id missing 
   on the test commit: the author removed it, so its base outcome says nothing about the candidate
   and it is not required. Inherited ids qualify only when the origin and subclass scopes no longer
   mention the name, no uncollected binding remains, the origin id is also gone, no same-name test
-  remains collected in the file, and runtime collect-only reports no matching exposure;
+  remains collected in the file, and runtime collect-only reports no matching exposure. A test
+  that is still collected but lost a case is also removed when both files define it and the
+  ``parametrize`` decorators on it or its classes differ (#2223: the cases were edited);
 * ``dropped`` otherwise. The test commit made pytest stop collecting a base test without
   removing it (a changed base class, decorator, condition, or a test the base file inherits or
   builds dynamically, whose name was never in that file): the test commit is refused
@@ -140,12 +142,7 @@ def classify(
 ) -> CollectedSide:
     """Classify missing ids in a bounded subprocess; source callables are read in the parent."""
     base_ids, test_ids, edited = frozenset(base_ids), frozenset(test_ids), frozenset(edited)
-    collected_funcs = {_function(nodeid) for nodeid in test_ids}
-    needed = {
-        _file(nodeid)
-        for nodeid in base_ids - test_ids
-        if _file(nodeid) in edited and _function(nodeid) not in collected_funcs
-    }
+    needed = {_file(nodeid) for nodeid in base_ids - test_ids} & edited
     sources = {
         "test": {path: source(path) for path in sorted(needed)},
         "base": {path: base_source(path) for path in sorted(needed)},
