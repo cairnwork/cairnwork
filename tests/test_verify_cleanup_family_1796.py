@@ -168,7 +168,7 @@ def test_an_unreadable_process_keeps_the_marker_when_the_run_left_no_start_mark(
 
 def test_a_run_writes_its_start_mark_into_its_marker(tmp_path, monkeypatch):
     monkeypatch.setattr(proc_start, "boot_mark", lambda proc="/proc": "boot1 1000.0")
-    with module._marked(Intake(tmp_path), AID):
+    with module._marked(Intake(tmp_path), AID, None):
         assert (tmp_path / "verify-runs" / AID).read_text() == "boot1 1000.0"
 
 
