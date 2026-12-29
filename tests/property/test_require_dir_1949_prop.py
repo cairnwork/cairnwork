@@ -50,14 +50,23 @@ def _call(site: str, root: Path, path: Path) -> Any:
     fake: Any = SimpleNamespace(state=root, config=lambda: config, test_store=lambda: None)
     if site == "source":
         return vc._source(fake, root / "repo")
-    task = SimpleNamespace(repo=root, test_roots=(), import_paths=())
+    # a real request: submit's own task_from_payload is never patched (tests/test_lazy_names.py)
+    payload = {
+        "idempotency_key": "k",
+        "card_hash": "c",
+        "title": "t",
+        "instructions": "i",
+        "repo": str(root),
+        "base_commit": "0" * 40,
+        "allowed_files": ["a.py"],
+        "verifiers": [["v", ["true"]]],
+    }
     with pytest.MonkeyPatch.context() as patch:  # what submit does before and after the mirror
         patch.setattr(intake_module, "refuse_unmigrated", lambda _p: None)
-        patch.setattr(intake_module, "task_from_payload", lambda *_a: task)
         patch.setattr(intake_module, "check_task", lambda *_a, **_k: None)
         patch.setattr(intake_module, "check_submitted_paths", lambda *_a: None)
         patch.setattr(intake_module, "verify_single_branch", _passed)
-        return Intake.submit(fake, {})
+        return Intake.submit(fake, payload)
 
 
 @contextmanager
