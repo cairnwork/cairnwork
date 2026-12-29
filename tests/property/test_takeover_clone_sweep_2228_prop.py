@@ -33,6 +33,9 @@ PROCESS = st.tuples(st.sampled_from(INSIDE + OUTSIDE), st.booleans(), st.boolean
 
 def _fake_processes(patch, procs, runs):
     """Fake process table, readers and kill; returns (pids alive, pids signalled)."""
+    # no verifier account, whatever the host has: its Linux run root (/var/lib/cairnwork/runs) is
+    # not a sweep root of the macOS reader faked below, so it would skip every directory
+    patch.setattr(Intake, "verifier_account", lambda self: None)
     table = {FAKE + i: proc for i, proc in enumerate(procs)}
     alive, signalled = set(table), set()
     now = time.time()
