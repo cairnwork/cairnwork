@@ -8,10 +8,8 @@ from typing import Any
 
 from cairnwork.deferred_tests import OVERLAY_RULE
 from cairnwork.gitcmd import run_git
-from cairnwork.intake_request import IntakeRefused
 from cairnwork.notary_verify import binding_extras
 from cairnwork.run_tree import remove_tree as remove_tree
-from cairnwork.verifier_account import VerifierAccountError
 from cairnwork.verify_cleanup import leftovers, path_absent
 from cairnwork.workspace import WorkspaceError
 
@@ -28,23 +26,14 @@ def binding_of(task, head: str, test_files: tuple[str, ...], judged: str, plan) 
     }  # fmt: skip
 
 
-def drop_marker(marker: Path, intake: Any, *clones: Path) -> None:
+def drop_marker(marker: Path, run_root: Path, account: Any, *clones: Path) -> None:
     """The run ended: its marker goes once its clones and run directories are gone. One that
     stayed (a clone, a ``.work`` checkout, a private directory's ``run/``, also under the verifier
-    account's run root) keeps it, so every later clean-up names the attempt and tries again."""
-    if all(map(path_absent, clones)) and not _run_dirs_left(intake, marker.name):
+    account's run root) keeps it, so every later clean-up names the attempt and tries again.
+    ``account`` is the one the run started with, not looked up again: what it made is there."""
+    roots = [run_root] + ([account.run_root] if account is not None else [])
+    if all(map(path_absent, clones)) and not any(leftovers(r, marker.name) for r in roots):
         marker.unlink(missing_ok=True)
-
-
-def _run_dirs_left(intake: Any, attempt_id: str) -> bool:
-    """Only a look, as ``cleanup`` looks (``leftovers``): an account whose root cannot be checked
-    counts as something left."""
-    try:
-        account = intake.verifier_account()
-    except (IntakeRefused, VerifierAccountError, OSError, ValueError):
-        return True
-    roots = [intake.run_root] + ([account.run_root] if account is not None else [])
-    return any(leftovers(root, attempt_id) for root in roots)
 
 
 def remove_clone(remover, run_root, result) -> None:

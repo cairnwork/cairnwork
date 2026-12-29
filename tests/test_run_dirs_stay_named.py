@@ -9,7 +9,6 @@ from verify_helpers import FIX, base_of, candidate
 
 from cairnwork import verify_candidate as module
 from cairnwork.intake import Intake
-from cairnwork.verifier_account import VerifierAccountError
 from cairnwork.verify_parts import drop_marker
 
 REAL = shutil.rmtree
@@ -64,19 +63,16 @@ RUNS = [
 ]
 
 
+@pytest.mark.sandbox  # a VERIFIED run makes both directories; a refused one makes neither
 @pytest.mark.parametrize("how", ["too-deep", "read-only"])
 @pytest.mark.parametrize("which", ["work", "run"])
-@pytest.mark.parametrize(("files", "status"), RUNS)
-def test_a_run_dir_that_stays_is_named_until_it_is_gone(
-    project, state, monkeypatch, files, status, which, how
-):
+def test_a_run_dir_that_stays_is_named_until_it_is_gone(project, state, monkeypatch, which, how):
     hit: list = []
     with monkeypatch.context() as patch:
         _patch(patch, which, how, hit)
-        out = _run(state, project, files)
-        assert out["status"] == status, out  # the leftover does not change the run's own answer
-        if not hit:
-            pytest.skip(f"this run removes no {which} directory")
+        out = _run(state, project, {"src/calc.py": FIX})
+        assert out["status"] == "VERIFIED", out  # the leftover does not change the run's answer
+        assert hit and any(path.exists() for path in hit), hit  # the removal ran and failed
         (name,) = _markers(state)  # the directory stayed: the marker stays with it
         for _ in range(2):
             got = module.cleanup(Intake(state))
@@ -94,17 +90,6 @@ def test_a_run_that_leaves_nothing_has_no_marker(project, state, files, status):
     assert module.cleanup(Intake(state)) == {"cleaned": []}
 
 
-class _Intake:
-    def __init__(self, tmp, account):
-        self.run_root, self._account = tmp / "runs", account
-        self.run_root.mkdir()
-
-    def verifier_account(self):
-        if isinstance(self._account, Exception):
-            raise self._account
-        return self._account
-
-
 class _Account:
     def __init__(self, root):
         self.run_root = root
@@ -116,17 +101,20 @@ ATTEMPT = "a" + "0" * 16
 def _drop(tmp_path, account) -> bool:
     marker = tmp_path / ATTEMPT
     marker.write_text("")
-    drop_marker(marker, _Intake(tmp_path, account), tmp_path / "no-clone")
+    (runs := tmp_path / "runs").mkdir(exist_ok=True)
+    drop_marker(marker, runs, account, tmp_path / "no-clone")
     return marker.exists()
 
 
-def test_a_checkout_left_under_the_account_root_keeps_the_marker(tmp_path):
+def test_a_checkout_left_under_the_run_s_account_root_keeps_the_marker(tmp_path):
     (root := tmp_path / "account").mkdir()
     assert not _drop(tmp_path, _Account(root))  # nothing there: the marker goes
     (root / f"{ATTEMPT}-v-v0.work").mkdir()
-    (tmp_path / "runs").rmdir()
-    assert _drop(tmp_path, _Account(root))
+    assert _drop(tmp_path, _Account(root))  # the account the run started with, not looked up again
+    assert not _drop(tmp_path, None)  # without it the state's run root alone is clean
 
 
-def test_an_account_that_cannot_be_checked_keeps_the_marker(tmp_path):
-    assert _drop(tmp_path, VerifierAccountError("not trusted"))
+def test_a_checkout_left_under_the_state_s_run_root_keeps_the_marker(tmp_path):
+    (tmp_path / "runs").mkdir()
+    (tmp_path / "runs" / f"{ATTEMPT}-v-v0.priv" / "run").mkdir(parents=True)
+    assert _drop(tmp_path, None)

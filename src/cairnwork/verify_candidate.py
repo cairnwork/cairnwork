@@ -126,7 +126,7 @@ def verify_candidate(
     status, binding, uncomparable = "FAILED", None, None
     with runlock.held(intake.state / "ownership.sqlite", exclusive=False):
         _require_accepting(intake)  # a drain that came in while we waited for the lock
-        with _marked(intake, result.attempt_id):
+        with _marked(intake, result.attempt_id, account):
             try:
                 precheck(account, python)  # before _burn: an unusable account consumes no tests
                 binding = _judge(intake, task, source, specs, candidate, notary, result, ctx)
@@ -335,7 +335,7 @@ def _same_file(fd: int, path: Path) -> bool:
 
 
 @contextmanager
-def _marked(intake: Intake, attempt_id: str) -> Iterator[None]:
+def _marked(intake: Intake, attempt_id: str, account: Any = None) -> Iterator[None]:
     """Hold a locked marker file for the duration of a run. The lock is taken before the marker
     counts, and only if the path still names the file we locked (a cleaner may have removed it)."""
     path = intake.state / "verify-runs" / attempt_id
@@ -350,7 +350,7 @@ def _marked(intake: Intake, attempt_id: str) -> Iterator[None]:
     write_start_mark(fd)
     clones = intake.state / "verify-scratch" / attempt_id, intake.run_root / attempt_id
     try:  # an interrupt keeps the marker: the next run's cleanup then sweeps this attempt
-        with unless_interrupted(partial(drop_marker, path, intake, *clones)):
+        with unless_interrupted(partial(drop_marker, path, intake.run_root, account, *clones)):
             yield
     finally:
         os.close(fd)
