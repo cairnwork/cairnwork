@@ -13,6 +13,8 @@ from cairnwork.p2p_bindings import binds_in_scope, rebinds_by_string
 from cairnwork.p2p_nodes import skeleton
 
 _DEFS = (ast.FunctionDef, ast.AsyncFunctionDef)
+# builtins an annotation may subscript or combine, while the file binds no other thing to the name
+_TYPES = ("bool", "bytes", "dict", "float", "frozenset", "int", "list", "set", "str", "tuple")
 
 
 @cache  # once per function, however many of its cases are gone
@@ -22,7 +24,8 @@ def cases_edited(base, test, chain: tuple[str, ...], defines) -> bool:
     (``_rest``). A case that goes away any other way (a fixture's params, a hook, a constant the
     decorator only names), any other code that changed (an added import or helper too), a name
     bound a second time, a ``pytest`` that is not plainly the imported one, or a changed
-    import-time expression that runs code is not shown to be an edit of the cases: it stays
+    import-time expression that may run code (a changed ``parametrize`` takes literals only) is
+    not shown to be an edit of the cases: it stays
     dropped. The caller also requires that the test commit changes no other file."""
     *owners, name = chain
     if not (defines(base, owners, name) and defines(test, owners, name)):
@@ -111,7 +114,19 @@ def _changes_are_plain(base: ast.Module, test: ast.Module, chain: tuple[str, ...
     from what another part of the file builds."""
     (old, old_exprs), (new, new_exprs) = (_import_time(tree, chain) for tree in (base, test))
     exprs = old_exprs | new_exprs
-    return all(_plain(*exprs[key]) for key in (old - new) + (new - old))
+    types = {t for t in _TYPES if not (_rebound(base, t) or _rebound(test, t))}
+    return all(_plain(*exprs[key], types) for key in (old - new) + (new - old))
+
+
+def _rebound(tree: ast.Module, name: str) -> bool:
+    """Whether anything in the file, an import too, may bind the builtin ``name`` (``*`` imports
+    are already refused by ``_plain_pytest``)."""
+    return rebinds_by_string(tree, name) or any(
+        (n.asname or n.name.partition(".")[0]) == name
+        if isinstance(n, ast.alias)
+        else name in _bound_names(n)
+        for n in ast.walk(tree)
+    )
 
 
 def _import_time(tree: ast.Module, chain: tuple[str, ...]) -> tuple[Counter, dict]:
@@ -135,9 +150,10 @@ def _import_time(tree: ast.Module, chain: tuple[str, ...]) -> tuple[Counter, dic
     return count, exprs
 
 
-def _plain(expr: ast.expr, annotation: bool) -> bool:
-    """Names, literals, lists and tuples of them, and ``pytest.mark`` / ``pytest.param``: no
-    call, operator or attribute that could run other code. An annotation may also subscript."""
+def _plain(expr: ast.expr, annotation: bool, types: set[str]) -> bool:
+    """Names, constants, lists and tuples of them, ``pytest`` attributes, and ``pytest`` marks or
+    params of literals: nothing that runs other code. An annotation may also subscript and ``|``
+    the builtin ``types``."""
     plain = (
         ast.Constant,
         ast.Name,
@@ -146,9 +162,8 @@ def _plain(expr: ast.expr, annotation: bool) -> bool:
         ast.keyword,
         ast.expr_context,
         ast.unaryop,
+        *((ast.BitOr,) if annotation else ()),
     )
-    if annotation:
-        plain += (ast.Subscript, ast.BinOp, ast.BitOr)
     for node in ast.walk(expr):
         if isinstance(node, plain):
             continue
@@ -158,22 +173,35 @@ def _plain(expr: ast.expr, annotation: bool) -> bool:
             continue
         if isinstance(node, ast.Call) and _plain_call(node):
             continue
+        if annotation and isinstance(node, ast.Subscript | ast.BinOp):
+            if all(n.id in types for n in ast.walk(node) if isinstance(n, ast.Name)):
+                continue
         return False
     return True
 
 
 def _plain_call(call: ast.Call) -> bool:
-    """A ``pytest`` mark or param; ``parametrize`` calls what ``ids`` names, so only builtins."""
+    """A ``pytest`` mark or param given only literals and named keywords. pytest iterates or calls
+    what ``parametrize`` is given, and a mark applies itself to an object it is handed, so a name
+    or a ``**`` mapping there can run code of the file."""
     func = ast.unparse(call.func)
+    if _root(call.func) != "pytest":  # a call of a call too: ``pytest.mark.x()(test_a)``
+        return False
     if not (func == "pytest.param" or func.startswith("pytest.mark.")):
         return False
-    if func != "pytest.mark.parametrize":
-        return True
-    return len(call.args) <= 2 and all(
-        not isinstance(k.value, ast.Name) or k.value.id in {"str", "repr"}
-        for k in call.keywords
-        if k.arg == "ids"
+    return all(_literal(a) for a in call.args) and all(
+        k.arg is not None and _literal(k.value) for k in call.keywords
     )
+
+
+def _literal(node: ast.expr) -> bool:
+    """Whether a value names nothing of the file: no name in it, and no attribute but a
+    ``pytest`` mark. ``_plain`` walks into calls and unary operators and judges them itself."""
+    if isinstance(node, ast.Constant | ast.Call | ast.UnaryOp):
+        return True
+    if isinstance(node, ast.List | ast.Tuple):
+        return all(_literal(item) for item in node.elts)
+    return isinstance(node, ast.Attribute) and ast.unparse(node).startswith("pytest.mark.")
 
 
 def _rest(tree: ast.Module, chain: tuple[str, ...]) -> tuple[list[str], list[str]]:

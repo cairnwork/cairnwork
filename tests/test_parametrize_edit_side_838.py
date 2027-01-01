@@ -100,6 +100,8 @@ RUNS_CODE = {
     "mark-takes-a-name": OTHER.format("x=pytest.mark.slow(OBJ)"),
     "annotation-subscript": OTHER.format("x: OBJ[0]"),
     "annotation-union": OTHER.format("x: OBJ | None"),
+    "default-subscript": OTHER.format("x=dict[0]"),
+    "call-of-a-call": OTHER.format("x=pytest.mark.slow()(1)"),
 }
 
 
@@ -112,8 +114,8 @@ def test_a_case_edit_with_changed_import_time_code_stays_dropped(shape):
 @pytest.mark.parametrize(
     "head",
     ["list = OBJ\n", "from helpers import *\n", "class H:\n    list = OBJ\n",
-     "import builtins\nbuiltins.list = OBJ\n"],
-    ids=["assigned", "star-import", "class-body", "on-builtins"],
+     "import builtins\nbuiltins.list = OBJ\n", "from helpers import OBJ as list\n"],
+    ids=["assigned", "star-import", "class-body", "on-builtins", "import-as"],
 )  # fmt: skip
 def test_an_annotation_on_a_rebound_builtin_stays_dropped(head):
     base = TWO.replace("import pytest\n", "import pytest\n" + head)
