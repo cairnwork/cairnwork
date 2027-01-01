@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
-from cairnwork.gitcmd import GitCommandError, run_git
+from cairnwork.gitcmd import GitCommandError, remove_index_paths, run_git, run_git_bytes
 from cairnwork.refusal_types import CandidateRejected, _shown_detail
 
 _REGULAR = ("100644", "100755")
@@ -97,10 +97,10 @@ def overlay_tree(
 ) -> str:  # fmt: skip
     """``overlay-v1`` (#229): head's tree with each test path replaced or added by its regular
     file (100644/100755) in test_commit and each ``deleted`` path removed (#798: it must be absent
-    from test_commit, and not also in ``paths``); symlinks, gitlinks and paths with ``..`` or
-    ``.git`` are refused. Plumbing only, in the private index ``index`` (read-tree, update-index
-    --cacheinfo or --force-remove, write-tree), so worktree, attributes and config play no part: the
-    verifier and the receiver (cairnwork_attest.verify_binding) rebuild the same tree id."""
+    or a directory in test_commit, and not also in ``paths``). Symlinks, gitlinks and paths with
+    ``..`` or ``.git`` are refused. The verifier and the receiver (cairnwork_attest.verify_binding)
+    rebuild the same tree id using a private index (read-tree, update-index --cacheinfo or
+    --index-info, write-tree)."""
     try:
         run_git(repo, "read-tree", head, index_file=index)
         for path in (*paths, *deleted):
@@ -109,13 +109,18 @@ def overlay_tree(
                 raise TestCommitRejected("OVERLAY_UNSUPPORTED_ENTRY", repr(path))
         if set(paths) & set(deleted):
             raise TestCommitRejected("OVERLAY_UNSUPPORTED_ENTRY", "a path both laid and deleted")
-        for path in deleted:
-            kept = run_git(repo, "ls-tree", "-z", test_commit, "--", path).strip("\0").split()[1:2]
-            if kept and kept != ["tree"]:  # a directory in its place is a file-to-directory swap
-                raise TestCommitRejected(
-                    "OVERLAY_UNSUPPORTED_ENTRY", f"deleted path in tests {path!r}"
-                )
-            run_git(repo, "update-index", "--force-remove", "--", path, index_file=index)
+        if deleted:
+            # Recursive ls-tree omits directories, so a file-to-directory swap is allowed.
+            listed = run_git_bytes(
+                repo, "ls-tree", "-r", "-z", "--full-tree", "--name-only", test_commit
+            )
+            kept = set(listed.split(b"\0"))
+            for path in deleted:
+                if path.encode() in kept:
+                    raise TestCommitRejected(
+                        "OVERLAY_UNSUPPORTED_ENTRY", f"deleted path in tests {path!r}"
+                    )
+            remove_index_paths(repo, index, deleted)
         for path in paths:
             meta, _, name = run_git(repo, "ls-tree", "-z", test_commit, "--", path).partition("\t")
             mode, kind, blob = (meta.split() + ["", "", ""])[:3]

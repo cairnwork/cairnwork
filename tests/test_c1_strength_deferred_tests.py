@@ -36,7 +36,7 @@ def test_nested_test_root_checks_each_base_component(monkeypatch):
 
     def git(_repo: Path, *args: object, **_kwargs: object) -> str:
         calls.append(args)
-        return "040000 tree abc\ttests\0" if len(calls) == 1 else "100644 blob def\ttests/unit\0"
+        return "040000 tree abc\ttests\0" if len(calls) == 1 else "100644 blob def\tunit\0"
 
     monkeypatch.setattr(dt, "run_git", git)
     with pytest.raises(Rejected) as caught:
@@ -44,7 +44,7 @@ def test_nested_test_root_checks_each_base_component(monkeypatch):
 
     assert caught.value.code == "TEST_ROOT_NOT_A_DIRECTORY"
     assert len(calls) == 2
-    assert calls[1][-2:] == ("--", "tests/")
+    assert calls[1][-1] == "abc"  # the parent tree by id, no path argument (#2306)
 
 
 def test_tree_distinguishes_missing_blob_from_a_present_unreadable_blob(repo, monkeypatch):
