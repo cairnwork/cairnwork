@@ -175,7 +175,8 @@ NO_NEW_BINDING = {
 
 
 def _between(repo: Path, before: str | None, after: str) -> frozenset[str]:
-    base = _commit(repo, {"README": "x", **({FILE: before} if before else {})})
+    tree = {"README": "x", "shared_checks.py": "", **({FILE: before} if before else {})}
+    base = _commit(repo, tree)
     return new_tests(repo, base, _commit(repo, {FILE: after}), (FILE,))
 
 
@@ -199,10 +200,103 @@ def test_an_import_that_adds_no_second_binding_is_accepted(
     assert f"{FILE}::test_ping" in _between(tmp_path, before, after)
 
 
+BINDINGS = {  # every way but an exempt import under its own name to bind {n}
+    "class": "class {n}:\n    pass\n",
+    "def": "def {n}():\n    pass\n",
+    "assign": "{n} = make()\n",
+    "literal-assign": "{n} = None\n",
+    "unpack": "{n}, rest = make()\n",
+    "annotated": "{n}: type = make()\n",
+    "annotation-only": "{n}: type\n",
+    "augmented": "{n} += make()\n",
+    "walrus": "print(({n} := make()))\n",
+    "for": "for {n} in make():\n    pass\n",
+    "with": "with make() as {n}:\n    pass\n",
+    "match-capture": "match make():\n    case {n}:\n        pass\n",
+    "match-star": "match make():\n    case [*{n}]:\n        pass\n",
+    "match-rest": "match make():\n    case {{**{n}}}:\n        pass\n",
+    "from-import-as": "from shared_checks import Suite as {n}\n",
+    "exempt-module-as": "from unittest import Suite as {n}\n",
+    "import-as": "import shared_checks as {n}\n",
+    "plain-import": "import {n}\n",
+    "other-source": "from shared_checks import {n}\n",
+    "relative-import": "from .shared_checks import {n}\n",
+    "type-alias": "type {n} = int\n",
+    "global": "def f():\n    global {n}\n",
+    "except-as": "try:\n    pass\nexcept Exception as {n}:\n    pass\n",
+    "del": "del {n}\n",
+    "del-then-bind": "{n} = 1\ndel {n}\n{n} = make()\n",
+    "in-function": "def f():\n    {n} = make()\n",
+    "in-class-body": "class Holder:\n    {n} = make()\n",
+}
+EXEMPT = [("pytest", "TestReport"), ("fastapi.testclient", "TestClient"), ("unittest", "TestCase")]
+PLACES = {  # (base file or None, test commit file)
+    "added-to-a-file-that-binds": lambda b, i: (b, b + i + VIS),
+    "new-file": lambda b, i: (None, b + i + VIS),
+}
+
+
+@pytest.mark.parametrize(("module", "name"), EXEMPT)
+@pytest.mark.parametrize("place", PLACES)
+@pytest.mark.parametrize("how", [*BINDINGS, "star-import"])
+def test_a_name_bound_any_other_way_is_not_exempt(
+    tmp_path: Path, how: str, place: str, module: str, name: str
+) -> None:
+    binding = BINDINGS.get(how, "from shared_checks import *\n").format(n=name)
+    before, after = PLACES[place](binding, f"from {module} import {name}\n")
+    with pytest.raises(TestCommitRejected) as caught:
+        _between(tmp_path, before, after)
+    assert caught.value.code == "DEFERRED_TESTS_UNREADABLE"
+
+
+@pytest.mark.parametrize(("module", "name"), EXEMPT)
+@pytest.mark.parametrize("place", PLACES)
+@pytest.mark.parametrize("how", BINDINGS)
+def test_the_same_binding_of_another_name_keeps_the_exemption(
+    tmp_path: Path, how: str, place: str, module: str, name: str
+) -> None:
+    binding = BINDINGS[how].format(n="other")
+    before, after = PLACES[place](binding, f"from {module} import {name}\n")
+    assert f"{FILE}::test_ping" in _between(tmp_path, before, after)
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "name"),
+    [
+        ("unittest", "django.test", "TestCase"),
+        ("django.test", "unittest", "TestCase"),
+        ("fastapi.testclient", "starlette.testclient", "TestClient"),
+        ("_pytest.reports", "pytest", "TestReport"),
+    ],
+)
+def test_two_exempt_imports_of_one_name_are_accepted(
+    tmp_path: Path, first: str, second: str, name: str
+) -> None:
+    imports = f"try:\n    from {first} import {name}\n"
+    imports += f"except ImportError:\n    from {second} import {name} as {name}\n"
+    assert _new_tests(tmp_path, imports) == {f"{FILE}::test_ping"}
+
+
+@pytest.mark.parametrize(
+    "imports",
+    [
+        "from django.test import TransactionTestCase as TestCase",
+        "from unittest import IsolatedAsyncioTestCase as TestCase",
+    ],
+)
+def test_a_framework_class_imported_only_as_testcase_is_accepted(
+    tmp_path: Path, imports: str
+) -> None:
+    assert _new_tests(tmp_path, imports) == {f"{FILE}::test_ping"}
+
+
 @pytest.mark.sandbox
-def test_a_helper_import_over_a_same_name_class_is_refused_end_to_end(project, tmp_path):
+@pytest.mark.parametrize("bound_by", ["class", "assignment"])
+def test_a_helper_import_over_a_bound_name_is_refused_end_to_end(project, tmp_path, bound_by):
     suite = "class Suite:\n    def test_h(self):\n        assert False\n"
     cls, imp = _parts("pytest", "TestReport")
+    if bound_by == "assignment":
+        cls = cls.replace("class TestReport:", "class Held:") + "TestReport = Held\n"
     conftest = (project / "tests/conftest.py").read_text()
     conftest += f"import pytest\n{suite}pytest.TestReport = Suite\n"
     commit_change(project, {"tests/conftest.py": conftest, "tests/test_regression.py": cls})

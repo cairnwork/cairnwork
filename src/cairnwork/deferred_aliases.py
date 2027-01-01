@@ -1,11 +1,15 @@
-"""Program-order snapshots for same-file class aliases in deferred test collection."""
+"""What a deferred test file binds: program-order snapshots for same-file class aliases, and
+which names an import may be exempt under (cw#2223)."""
 
 from __future__ import annotations
 
 import ast
 import re
+from collections.abc import Container
 
 _DEFS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+_HELPERS = {"fastapi.testclient": "TestClient", "starlette.testclient": "TestClient",
+            "_pytest.reports": "TestReport", "pytest": "TestReport"}  # fmt: skip
 
 
 def class_aliases(body: list[ast.stmt]) -> dict[int, dict[str, str]]:
@@ -111,3 +115,35 @@ def _rebound(tree: ast.Module) -> set[str] | None:
         elif isinstance(node, ast.MatchMapping) and node.rest:
             rebound.add(node.rest)
     return rebound
+
+
+def exempt_names(node: ast.ImportFrom, local: Container[str] | None) -> set[str]:
+    """The names this import may bind without counting as a test: ``TestCase`` and the module's
+    ``_HELPERS`` class, for an absolute import of a module the tree cannot shadow (``local``)."""
+    module = node.module or ""
+    if local is None or node.level or module.split(".", 1)[0] in local:
+        return set()
+    return {"TestCase", _HELPERS.get(module, "TestCase")}
+
+
+def bound_otherwise(tree: ast.Module, local: Container[str] | None) -> set[str]:
+    """Names the file binds, at any depth, by anything but an exempt import under its own name:
+    such a name is never exempt. With a star import that is every name that could be. A trusted
+    module's other class imported as ``TestCase`` counts only beside an own-name import of it."""
+    rebound = _rebound(tree)
+    if rebound is None:
+        return {"TestCase", *_HELPERS.values()}
+    own: set[str] = set()
+    aliased: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            trusted = exempt_names(node, local) if isinstance(node, ast.ImportFrom) else set()
+            for alias in node.names:
+                name = (alias.asname or alias.name).split(".")[0]
+                if name in trusted and name == alias.name:
+                    own.add(name)
+                elif name in trusted and name == "TestCase":
+                    aliased.add(name)
+                else:
+                    rebound.add(name)
+    return rebound | (own & aliased)
