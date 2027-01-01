@@ -7,6 +7,7 @@ ids, as in production (``<attempt>-fct0`` against ``<attempt>-b``). The two id s
 The sensitivity controls run the same probe against deliberately leaky guard variants and must give
 different sets, so the detector itself is pinned. Real runs under the sandbox, owner path."""
 
+import secrets
 import sys
 import time
 
@@ -23,7 +24,7 @@ from cairnwork.verify_context import VerifyContext
 
 sandbox = pytest.mark.sandbox
 PATH = "tests/test_probe.py"
-ATTEMPT = "a0123456789abcdef"
+ATTEMPT = "a" + secrets.token_hex(8)  # its own: other files sweep for the fixed one (#1939)
 # a Core-shaped real run (<attempt>-v: it keeps its verify log, so recovery marks its private
 # directory) against the quiet collect run of the same attempt, as in production
 QUIET, REAL = (f"{ATTEMPT}-fct0", True), (f"{ATTEMPT}-v", False)

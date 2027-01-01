@@ -222,6 +222,8 @@ def test_every_git_read_of_a_patch_carries_a_positive_byte_cap(body: str) -> Non
 @given(st.sampled_from(["fetch", "push", "ls-remote", "rev-parse", "cat-file"]), st.integers(1, 9))
 def test_publish_git_is_bounded_and_a_timeout_is_a_failure(sub: str, n: int) -> None:
     publish = _need("cairnwork_attest.publish")
+    # cached: let the real git answer before the fake does (#1788)
+    _need("cairnwork.gitversion").require_no_lazy_fetch()
 
     def run(argv: list[str], **kwargs: Any) -> Any:
         timeout = kwargs.get("timeout")
