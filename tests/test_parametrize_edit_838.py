@@ -253,23 +253,6 @@ def test_a_case_lost_by_its_decorator_alone_is_removed(shape):
     assert run(base, test, gone, kept) == ({f"t.py::{gone}"}, set())
 
 
-@pytest.mark.parametrize(
-    ("changed", "removed"),
-    [
-        (("t.py", "tests/test_other.py"), True),
-        (("t.py", "tests/other_test.py"), True),
-        (("t.py", "tests/cases_h.py"), False),
-        (("t.py", "tests/test_cases.json"), False),
-        (None, False),
-    ],
-    ids=["test-module", "suffix-test-module", "helper-module", "data-file", "no-fact"],
-)
-def test_another_changed_file_that_can_hold_the_cases_keeps_it_dropped(changed, removed):
-    got = run(TWO, ONE, "test_a[2]", "test_a[1]", changed=changed)
-    lost = {"t.py::test_a[2]"}
-    assert got == ((lost, set()) if removed else (set(), lost))
-
-
 @pytest.mark.sandbox
 @pytest.mark.parametrize("good", [True, False], ids=["fix", "breaks-sub"])
 def test_an_edited_case_is_accepted_end_to_end(repo, tmp_path, good):

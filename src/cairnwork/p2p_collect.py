@@ -13,8 +13,9 @@ guard (collect_reader.py), on the test commit (``test_ids``). A base id missing 
   remains collected in the file, and runtime collect-only reports no matching exposure. A test
   that is still collected but lost a case is also removed when both files define it, the
   ``parametrize`` decorators on it or its classes differ, nothing else in the file differs but
-  other test functions, and the test commit changes no file other than test modules (#2223: the
-  cases were edited). A commit that edits cases and also adds an import or a helper is refused;
+  other test functions, ``pytest`` is the imported one, no changed import-time expression of a
+  test runs code, and the test commit changes no other file (#2223: the cases were edited). A
+  commit that edits cases and also adds an import, a helper or another file is refused;
 * ``dropped`` otherwise. The test commit made pytest stop collecting a base test without
   removing it (a changed base class, decorator, condition, or a test the base file inherits or
   builds dynamically, whose name was never in that file): the test commit is refused

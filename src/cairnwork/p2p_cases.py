@@ -5,10 +5,11 @@ from __future__ import annotations
 
 import ast
 import copy
+from collections import Counter
 from functools import cache
 
 from cairnwork.node_file import file_part
-from cairnwork.p2p_bindings import binds_in_scope
+from cairnwork.p2p_bindings import binds_in_scope, rebinds_by_string
 from cairnwork.p2p_nodes import skeleton
 
 _DEFS = (ast.FunctionDef, ast.AsyncFunctionDef)
@@ -19,8 +20,10 @@ def cases_edited(base, test, chain: tuple[str, ...], defines) -> bool:
     """Both files define the test at ``chain`` itself, its ``pytest.mark.parametrize`` decorators
     or those of its classes differ, and nothing else differs but other test functions
     (``_rest``). A case that goes away any other way (a fixture's params, a hook, a constant the
-    decorator only names), any other code that changed (an added import or helper too), or a
-    name bound a second time is not shown to be an edit of the cases: it stays dropped."""
+    decorator only names), any other code that changed (an added import or helper too), a name
+    bound a second time, a ``pytest`` that is not plainly the imported one, or a changed
+    import-time expression that runs code is not shown to be an edit of the cases: it stays
+    dropped. The caller also requires that the test commit changes no other file."""
     *owners, name = chain
     if not (defines(base, owners, name) and defines(test, owners, name)):
         return False
@@ -30,21 +33,11 @@ def cases_edited(base, test, chain: tuple[str, ...], defines) -> bool:
             return False
         if before[0] == after[0] or before[1] != after[1]:
             return False
-        return _rest(base, chain) == _rest(test, chain)
+        if not (_plain_pytest(base) and _plain_pytest(test)):
+            return False
+        return _changes_are_plain(base, test, chain) and _rest(base, chain) == _rest(test, chain)
     except RecursionError:  # ast.dump of a very deep expression: not provably edited
         return False
-
-
-def only_test_modules(changed: list[str] | None, path: str) -> bool:
-    """Whether every file the test commit changed is ``path`` or named as a test module: a
-    helper or data file can hold the cases the decorator only names."""
-    return changed is not None and all(
-        item == path or _test_module(item.rpartition("/")[2]) for item in changed
-    )
-
-
-def _test_module(file: str) -> bool:
-    return file.endswith(".py") and (file.startswith("test_") or file.endswith("_test.py"))
 
 
 def _decorators(tree: ast.Module, chain: tuple[str, ...]) -> tuple[list, list] | None:
@@ -69,6 +62,118 @@ def _decorators(tree: ast.Module, chain: tuple[str, ...]) -> tuple[list, list] |
 
 def _is_parametrize(node: ast.expr) -> bool:
     return isinstance(node, ast.Call) and ast.unparse(node.func) == "pytest.mark.parametrize"
+
+
+def _plain_pytest(tree: ast.Module) -> bool:
+    """Whether ``pytest`` is bound only by a plain ``import pytest`` and nothing in the file
+    stores over it or its ``mark.parametrize``."""
+    if any(rebinds_by_string(tree, name) for name in ("pytest", "mark", "parametrize")):
+        return False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and not isinstance(node.ctx, ast.Load):
+            if _root(node) == "pytest":
+                return False
+        elif isinstance(node, ast.Import):
+            if any(a.asname == "pytest" and a.name != "pytest" for a in node.names):
+                return False
+        elif isinstance(node, ast.ImportFrom):
+            if any(a.name == "*" or (a.asname or a.name) == "pytest" for a in node.names):
+                return False
+        elif "pytest" in _bound_names(node):
+            return False
+    return True
+
+
+def _bound_names(node: ast.AST) -> tuple:
+    """The names a node other than an import binds, by its own fields."""
+    if isinstance(node, ast.Name):
+        return () if isinstance(node.ctx, ast.Load) else (node.id,)
+    if isinstance(node, ast.Global | ast.Nonlocal):
+        return tuple(node.names)
+    if isinstance(node, ast.arg):
+        return (node.arg,)
+    if isinstance(node, ast.MatchMapping):
+        return (node.rest,)
+    if isinstance(node, ast.alias):  # judged with its import statement
+        return ()
+    return (getattr(node, "name", None),)
+
+
+def _root(node: ast.expr) -> str | None:
+    while isinstance(node, ast.Attribute):
+        node = node.value
+    return node.id if isinstance(node, ast.Name) else None
+
+
+def _changes_are_plain(base: ast.Module, test: ast.Module, chain: tuple[str, ...]) -> bool:
+    """Whether every import-time expression of a test function (or of a class on ``chain``) that
+    one side has and the other does not runs no code of the file: such code can take a case away
+    from what another part of the file builds."""
+    (old, old_exprs), (new, new_exprs) = (_import_time(tree, chain) for tree in (base, test))
+    exprs = old_exprs | new_exprs
+    return all(_plain(*exprs[key]) for key in (old - new) + (new - old))
+
+
+def _import_time(tree: ast.Module, chain: tuple[str, ...]) -> tuple[Counter, dict]:
+    count, exprs = Counter(), {}
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.ClassDef, *_DEFS)):
+            continue
+        if not (node.name in chain or (isinstance(node, _DEFS) and node.name.startswith("test"))):
+            continue
+        found = [(d, False) for d in node.decorator_list]
+        if isinstance(node, _DEFS):
+            args = node.args
+            found += [(d, False) for d in [*args.defaults, *args.kw_defaults] if d is not None]
+            every = [*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg]
+            notes = [node.returns, *(a.annotation for a in every if a is not None)]
+            found += [(n, True) for n in notes if n is not None]
+        for expr, annotation in found:
+            key = (ast.dump(expr), annotation)
+            count[key] += 1
+            exprs[key] = (expr, annotation)
+    return count, exprs
+
+
+def _plain(expr: ast.expr, annotation: bool) -> bool:
+    """Names, literals, lists and tuples of them, and ``pytest.mark`` / ``pytest.param``: no
+    call, operator or attribute that could run other code. An annotation may also subscript."""
+    plain = (
+        ast.Constant,
+        ast.Name,
+        ast.List,
+        ast.Tuple,
+        ast.keyword,
+        ast.expr_context,
+        ast.unaryop,
+    )
+    if annotation:
+        plain += (ast.Subscript, ast.BinOp, ast.BitOr)
+    for node in ast.walk(expr):
+        if isinstance(node, plain):
+            continue
+        if isinstance(node, ast.UnaryOp) and isinstance(node.operand, ast.Constant):
+            continue
+        if isinstance(node, ast.Attribute) and _root(node) == "pytest":
+            continue
+        if isinstance(node, ast.Call) and _plain_call(node):
+            continue
+        return False
+    return True
+
+
+def _plain_call(call: ast.Call) -> bool:
+    """A ``pytest`` mark or param; ``parametrize`` calls what ``ids`` names, so only builtins."""
+    func = ast.unparse(call.func)
+    if not (func == "pytest.param" or func.startswith("pytest.mark.")):
+        return False
+    if func != "pytest.mark.parametrize":
+        return True
+    return len(call.args) <= 2 and all(
+        not isinstance(k.value, ast.Name) or k.value.id in {"str", "repr"}
+        for k in call.keywords
+        if k.arg == "ids"
+    )
 
 
 def _rest(tree: ast.Module, chain: tuple[str, ...]) -> tuple[list[str], list[str]]:

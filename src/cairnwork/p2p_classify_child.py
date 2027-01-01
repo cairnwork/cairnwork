@@ -20,7 +20,7 @@ from cairnwork.p2p_bindings import (
     rebinds_by_string,
     walk_without_nested_classes,
 )
-from cairnwork.p2p_cases import cases_edited, only_test_modules, runtime_exposes
+from cairnwork.p2p_cases import cases_edited, runtime_exposes
 from cairnwork.p2p_function import _function
 from cairnwork.p2p_import_time import _import_time_uses_changed
 from cairnwork.p2p_simple_module import _simple_test_module, _utf8_source
@@ -62,7 +62,7 @@ def classify_payload(data: dict) -> dict:
             test_tree = test_trees[path]
             if _function(nodeid) in collected_funcs:  # #2223: a case of a test that still runs
                 gone = cases_edited(bases[path], test_tree, (*owners, name), _defines)
-                gone = gone and only_test_modules(changed, path) and not hidden(path, name)
+                gone = gone and changed == [path] and not hidden(path, name)
             elif _defines(bases[path], owners, name):
                 if path not in import_time:
                     import_time[path] = test_tree is not None and _import_time_uses_changed(
