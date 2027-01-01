@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import ast
 import copy
-from collections import Counter
 from functools import cache
 
 from cairnwork.node_file import file_part
@@ -23,9 +22,9 @@ def cases_edited(base, test, chain: tuple[str, ...], defines) -> bool:
     or those of its classes differ, and nothing else differs but other test functions
     (``_rest``). A case that goes away any other way (a fixture's params, a hook, a constant the
     decorator only names), any other code that changed (an added import or helper too), a name
-    bound a second time, a ``pytest`` that is not plainly the imported one, or a changed
-    import-time expression that may run code (a changed ``parametrize`` takes literals only) is
-    not shown to be an edit of the cases: it stays
+    bound a second time, a ``pytest`` that is not plainly the imported one, or an added,
+    removed or moved import-time expression that may run code (a changed ``parametrize`` takes
+    literals only) is not shown to be an edit of the cases: it stays
     dropped. The caller also requires that the test commit changes no other file."""
     *owners, name = chain
     if not (defines(base, owners, name) and defines(test, owners, name)):
@@ -109,14 +108,11 @@ def _root(node: ast.expr) -> str | None:
 
 
 def _changes_are_plain(base: ast.Module, test: ast.Module, chain: tuple[str, ...]) -> bool:
-    """Whether every import-time expression of a test function (or of a class on ``chain``) that
-    one side has and the other does not runs no code of the file: such code can take a case away
-    from what another part of the file builds."""
-    (old, old_exprs), (new, new_exprs) = (_import_time(tree, chain) for tree in (base, test))
-    exprs = old_exprs | new_exprs
+    """Whether both files run the same code at import and collection, in the same order around
+    the test at ``chain``: such code can take a case away from what another part of the file
+    builds, so adding, removing or moving it is not an edit of the cases."""
     types = {t for t in _TYPES if not (_rebound(base, t) or _rebound(test, t))}
-    changed = (exprs[key] for key in (old - new) + (new - old))
-    return all(_plain(expr, annotation, types) for expr, annotation in changed)
+    return _run_order(base, chain, types) == _run_order(test, chain, types)
 
 
 def _rebound(tree: ast.Module, name: str) -> bool:
@@ -130,25 +126,34 @@ def _rebound(tree: ast.Module, name: str) -> bool:
     )
 
 
-def _import_time(tree: ast.Module, chain: tuple[str, ...]) -> tuple[Counter, dict]:
-    count, exprs = Counter(), {}
-    for node in ast.walk(tree):
-        if not isinstance(node, (ast.ClassDef, *_DEFS)):
-            continue
-        if not (node.name in chain or (isinstance(node, _DEFS) and node.name.startswith("test"))):
-            continue
-        found = [(d, False) for d in node.decorator_list]
-        if isinstance(node, _DEFS):
-            args = node.args
-            found += [(d, False) for d in [*args.defaults, *args.kw_defaults] if d is not None]
-            every = [*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg]
-            notes = [node.returns, *(a.annotation for a in every if a is not None)]
-            found += [(n, True) for n in notes if n is not None]
-        for expr, annotation in found:
-            key = (ast.dump(expr), annotation)
-            count[key] += 1
-            exprs[key] = (expr, annotation)
-    return count, exprs
+def _run_order(tree: ast.Module, chain: tuple[str, ...], types: set[str]) -> list[str]:
+    """In source order: an empty string where the test at ``chain`` is defined, and the dump of
+    each import-time expression of a test function (or of a class on ``chain``) that may run
+    code of the file."""
+    found = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.ClassDef, *_DEFS))
+        and (node.name in chain or (isinstance(node, _DEFS) and node.name.startswith("test")))
+    ]
+    order = []
+    for node in sorted(found, key=lambda node: node.lineno):
+        if node.name == chain[-1]:
+            order.append("")
+        order += [ast.dump(e) for e, note in _import_time(node) if not _plain(e, note, types)]
+    return order
+
+
+def _import_time(node) -> list[tuple[ast.expr, bool]]:
+    """The expressions a definition runs when it is made, each with whether it annotates."""
+    found = [(d, False) for d in node.decorator_list]
+    if isinstance(node, _DEFS):
+        args = node.args
+        found += [(d, False) for d in [*args.defaults, *args.kw_defaults] if d is not None]
+        every = [*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg]
+        notes = [node.returns, *(a.annotation for a in every if a is not None)]
+        found += [(n, True) for n in notes if n is not None]
+    return found
 
 
 def _plain(expr: ast.expr, annotation: bool, types: set[str]) -> bool:
