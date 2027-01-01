@@ -261,11 +261,7 @@ def run_git_bytes(
     repo: Path, *args: str, timeout: float = GIT_TIMEOUT_SECONDS, stdin: bytes | None = None,
     max_bytes: int | None = None,
 ) -> bytes:  # fmt: skip
-    """Like run_git, but stdout is raw bytes: no decoding and no newline translation.
-
-    stdin, when given, is git's standard input (``cat-file --batch``).
-    A failure's ``CalledProcessError`` (``__cause__``) then carries bytes in ``stdout``.
-    """
+    """Like run_git with optional stdin and raw stdout, including on CalledProcessError."""
     return _exec(repo, args, None, False, timeout, text=False, stdin=stdin, max_bytes=max_bytes)
 
 
@@ -340,15 +336,10 @@ def _exec(
         env["GIT_CONFIG_SYSTEM"] = os.devnull
     try:
         run = subprocess.run if max_bytes is None else capped(max_bytes)
+        options = (*_SAFE_OPTIONS, *config_hooks_off(repo, env))
+        command = _no_external_diff(_safe_transport_args(args))
         done = run(  # noqa: S603 - fixed git argv, no shell
-            [
-                git_executable(),
-                *_SAFE_OPTIONS,
-                *config_hooks_off(repo, env),
-                "-C",
-                str(repo),
-                *_no_external_diff(_safe_transport_args(args)),
-            ],
+            [git_executable(), *options, "-C", str(repo), *command],
             check=True,
             input=stdin,
             capture_output=True,
@@ -366,6 +357,15 @@ def _exec(
             f"git {_subcommand(args)} failed" + (f": {tail}" if tail else "")
         ) from exc
     return done.stdout
+
+
+def remove_index_paths(repo: Path, index: Path, paths: tuple[str, ...]) -> None:
+    """Remove exact path spellings through stdin, which macOS Git does not precompose."""
+    if any("\0" in path for path in paths):
+        raise GitCommandError("NUL in index path")
+    records = b"".join(b"0 " + b"0" * 40 + b"\t" + path.encode() + b"\0" for path in paths)
+    args = ("update-index", "-z", "--index-info")
+    _exec(repo, args, index, False, GIT_TIMEOUT_SECONDS, text=False, stdin=records)
 
 
 def hash_blob(repo: Path, data: bytes) -> str:

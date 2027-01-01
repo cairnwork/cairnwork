@@ -58,19 +58,12 @@ from cairnwork.run_scrub_unlock import UNLOCK as _UNLOCK
 from cairnwork.run_tree import (
     _private_name,
     _real_dir,
+    _shown,
     discard_private,
     root_problem,
     run_tree_ok,
     seal_private,
 )
-
-
-def _shown(path: Path) -> str:
-    """Escape C0 and DEL so displayed paths cannot inject terminal control characters."""
-    return "".join(
-        f"\\x{ord(char):02x}" if ord(char) < 0x20 or ord(char) == 0x7F else char
-        for char in str(path)
-    )
 
 
 def _shell_quote(value: str) -> str:
