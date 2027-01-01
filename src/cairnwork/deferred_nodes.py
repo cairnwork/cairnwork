@@ -36,12 +36,11 @@ in a class body, inside a block (``if``, ``try``, ``with``, a loop) or not: a ``
 or ``Test*`` class in a block or nested in a class, and a ``test*``/``Test*`` name bound another
 way (assignment, walrus, loop, ``with`` or ``match`` target, ``from x import test_y``, a
 ``TestCase`` imported relatively or from a module whose top-level name is a file stem or a
-directory anywhere in the test commit's tree, see ``local_names``), unless the value is a
+directory anywhere in the test commit's tree, see ``local_names``; an imported ``TestCase`` or
+helper whose name a ``class`` or ``def`` in the file also binds), unless the value is a
 literal, a star import, and a function or class that declares a ``test*`` name ``global``.
 new_tests refuses a test commit that changes one. Names set at run time (``setattr``,
 ``globals()``) are not seen.
-This reads same-file AST bindings, class shells, reachable helpers, and module-level statements;
-it does not execute the file or read imported modules, runtime namespace writes, or pytest config.
 """
 
 from __future__ import annotations
@@ -302,7 +301,8 @@ def hidden_tests(tree: ast.Module, local: Container[str] | None = None) -> froze
     for node in tree.body:
         if isinstance(node, ast.ClassDef):
             scan += [item for item in node.body if not isinstance(item, _DEFS)]
-    _hidden(ast.Module(body=scan, type_ignores=[]), found, None, local)
+    defined = {node.name for node in ast.walk(tree) if isinstance(node, _SCOPES)}  # cw#2223
+    _hidden(ast.Module(body=scan, type_ignores=[]), found, None, local, defined)
     for node in tree.body:
         if isinstance(node, ast.ClassDef):
             _nested_hidden_context(node, found)
@@ -328,7 +328,7 @@ def _global_test(node: ast.AST) -> bool:
     return any(name.startswith(("test", "Test")) for name in names)
 
 
-def _hidden(node: ast.AST, found: set[str], stmt: ast.AST | None, local) -> None:
+def _hidden(node: ast.AST, found: set[str], stmt: ast.AST | None, local, defined) -> None:
     for child in ast.iter_child_nodes(node):
         here = child if isinstance(child, ast.stmt) else stmt
         if isinstance(child, _DEFS):
@@ -339,31 +339,31 @@ def _hidden(node: ast.AST, found: set[str], stmt: ast.AST | None, local) -> None
         elif isinstance(child, _ASSIGNS) and _literal(child.value):
             continue  # a constant or a display of constants: pytest collects only callables
         else:
-            if here is not None and _binds_test(child, local):
+            if here is not None and _binds_test(child, local, defined):
                 found.add(ast.dump(here))
-            _hidden(child, found, here, local)
+            _hidden(child, found, here, local, defined)
 
 
-def _binds_test(node: ast.AST, local: Container[str] | None) -> bool:
+def _binds_test(node: ast.AST, local: Container[str] | None, defined: set[str]) -> bool:
     """A name binding pytest's default rules could collect: an assignment, walrus, loop, ``with``
     or ``match`` capture target, an imported name (``from x import test_y``, ``import x as
     test_y``), or a star import, which binds whatever ``test*`` the other module holds. A
     ``TestCase`` from an absolute import whose top-level module name is not in ``local``
     (unittest's, a framework's) does not count: such a base class holds no tests; nor, so
-    imported under its own name, a ``_HELPERS`` class, which pytest does not collect."""
+    imported under its own name, a ``_HELPERS`` class, which pytest does not collect. Neither
+    is exempt under a name in ``defined``, the file's own ``class`` and ``def`` names."""
     if isinstance(node, ast.Name):
         names = [node.id] if isinstance(node.ctx, ast.Store) else []
-    elif isinstance(node, (ast.MatchAs, ast.MatchStar)):
-        names = [node.name] if node.name else []
-    elif isinstance(node, ast.MatchMapping):
-        names = [node.rest] if node.rest else []
+    elif isinstance(node, (ast.MatchAs, ast.MatchStar, ast.MatchMapping)):
+        bound = node.rest if isinstance(node, ast.MatchMapping) else node.name
+        names = [bound] if bound else []
     elif isinstance(node, ast.ImportFrom):
         names = [alias.asname or alias.name for alias in node.names]
         top = (node.module or "").split(".", 1)[0]
         if local is not None and not node.level and top not in local:
             helper = _HELPERS.get(node.module or "")  # other aliases onto it still bind: cw#2223
-            others = {a.asname for a in node.names if a.asname == helper != a.name}
-            names = [n for n in names if n not in ("TestCase", helper) or n in others]
+            kept = defined | {a.asname for a in node.names if a.asname == helper != a.name}
+            names = [n for n in names if n not in ("TestCase", helper) or n in kept]
         if "*" in names:
             return True
     elif isinstance(node, ast.Import):  # a plain import binds a module, which pytest never collects
