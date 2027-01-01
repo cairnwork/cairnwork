@@ -105,3 +105,46 @@ def test_a_change_beside_an_exception_class_is_still_verified(
     worker = SeeingWorker({"src/calc.py": FIX})
     result = run(project, tmp_path, base, test_commit, worker, verifiers=_argv(T))
     assert result.verified, result.reason
+
+
+# a mixin on an imported base: pytest does not collect it by name, and main leaves the file's
+# module-level code out of its ids once an earlier class has ``__init__``; so a change beside it
+# must not turn its inherited ids into required tests
+MIXIN = "from lib_2330 import Base\n" + BESIDE + "class ProducerTestsMixin(Base):\n" + METHOD
+USED = MIXIN + "class TestReal(ProducerTestsMixin):\n    n = 1\n"
+AUTOUSE = FIXTURE.replace("@pytest.fixture", "@pytest.fixture(autouse=True)")
+
+
+@pytest.mark.sandbox
+@pytest.mark.parametrize(
+    ("body", "added"),
+    [
+        (MIXIN, CONSTANT),
+        (MIXIN, FIXTURE),
+        (MIXIN, AUTOUSE),
+        (MIXIN, "class Cfg:\n    pass\n"),
+        (USED, CONSTANT),
+    ],
+    ids=["constant", "fixture", "autouse", "plain-class", "used-mixin"],
+)
+def test_a_change_beside_a_mixin_on_an_imported_base_is_still_verified(
+    project, tmp_path, body, added
+) -> None:
+    commit_change(project, {"tests/lib_2330.py": PLAIN, T: body})
+    base, test_commit = make_test_commit(project, {T: body + added + REGRESSION})
+    worker = SeeingWorker({"src/calc.py": FIX})
+    result = run(project, tmp_path, base, test_commit, worker, verifiers=_argv(T))
+    assert result.verified, result.reason
+
+
+@pytest.mark.sandbox
+def test_a_constant_does_not_make_an_old_test_on_an_imported_base_required(
+    project, tmp_path
+) -> None:
+    body = f"from lib_2330 import Base\nfrom calc import add\n{HELPER}class TestK(Base):\n{METHOD}"
+    commit_change(project, {"tests/lib_2330.py": PLAIN, T: body})
+    base, test_commit = make_test_commit(project, {T: body + CONSTANT})
+    worker = SeeingWorker({"src/calc.py": FIX})
+    result = run(project, tmp_path, base, test_commit, worker, verifiers=_argv(T))
+    assert not result.verified
+    assert result.reason.startswith("TESTS_DO_NOT_FAIL_ON_BASE"), result.reason
