@@ -4,6 +4,7 @@ unreadable, while an imported name pytest could collect is still refused (#925).
 from __future__ import annotations
 
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -221,7 +222,6 @@ BINDINGS = {  # every way but an exempt import under its own name to bind {n}
     "plain-import": "import {n}\n",
     "other-source": "from shared_checks import {n}\n",
     "relative-import": "from .shared_checks import {n}\n",
-    "type-alias": "type {n} = int\n",
     "global": "def f():\n    global {n}\n",
     "except-as": "try:\n    pass\nexcept Exception as {n}:\n    pass\n",
     "del": "del {n}\n",
@@ -244,6 +244,16 @@ def test_a_name_bound_any_other_way_is_not_exempt(
 ) -> None:
     binding = BINDINGS.get(how, "from shared_checks import *\n").format(n=name)
     before, after = PLACES[place](binding, f"from {module} import {name}\n")
+    with pytest.raises(TestCommitRejected) as caught:
+        _between(tmp_path, before, after)
+    assert caught.value.code == "DEFERRED_TESTS_UNREADABLE"
+
+
+@pytest.mark.skipif(sys.version_info < (3, 12), reason="the type statement is 3.12 syntax")
+@pytest.mark.parametrize(("module", "name"), EXEMPT)
+@pytest.mark.parametrize("place", PLACES)
+def test_a_type_alias_of_the_name_is_not_exempt(tmp_path, place, module, name) -> None:
+    before, after = PLACES[place](f"type {name} = int\n", f"from {module} import {name}\n")
     with pytest.raises(TestCommitRejected) as caught:
         _between(tmp_path, before, after)
     assert caught.value.code == "DEFERRED_TESTS_UNREADABLE"
