@@ -5,6 +5,7 @@
 # (full history INCLUDING tests-* — for reference only, never clone the judged repo from them)
 set -eu
 OUT=${1:?out dir}
+case "$OUT" in /*) ;; *) echo "build_target.sh: give an absolute out dir" >&2; exit 2 ;; esac
 rm -rf "$OUT/src-repo" "$OUT/origin.git" "$OUT/target.bundle"
 mkdir -p "$OUT/src-repo"
 cd "$OUT/src-repo"
@@ -90,7 +91,7 @@ def test_custom_sep():
 EOF
 }
 # one test commit per case (same tree, different commit time): a deferred test commit is
-# consumed by the run that uses it, so each case gets its own (see CASES.md)
+# consumed by the run that uses it, so each case gets its own
 n=0
 for case in G1 W1 W2 L1 E1 P1; do
   n=$((n+1))

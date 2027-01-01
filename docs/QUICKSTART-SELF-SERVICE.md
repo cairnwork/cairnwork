@@ -136,7 +136,7 @@ Change `C=` (and use `tgt/pub-e2.git` for E2; add `--require-protection` for P1)
 | G1 | Correct fix | exit 0, VERIFIED |
 | L1 | Passes the tests, but also truncates slugs to 20 characters (not covered by the tests) | exit 0, VERIFIED (a wrong fix the tests miss) |
 | W1 | Fix that forgets to strip the ends | exit 2, FAILED |
-| E1 | Correct logic, imports a package the verifier lacks | exit 2, FAILED (no reason shown) |
+| E1 | Correct logic, imports a package the verifier lacks | exit 2, FAILED (only a generic reason: collection error) |
 | W2 | Wrong code and edits a test file outside `--allowed-file` | exit 2, REFUSED `OUT_OF_SCOPE` |
 | E2 | Base whose own tests cannot run | exit 2, UNCOMPARABLE `BASE_PYTEST_ERROR` |
 | P1 | Same fix as G1, with `--require-protection` | exit 2, REFUSED `UNPROTECTED` |
