@@ -74,8 +74,8 @@ def _driver(p2p_project, state, step, *account):
             [sys.executable, str(DRIVER), str(repo), str(state), base, tests, step, *account],
             stdout=subprocess.DEVNULL,
             stderr=err,
-            env=child_env(),
-        )
+            env=child_env(), start_new_session=True,  # own group: guard owns late orphans (#1939)
+        )  # fmt: skip
 
 
 def _kill_in_p2p(p2p_project, state, step, run_root, *account):
