@@ -4,7 +4,6 @@ which names an import may be exempt under (cw#2223)."""
 from __future__ import annotations
 
 import ast
-import builtins
 import re
 from collections.abc import Container
 
@@ -60,22 +59,6 @@ def imported_only(tree: ast.Module) -> frozenset[str]:
             imported.update((a.asname or a.name).split(".")[0] for a in stmt.names)
     rebound = _rebound(tree)
     return frozenset() if rebound is None else frozenset(imported - rebound)
-
-
-def outside_bases(tree: ast.Module) -> tuple[bool, frozenset[str]]:
-    """``object_is_builtin``, and the names that, as a base, are no class of this file:
-    ``imported_only`` and the builtins nothing in the file binds (#2330; none when a star import
-    hides what is bound). A test class on such a base that pytest does not collect is refused
-    later: the base run or the verification run has no record of its tests."""
-    rebound, plain = _rebound(tree), object_is_builtin(tree)
-    if rebound is None:
-        return plain, frozenset()
-    return plain, imported_only(tree) | (frozenset(dir(builtins)) - rebound - _imported(tree))
-
-
-def _imported(tree: ast.Module) -> set[str]:
-    nodes = (n for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom)))
-    return {(a.asname or a.name).split(".")[0] for n in nodes for a in n.names}
 
 
 _NAMESPACE = frozenset(("globals", "locals", "vars", "exec", "eval", "setattr", "builtins",

@@ -56,7 +56,7 @@ from cairnwork.deferred_aliases import (
     class_aliases,
     exempt_names,
     imported_only,
-    outside_bases,
+    object_is_builtin,
 )
 from cairnwork.deferred_overlay import TestCommitRejected
 from cairnwork.gitcmd import GitCommandError, run_git_bytes
@@ -141,10 +141,10 @@ def _members(
         elif target == "object" and reach.plain_object:
             continue  # the builtin: no tests and no flags from any earlier class (#2215)
         elif target and not target.endswith("TestCase"):
-            # An unresolved base may be any earlier class; an imported one adds no method (#1833).
-            # That and a builtin bring no ``__init__`` flag: a later step sees what ran (#2330).
+            # An unresolved base may be any earlier class. An imported one adds no method (#1833)
+            # or ``__init__`` flag (#2330); a builtin keeps it: pytest would not collect either way.
             for inherited, base_blocked, base_case, _ in classes.values():
-                blocked = blocked or (base_blocked and target not in reach.outside)
+                blocked = blocked or (base_blocked and target not in external)
                 case = case or base_case
                 for name, body in inherited.items():
                     if name not in own and target not in external:
@@ -195,7 +195,7 @@ class _Reach:
         self._dumps: dict[int, str] = {}
         self._found: dict[frozenset[str], str] = {}
         self._read: dict[int, list[str]] = {}
-        self.plain_object, self.outside = outside_bases(tree)
+        self.plain_object = object_is_builtin(tree)
         rest = []
         for stmt in tree.body:
             names = _binds(stmt)

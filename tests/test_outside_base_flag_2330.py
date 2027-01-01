@@ -1,5 +1,5 @@
-"""#2330: a test class whose base is imported or a builtin does not take the ``__init__`` of an
-earlier class in the file. If pytest does not collect it, a later step still refuses it."""
+"""#2330: a test class whose base is imported does not take the ``__init__`` of an earlier class
+in the file. If pytest does not collect it, a later step still refuses it."""
 
 import ast
 
@@ -24,8 +24,6 @@ def _uncollected(prefix: str, base: str) -> bool:
     [
         ("from lib import Base\n", "Base"),
         ("from lib import Other as Base\n", "Base"),
-        ("", "Exception"),
-        ("from t import exec as g\n", "object"),  # not the plain ``object`` of #2215
     ],
 )
 def test_an_outside_base_takes_no_flag(prefix: str, base: str) -> None:
@@ -37,6 +35,8 @@ def test_an_outside_base_takes_no_flag(prefix: str, base: str) -> None:
     [
         ("", "Helper"),
         ("", "Unknown"),
+        ("", "Exception"),  # a builtin keeps it: such a class is not collected either way
+        ("from t import exec as g\n", "object"),  # not the plain ``object`` of #2215
         ("from lib import *\n", "Base"),
         ("from lib import Base\nBase = make()\n", "Base"),
         ("Exception = make()\n", "Exception"),
@@ -62,7 +62,7 @@ LATER_INIT = "from calc import add\nclass Base:\n    if add(1, 1) == 2:\n" + INI
     [
         (PLAIN, "Base", ""),
         (WITH_INIT, "Base", "DEFERRED_TESTS_NOT_RUN:"),
-        (PLAIN, "Exception", "DEFERRED_TESTS_NOT_RUN:"),
+        (PLAIN, "Exception", "DEFERRED_TESTS_NOT_COLLECTED:"),
         (LATER_INIT, "Base", "DEFERRED_TESTS_NOT_RUN_IN_VERIFICATION:"),
     ],
     ids=["collected", "imported-init", "builtin-init", "init-on-candidate"],
@@ -77,3 +77,31 @@ def test_a_class_pytest_does_not_collect_is_refused_later(
     result = run(project, tmp_path, base, test_commit, worker, verifiers=_argv(T))
     assert result.verified is (not reason), result.reason
     assert result.reason.startswith(reason or "CORE_VERIFIED"), result.reason
+
+
+# a TestCase class, a helper with ``__init__`` and an exception class: pytest never collects the
+# last one, so its inherited ids must not turn a change beside them into required tests
+BESIDE = (
+    "import unittest\nimport pytest\nfrom calc import add\n"
+    "class TestSum(unittest.TestCase):\n    def test_zero(self):\n        pass\n"
+    f"{HELPER}"
+)
+CONSTANT = "LIMIT = 2\n"
+FIXTURE = "@pytest.fixture\ndef limit():\n    return 2\n"
+
+
+@pytest.mark.sandbox
+@pytest.mark.parametrize(
+    ("error", "added"),
+    [("MyError", CONSTANT), ("MyError", FIXTURE), ("TestError", CONSTANT)],
+    ids=["constant", "fixture", "test-named"],
+)
+def test_a_change_beside_an_exception_class_is_still_verified(
+    project, tmp_path, error, added
+) -> None:
+    body = f"{BESIDE}class {error}(Exception):\n    pass\n"
+    commit_change(project, {T: body})
+    base, test_commit = make_test_commit(project, {T: body + added + REGRESSION})
+    worker = SeeingWorker({"src/calc.py": FIX})
+    result = run(project, tmp_path, base, test_commit, worker, verifiers=_argv(T))
+    assert result.verified, result.reason
