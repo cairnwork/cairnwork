@@ -60,8 +60,13 @@ def _is_test(node: ast.AST) -> bool:
 
 def _skeleton(repo: Path, blob: str) -> list[str]:
     tree = _tree(repo, blob)
+    return skeleton(tree) if tree is not None else []
+
+
+def skeleton(tree: ast.Module) -> list[str]:
+    """The dump of every top-level statement but the test functions and test methods."""
     out = []
-    for node in tree.body if tree is not None else []:
+    for node in tree.body:
         if _is_test(node):
             continue
         if isinstance(node, ast.ClassDef):  # its test methods are per-test; the rest is code

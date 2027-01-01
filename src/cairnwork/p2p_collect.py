@@ -11,8 +11,10 @@ guard (collect_reader.py), on the test commit (``test_ids``). A base id missing 
   and it is not required. Inherited ids qualify only when the origin and subclass scopes no longer
   mention the name, no uncollected binding remains, the origin id is also gone, no same-name test
   remains collected in the file, and runtime collect-only reports no matching exposure. A test
-  that is still collected but lost a case is also removed when both files define it and the
-  ``parametrize`` decorators on it or its classes differ (#2223: the cases were edited);
+  that is still collected but lost a case is also removed when both files define it, the
+  ``parametrize`` decorators on it or its classes differ, nothing else in the file differs but
+  other test functions, and the test commit changes no file other than test modules (#2223: the
+  cases were edited). A commit that edits cases and also adds an import or a helper is refused;
 * ``dropped`` otherwise. The test commit made pytest stop collecting a base test without
   removing it (a changed base class, decorator, condition, or a test the base file inherits or
   builds dynamically, whose name was never in that file): the test commit is refused
