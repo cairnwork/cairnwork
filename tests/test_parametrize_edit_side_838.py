@@ -39,6 +39,10 @@ REBOUND = {
     "alias-replaced": "import pytest\nm = pytest.mark\nm.parametrize = f\n",
     "setattr": "import pytest\nsetattr(pytest.mark, 'parametrize', f)\n",
     "module-entry": "import sys\nsys.modules['pytest'] = M\nimport pytest\n",
+    "match-rest": "import pytest\nmatch M:\n    case {**pytest}:\n        pass\n",
+    "nonlocal": (
+        "import pytest\ndef f():\n    import pytest\n    def g():\n        nonlocal pytest\n"
+    ),
 }
 
 
@@ -75,6 +79,27 @@ RUNS_CODE = {
     "other-annotation": OTHER.format("x: CASES.pop()"),
     "other-decorator": ONE + "@CASES.pop\ndef test_b():\n    pass\n",
     "method-default": ONE + "class Helper:\n    def test_b(self, x=CASES.pop()):\n        pass\n",
+    "other-vararg-annotation": OTHER.format("*a: CASES.pop()"),
+    "other-kwarg-annotation": OTHER.format("**k: CASES.pop()"),
+    "other-return-annotation": ONE + "def test_b() -> CASES.pop():\n    pass\n",
+    "other-async-default": ONE + "async def test_b(x=CASES.pop()):\n    pass\n",
+    # keywords that unpack, or hand pytest an object it calls or iterates (#2325 review)
+    "kwargs-name": CASES.format("[1], **KWARGS"),
+    "kwargs-literal": CASES.format("[1], **()"),
+    "ids-builtin": CASES.format("[1], ids=str"),
+    "ids-pytest-attribute": CASES.format("[1], ids=pytest.trim"),
+    "values-name": CASES.format("GEN"),
+    "values-keyword-name": CASES.replace("{}", "argvalues=GEN").format(),
+    "element-name": CASES.format("[1, OBJ]"),
+    "param-name": CASES.format("[pytest.param(OBJ)]"),
+    "param-kwargs": CASES.format("[pytest.param(1, **KWARGS)]"),
+    "param-marks-name": CASES.format("[pytest.param(1, marks=MARKS)]"),
+    "indirect-name": CASES.format("[1], indirect=FLAG"),
+    "mark-kwargs": OTHER.format("x=pytest.mark.slow(**KWARGS)"),
+    "mark-applied-to-the-test": OTHER.format("x=pytest.mark.usefixtures('f')(test_a)"),
+    "mark-takes-a-name": OTHER.format("x=pytest.mark.slow(OBJ)"),
+    "annotation-subscript": OTHER.format("x: OBJ[0]"),
+    "annotation-union": OTHER.format("x: OBJ | None"),
 }
 
 
@@ -82,6 +107,19 @@ RUNS_CODE = {
 def test_a_case_edit_with_changed_import_time_code_stays_dropped(shape):
     got = run(TWO, RUNS_CODE[shape], "test_a[2]", "test_a[1]")
     assert got == (set(), {"t.py::test_a[2]"})
+
+
+@pytest.mark.parametrize(
+    "head",
+    ["list = OBJ\n", "from helpers import *\n", "class H:\n    list = OBJ\n",
+     "import builtins\nbuiltins.list = OBJ\n"],
+    ids=["assigned", "star-import", "class-body", "on-builtins"],
+)  # fmt: skip
+def test_an_annotation_on_a_rebound_builtin_stays_dropped(head):
+    base = TWO.replace("import pytest\n", "import pytest\n" + head)
+    test = ONE.replace("import pytest\n", "import pytest\n" + head)
+    test += "def test_b(x: list[0]):\n    pass\n"
+    assert run(base, test, "test_a[2]", "test_a[1]") == (set(), {"t.py::test_a[2]"})
 
 
 def test_import_time_code_removed_by_the_test_commit_keeps_it_dropped():
@@ -92,8 +130,11 @@ def test_import_time_code_removed_by_the_test_commit_keeps_it_dropped():
 
 KEPT = "@pytest.mark.skipif(sys.platform == 'x', reason='r')\ndef test_c(x=make()):\n    pass\n"
 PLAIN = {
-    "values": (TWO, CASES.format("[-1, None, 'a', (True, CASES), pytest.param(1, id='one')]")),
-    "marks": (TWO, CASES.format("[pytest.param(1, marks=pytest.mark.slow)], ids=str")),
+    "values": (TWO, CASES.format("[-1, None, 'a', (True, [2]), pytest.param(1, id='one')]")),
+    "marks": (TWO, CASES.format("[pytest.param(1, marks=[pytest.mark.slow])], ids=['a']")),
+    "keywords": (TWO, CASES.format("[1], ids=None, indirect=False, scope='module'")),
+    "mark-with-literals": (TWO, OTHER.format("x=pytest.mark.slow(1, reason='r')")),
+    "async-test": (TWO.replace("def ", "async def "), ONE.replace("def ", "async def ")),
     "annotated-test": (TWO, OTHER.format("x: list[str] | None = None, *, y: pytest.Foo = 1")),
     "unchanged-code": (TWO + KEPT, ONE + KEPT),
 }
@@ -162,5 +203,31 @@ def test_a_case_lost_by_a_side_route_is_refused_end_to_end(repo, tmp_path, base,
     only_lost = CALC.replace("return a - b", "return 99 if b == 2 else a - b")
     assert only_lost != CALC
     result = _run(repo, tmp_path, ("src/calc.py",), {"src/calc.py": only_lost + MUL}, test, check)
+    assert result.status == "FAILED" and not result.verified
+    assert result.reason.startswith("TEST_COMMIT_DROPS_BASE_TESTS"), result.reason
+
+
+# BS feeds the mark of "b": the helpers drop one of its cases once pytest runs them (#2325)
+HELPERS = (
+    "BS = [1, 2]\ndef trim(v):\n    BS[1:] = []\n    return str(v)\nKWARGS = {'ids': trim}\n"
+    "GEN = (BS.pop() + 3 for _ in 'x')\n@pytest.mark.parametrize('b', BS)\n"
+)
+RUN_BY_PYTEST = {"kwargs-ids": "[5, 9], **KWARGS", "values-generator": "GEN"}
+
+
+@pytest.mark.sandbox
+@pytest.mark.parametrize("shape", sorted(RUN_BY_PYTEST))
+def test_a_case_lost_through_code_the_decorator_runs_is_refused(repo, tmp_path, shape):
+    values = RUN_BY_PYTEST[shape]
+    head, sub = CALC_HEAD + HELPERS, SUB.replace(", a=5", ", a")
+    base = head + MARK.replace("'b'", "'a'").format("[5]") + sub
+    edited = head + MARK.replace("'b'", "'a'").format(values) + sub + MUL_TEST
+    commit_change(repo, {"src/calc.py": CALC, "tests/conftest.py": CONFTEST,
+                         "tests/test_calc.py": base})  # fmt: skip
+    check = (("pytest", ("python3", "-m", "pytest", "-q", "tests/test_calc.py")),)
+    only_lost = CALC.replace("return a - b", "return 99 if b == 2 else a - b")
+    assert only_lost != CALC
+    result = _run(repo, tmp_path, ("src/calc.py",), {"src/calc.py": only_lost + MUL},
+                  {"tests/test_calc.py": edited}, check)  # fmt: skip
     assert result.status == "FAILED" and not result.verified
     assert result.reason.startswith("TEST_COMMIT_DROPS_BASE_TESTS"), result.reason
