@@ -19,7 +19,7 @@ import stat
 from pathlib import Path
 
 from cairnwork import present
-from cairnwork.gitcmd import GitCommandError, hash_blob, run_git
+from cairnwork.gitcmd import GitCommandError, hash_blob, remove_index_paths, run_git
 from cairnwork.provenance import trailers
 from cairnwork.textclean import shown
 from cairnwork.workspace import (
@@ -83,7 +83,7 @@ def _stage(repo: Path, clone: Path, path: str, index: Path) -> None:
     try:
         fd = os.open(full, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
-        run_git(repo, "update-index", "--force-remove", "--", path, index_file=index)
+        remove_index_paths(repo, index, (path,))
         return
     except OSError as exc:  # a symlink (ELOOP), FIFO, unreadable file, ...
         raise CandidateRejected("FORBIDDEN_MODE", f"{shown(path)}: {shown(exc.strerror)}") from exc
