@@ -542,9 +542,27 @@ directories (`attempt_dirs`). Three residuals remain (#436); each has its own bo
   owner can replace a top-level run directory. The owner's run roots belong to the owner, and a
   dedicated account's `runs/` is `chown $OWNER`, mode `2750` (`scripts/setup_verifier_user.sh`).
 
-The takeover (`supersede`) sweeps the same way for the attempt's clone, `<state>/runs/<attempt>`,
-named by path because the run has normally removed it, and only for processes that began after the
-attempt was journaled. A process that left that directory is not found.
+The takeover (`supersede`) sweeps the same way, only for processes that began after the attempt was
+journaled: for the attempt's clone, `<state>/runs/<attempt>`, named by path because the run has
+normally removed it, and for its other run directories that are still there. A process that left
+those directories is not found. A run root that cannot be listed or searched, even once while the
+directories are looked for, is "not looked for": `recover` reports the sweep as unavailable,
+`supersede` refuses and `cairnwork-verify cleanup` keeps the attempt. The same holds for the
+verifier account's run root, for `supersede` and `cleanup` when that account is configured but
+cannot be loaded, and for `recover` and `cleanup` on macOS when no birth time of the directories
+can be read.
+
+So that a later sweep still has them, `recover` (for a task it marks FAILED) and
+`cairnwork-verify cleanup` keep the run directories under `<state>/runs` while the processes are not
+shown gone, emptied: files, links and `.git` are deleted, only the other directories stay. What
+could not be deleted is named (`FILES_NOT_REMOVED`, `files-not-removed`), also when `recover` cannot
+read the verdict and leaves the task in flight. In a run root that cannot be listed nothing is
+emptied: it is named `run-root-unsearchable` instead. Under the verifier account's run root the
+account first deletes what it made, directories included, and the owner's directories stay emptied:
+a process whose working directory was inside a directory the account made may no longer be found by
+it. The check before the next run as that account may remove a kept private run directory earlier.
+Directory names stay readable until the takeover or
+the next clean cleanup removes them; what the takeover cannot remove it names in `leftovers`.
 
 Testing rule: no live probe or mutant of `proc_cwd` on a real host (a mutant that dropped the
 directory check killed every process of the user). Read the code, use a VM or sandbox, or fake the

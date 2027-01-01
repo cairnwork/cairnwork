@@ -147,7 +147,8 @@ def test_with_a_verifier_account_the_runner_is_probed_as_the_account_not_the_cal
     _verify_config(state, project, tmp_path, verifier_python=python)
     configure_origin(state, project)
     prechecked = []
-    monkeypatch.setattr(Intake, "verifier_account", lambda self: SimpleNamespace(python=None))
+    account = SimpleNamespace(python=None, run_root=tmp_path / "account-runs")
+    monkeypatch.setattr(Intake, "verifier_account", lambda self: account)
     monkeypatch.setattr(vc, "precheck", lambda account, py: prechecked.append(py))
 
     def past_the_preburn_checks(*args, **kwargs):

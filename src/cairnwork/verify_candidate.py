@@ -21,7 +21,6 @@ from __future__ import annotations
 import fcntl
 import os
 import secrets
-import shutil
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
@@ -48,7 +47,7 @@ from cairnwork.ownership import request_digest
 from cairnwork.p2p import base_env_check, p2p_for
 from cairnwork.pipeline import TaskRejected, TaskResult, TaskSpec, tests_with_teeth
 from cairnwork.pipeline_judge import judge_candidate
-from cairnwork.recovery import _remove_leftovers
+from cairnwork.recovery import clear_run_dirs
 from cairnwork.textclean import shown
 from cairnwork.verify_candidate_checks import (
     check_before_clone,
@@ -63,11 +62,11 @@ from cairnwork.verify_cleanup import (
     list_markers,
     path_absent,
     read_start_mark,
-    write_start_mark,
 )
 from cairnwork.verify_context import VerifyContext, verifier_interpreter
 
-from cairnwork.verify_parts import binding_of as _binding, remove_clone  # isort: skip
+from cairnwork.verify_parts import binding_of as _binding, drop_marker, remove_clone, remove_tree  # isort: skip
+from cairnwork import verify_parts as parts  # isort: skip
 from cairnwork.workspace import (
     Attempt,
     CandidateRejected,
@@ -127,7 +126,7 @@ def verify_candidate(
     status, binding, uncomparable = "FAILED", None, None
     with runlock.held(intake.state / "ownership.sqlite", exclusive=False):
         _require_accepting(intake)  # a drain that came in while we waited for the lock
-        with _marked(intake, result.attempt_id):
+        with _marked(intake, result.attempt_id, account):
             try:
                 precheck(account, python)  # before _burn: an unusable account consumes no tests
                 binding = _judge(intake, task, source, specs, candidate, notary, result, ctx)
@@ -207,12 +206,12 @@ def _scratch(intake: Intake, source: Path, repo: Path, task: TaskSpec, candidate
             run_git(path, "remote", "remove", "origin")  # source has none: neither do we
         run_git(path, "fetch", "--quiet", "--no-tags", str(repo), task.base_commit, candidate)
     except GitCommandError as exc:
-        shutil.rmtree(path, ignore_errors=True)
+        remove_tree(path)
         raise WorkspaceError(f"cannot prepare a scratch clone: {shown(exc)}") from exc
     try:
         yield path
     finally:
-        shutil.rmtree(path, ignore_errors=True)
+        remove_tree(path)
 
 
 def _check_parent(repo: Path, base: str, candidate: str) -> None:
@@ -336,7 +335,7 @@ def _same_file(fd: int, path: Path) -> bool:
 
 
 @contextmanager
-def _marked(intake: Intake, attempt_id: str) -> Iterator[None]:
+def _marked(intake: Intake, attempt_id: str, account: Any) -> Iterator[None]:
     """Hold a locked marker file for the duration of a run. The lock is taken before the marker
     counts, and only if the path still names the file we locked (a cleaner may have removed it)."""
     path = intake.state / "verify-runs" / attempt_id
@@ -348,9 +347,10 @@ def _marked(intake: Intake, attempt_id: str) -> Iterator[None]:
         if _same_file(fd, path):
             break
         os.close(fd)
-    write_start_mark(fd)
+    parts.mark_start(fd, path, account)
+    clones = intake.state / "verify-scratch" / attempt_id, intake.run_root / attempt_id
     try:  # an interrupt keeps the marker: the next run's cleanup then sweeps this attempt
-        with unless_interrupted(partial(path.unlink, missing_ok=True)):
+        with unless_interrupted(partial(drop_marker, path, intake.run_root, account, *clones)):
             yield
     finally:
         os.close(fd)
@@ -380,15 +380,16 @@ def cleanup(intake: Intake) -> dict[str, Any]:
                 continue  # replaced by a run that started meanwhile
             look = cleanup_sweep.look_for(sweep_marked, intake, marker.name, read_start_mark(fd))
             swept = confirm_gone(look(), look)
-            _remove_leftovers(intake.run_root, marker.name)
-            shutil.rmtree(work := intake.state / "verify-scratch" / marker.name, ignore_errors=True)
-            left = leftovers(intake.run_root, marker.name) + clear_account(intake, marker.name)
+            unremoved = clear_run_dirs(intake.run_root, marker.name, swept.gone)
+            remove_tree(work := intake.state / "verify-scratch" / marker.name)
+            left = leftovers(intake.run_root, marker.name, unremoved)
+            left += clear_account(intake, marker.name, swept.gone) + parts.start_root_left(marker)
             if left:  # a clone or index that would not go is named, not dropped
                 out.setdefault("leftovers", {})[marker.name] = left
             done = swept.gone and path_absent(work) and not left
             if done:
                 try:
-                    marker.unlink(missing_ok=True)
+                    parts.unlink_marker(marker)  # and its sidecar (#2272)
                 except OSError:
                     done = False  # a marker that stays is retried, it must not abort the run
             out.setdefault("cleaned" if done else "kept", []).append(marker.name)

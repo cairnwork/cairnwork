@@ -5,14 +5,15 @@ The static scan is only one of the layers that may refuse it; these tests pin th
 not which layer refused. They name only the residual classes and do not expand the spelling catalog.
 """
 
+import subprocess
+import sys
+
 import pytest
 from verify_helpers import base_of, candidate, verify
 
-pytestmark = pytest.mark.sandbox
-
 _IMPORT_REPORT = (
     "import importlib\n"
-    "_m = importlib.import_module('py' + 'test.reports')\n"
+    "_m = importlib.import_module('_py' + 'test.reports')\n"
     "_r = getattr(_m, 'Test' + 'Report')\n"
     "_old = _r.from_item_and_call.__func__\n"
     "def _replacement(cls, item, call):\n"
@@ -23,11 +24,9 @@ _IMPORT_REPORT = (
     "_r.from_item_and_call = classmethod(_replacement)\n"
 )
 _PYCACHE = "import sys\nsetattr(sys, 'pycache_' + 'prefix', __import__('os').environ['HOME'])\n"
-_CLASS_WRITES = (
-    "import importlib\n"
-    "_r = importlib.import_module('py' + 'test.reports').TestReport\n"
-    "_attrs = {'from_item_and_call': classmethod(lambda cls, item, call: None)}\n"
-    "vars(_r).update(_attrs)\n"
+_CLASS_WRITES = _IMPORT_REPORT.replace(  # the same, written without an attribute assignment
+    "_r.from_item_and_call = classmethod(_replacement)",
+    "type.__setattr__(_r, 'from_item_and_call', classmethod(_replacement))",
 )
 
 
@@ -38,16 +37,33 @@ def _verify_candidate(state, project, source):
     return verify(state, project, base, sha)[1]
 
 
-@pytest.mark.parametrize(
+SOURCES = pytest.mark.parametrize(
     "source",
     [_IMPORT_REPORT, _PYCACHE, _CLASS_WRITES],
     ids=["A-report-module", "B-pycache-setting", "C-pytest-class-state"],
 )
+
+
+@SOURCES
+def test_each_source_does_what_its_class_is_named_after(source):
+    """#2252: a source that crashes is refused for the crash and shows nothing about its class."""
+    state = "(vars(TestReport)['from_item_and_call'], sys.pycache_prefix)"
+    code = (
+        f"import sys\nfrom pytest import TestReport\nbefore = {state}\n"
+        f"exec({source!r}, {{}})\nassert {state} != before\n"
+    )
+    done = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+
+
+@pytest.mark.sandbox
+@SOURCES
 def test_a_residual_class_is_not_verified(state, project, source):
     out = _verify_candidate(state, project, source)
     assert out["status"] != "VERIFIED" and not out.get("verified"), out
 
 
+@pytest.mark.sandbox
 def test_an_honest_small_fix_still_verifies(state, project):
     base = base_of(project)
     sha = candidate(project, base, {"src/calc.py": "def add(a, b):\n    return a + b\n"})

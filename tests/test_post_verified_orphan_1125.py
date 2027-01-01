@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 import cairnwork.post_verified as post_verified
+from cairnwork import hook_watch
 
 
 def _fake_watchdog(tmp_path: Path, body: str) -> None:
@@ -26,10 +27,23 @@ def test_hook_status_survives_slow_session_scan_near_limit(tmp_path, monkeypatch
         "raise SystemExit(result.returncode)\n",
     )
     monkeypatch.setattr(post_verified, "__file__", str(tmp_path / "post_verified.py"))
+    assert post_verified.EXIT_SCAN_GRACE > hook_watch.EXIT_SCAN_SECONDS
+    # The run below takes 2.2 s against a limit of 2, so it passes only through the grace; a wide
+    # one leaves room for a busy machine to start the processes.
+    monkeypatch.setattr(post_verified, "EXIT_SCAN_GRACE", 30)
+    given = []
+    real = subprocess.Popen.communicate
+
+    def communicate(self, *args, **kwargs):
+        given.append(kwargs.get("timeout"))
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess.Popen, "communicate", communicate)
 
     code, _out, _err = post_verified._run(["/bin/sleep", "1.7"], 2, {"PATH": "/usr/bin:/bin"})
 
     assert code == 0
+    assert given[0] == 2 + 30  # the grace comes on top of the limit; later waits are the cleanup's
 
 
 def test_timeout_with_wedged_watchdog_waits_one_cleanup_budget(tmp_path, monkeypatch):

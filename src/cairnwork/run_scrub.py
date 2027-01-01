@@ -13,12 +13,13 @@ Nothing here is deleted unless ``lstat`` shows ``private`` and ``run`` are real 
 ``realpath`` is strictly inside the run root, and the private directory's name is one
 ``mkdtemp`` makes (``<checkout>.<8 chars>``). A symlink is not removed and not followed.
 ``shutil.rmtree`` is used only where ``avoids_symlink_attacks`` is true. An expected failure of
-``close_private`` (``OSError``, a subprocess error, ``VerifierAccountError``) does not raise: the
-verdict is already decided, and the next account run refuses to start while the residue is still
-there. That refusal names the path and how the owner cleans it up by hand. Any other exception is
-a bug and propagates on purpose, replacing the verdict (fail-closed). ``private`` is chmod'd to
-0700 only after ``run/`` is actually gone: locking it sooner would stop the account from
-entering, and the printed recovery steps would not work.
+``close_private`` (``OSError``, a subprocess error, ``VerifierAccountError``, a ``RecursionError``
+from a tree too deep for the Python that runs this) does not raise: the verdict is already decided,
+and the next account run refuses to start while the residue is still there. That refusal names the
+path and how the owner cleans it up by hand. Any other exception is a bug and propagates on purpose,
+replacing the verdict (fail-closed). ``private`` is chmod'd to 0700 only after ``run/`` is actually
+gone: locking it sooner would stop the account from entering, and the printed recovery steps would
+not work.
 Inode quotas are a separate issue.
 
 Who can write which parent, after ``share_run`` (this is why the check-then-delete gap is not
@@ -50,18 +51,18 @@ import shutil
 import stat
 import subprocess
 import sys
+from contextlib import suppress
 from pathlib import Path
 
 from cairnwork.run_scrub_unlock import UNLOCK as _UNLOCK
-from cairnwork.run_tree import _private_name, _real_dir, root_problem, run_tree_ok, seal_private
-
-
-def _shown(path: Path) -> str:
-    """Escape C0 and DEL so displayed paths cannot inject terminal control characters."""
-    return "".join(
-        f"\\x{ord(char):02x}" if ord(char) < 0x20 or ord(char) == 0x7F else char
-        for char in str(path)
-    )
+from cairnwork.run_tree import (
+    _private_name,
+    _real_dir,
+    _shown,
+    root_problem,
+    run_tree_ok,
+    seal_private,
+)
 
 
 def _shell_quote(value: str) -> str:
@@ -228,7 +229,8 @@ def _delete_run(account, run: Path) -> None:
         return
     if account is not None:
         _account_remove(account, run)
-    shutil.rmtree(run, ignore_errors=True)
+    with suppress(RecursionError):  # a tree too deep for some Python versions stays, and is named
+        shutil.rmtree(run, ignore_errors=True)
     if os.path.lexists(run):
         _alert(f"{_shown(run)} was not removed")
 
@@ -260,7 +262,7 @@ def close_private(private: Path, account, discard: bool = False) -> None:
             if discard and account is None and own and base and own.parent == base:
                 if _private_name(private.name) and shutil.rmtree.avoids_symlink_attacks:
                     shutil.rmtree(private)
-    except OSError:
+    except (OSError, RecursionError):
         _alert(f"{_shown(private)} could not be closed")
 
 

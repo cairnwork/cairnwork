@@ -354,7 +354,9 @@ class Intake:
     def supersede(self, task_id: str) -> dict[str, Any]:
         """Release a FAILED task's card for a new key. Refused (TakeoverRefused) while its
         attempt's processes are not shown gone (takeover.py, #244); a LEGACY mark is swept by
-        the journal's attempts and the configured worker account."""
+        the journal's attempts and the configured worker account. ``leftovers``: directories the
+        takeover could not remove, for someone to clean up; the card is released all the same."""
+        left: list[str] = []
         if self.ledger.get(task_id=task_id).owner != OWNER:
             raise IntakeRefused("OWNER_MISMATCH", f"{task_id} is not owned by {OWNER!r}")
         try:
@@ -364,10 +366,13 @@ class Intake:
                 journal=self.journal,
                 account=self.config()["agy_run_as_user"],
                 run_root=self.run_root,
+                leftovers_log=self.state / "cleanup-leftovers.jsonl",
+                left=left,
+                verifier=self.verifier_account,
             )
         except InvalidStatusTransition as exc:
             raise IntakeRefused("NOT_SUPERSEDABLE", str(exc)) from exc
-        return {"task_id": task_id, "status": record.status}
+        return {"task_id": task_id, "status": record.status} | ({"leftovers": left} if left else {})
 
     def in_flight(self) -> dict[str, Any]:
         """A missing state directory is an error, not "nothing in flight" (fail closed)."""

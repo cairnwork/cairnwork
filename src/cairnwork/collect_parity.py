@@ -19,8 +19,6 @@ from __future__ import annotations
 import ast
 import builtins
 import re
-import shutil
-from pathlib import Path
 
 from cairnwork.collect_reader import _unclean
 from cairnwork.deferred_tests import BaseUncomparable, Comparison
@@ -33,6 +31,7 @@ from cairnwork.pytest_config import (
     configured_python_files,
 )
 from cairnwork.pytest_config_files import _CANDIDATES, PytestConfigError, _section
+from cairnwork.run_tree import discard_runs
 from cairnwork.textclean import replace_hidden
 from cairnwork.verifier_spec import VerifierSpec
 from cairnwork.verifiers import run_verifiers
@@ -106,8 +105,7 @@ def file_parity(task, files, ctx, budget, attempt_id) -> None:
     try:
         collected, why = _collected_files(runs[0])
     finally:
-        for run in runs:  # evidence for this plan only, not for Core
-            shutil.rmtree(Path(run.log_path).parent, ignore_errors=True)
+        discard_runs(runs)  # evidence for this plan only, not for Core
     if why:
         raise _refuse_with(UNUSABLE, f"{why} on the base")
     missing = [p for p in file_mismatch(counted, collected) if _may_have_tests(task, p)]

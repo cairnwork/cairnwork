@@ -20,8 +20,11 @@ _CONFIGS = frozenset(name for name, _, _ in _CANDIDATES)
 
 
 def imports_and_launchers(repo, commits: Iterable[str | None]) -> tuple[dict[str, set[str]], bool]:
-    """Read imports and process-launch calls from candidate and test trees; unreadable is unsafe."""
-    sources: dict[str, tuple[str, bool]] = {}
+    """Read imports and process-launch calls from candidate and test trees; unreadable is unsafe.
+
+    Every version of a path is read: the test commit starts from the base, so its copy of a file the
+    candidate changed is the old one and must not stand in for the candidate's."""
+    sources: dict[str, dict[str, bool]] = {}  # path -> {blob: only in the test commit}
     commit_list = list(dict.fromkeys(filter(None, commits)))
     for index, commit in enumerate(commit_list):
         raw = read_git_bytes(repo, "ls-tree", "-r", "-z", commit)
@@ -32,14 +35,14 @@ def imports_and_launchers(repo, commits: Iterable[str | None]) -> tuple[dict[str
                 name = path.decode("utf-8", "surrogateescape")
                 if name.casefold().endswith(".py"):
                     oid = header.split(b" ")[2].decode("ascii")
-                    if not is_test_commit or name not in sources or sources[name][0] != oid:
-                        sources[name] = (oid, is_test_commit)
+                    sources.setdefault(name, {}).setdefault(oid, is_test_commit)
     imported: dict[str, set[str]] = {}
     launchers = False
-    for batch in _source_batches(repo, list(dict.fromkeys(oid for oid, _ in sources.values()))):
+    oids = list(dict.fromkeys(oid for versions in sources.values() for oid in versions))
+    for batch in _source_batches(repo, oids):
         for oid, raw in _read_source_blobs(repo, batch).items():
-            for path, (source_oid, is_test) in sources.items():
-                if source_oid != oid:
+            for path, versions in sources.items():
+                if oid not in versions:
                     continue
                 try:
                     tree = ast.parse(raw, filename=path)
@@ -49,9 +52,9 @@ def imports_and_launchers(repo, commits: Iterable[str | None]) -> tuple[dict[str
                             names.update(alias.name.split(".", 1)[0] for alias in node.names)
                         elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
                             names.add(node.module.split(".", 1)[0])
-                    imported[path] = {key for name in names for key in _keys(name)}
+                    imported.setdefault(path, set()).update(k for n in names for k in _keys(n))
                     launchers |= _has_program_launcher(tree)
-                    if is_test:
+                    if versions[oid]:
                         launchers |= writes_import_path(raw)
                 except (SyntaxError, ValueError, UnicodeError, MemoryError, RecursionError):
                     return {"*": {"*"}}, True

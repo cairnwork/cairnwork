@@ -20,15 +20,15 @@ def _kept(exc: BaseException) -> bool:
 
 @pytest.mark.parametrize("end", ENDS, ids=type)
 def test_the_run_marker_is_kept_only_on_an_interrupt(tmp_path, end):
-    intake: Any = SimpleNamespace(state=tmp_path)
-    with pytest.raises(type(end)), verify_candidate._marked(intake, "a1"):
+    intake: Any = SimpleNamespace(state=tmp_path, run_root=tmp_path / "runs")
+    with pytest.raises(type(end)), verify_candidate._marked(intake, "a1", None):
         raise end
     assert (tmp_path / "verify-runs" / "a1").exists() is _kept(end)
 
 
 def test_a_finished_run_removes_its_marker(tmp_path):
-    intake: Any = SimpleNamespace(state=tmp_path)
-    with verify_candidate._marked(intake, "a1"):
+    intake: Any = SimpleNamespace(state=tmp_path, run_root=tmp_path / "runs")
+    with verify_candidate._marked(intake, "a1", None):
         pass
     assert not (tmp_path / "verify-runs" / "a1").exists()
 

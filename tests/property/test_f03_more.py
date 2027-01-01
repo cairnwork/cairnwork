@@ -59,7 +59,7 @@ def _need(name: str) -> Any:
         raise
 
 
-class _Hard(Exception):
+class _Hard(BaseException):  # no ``except Exception`` in the code under test can swallow it
     pass
 
 

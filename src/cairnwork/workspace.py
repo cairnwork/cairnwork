@@ -204,7 +204,7 @@ def remove_attempt_clone(root: Path, attempt_id: str) -> None:
     try:
         _make_tree_writable(path)
         shutil.rmtree(path)
-    except OSError as exc:
+    except (OSError, RecursionError) as exc:
         raise WorkspaceError(f"could not remove {shown(path)}: {shown(exc)}") from exc
 
 

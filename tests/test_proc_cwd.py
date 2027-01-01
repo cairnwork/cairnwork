@@ -316,7 +316,7 @@ def test_attempt_dirs_keep_only_entries_strictly_inside_the_root(tmp_path, monke
     entry = os.path.join(base, ATTEMPT)
     target = str(tmp_path / "elsewhere") if where == "outside" else base
     real = os.path.realpath
-    monkeypatch.setattr(proc_cwd.os.path, "realpath", lambda p: target if p == entry else real(p))
+    monkeypatch.setattr(os.path, "realpath", lambda p, **k: target if p == entry else real(p, **k))
     assert proc_cwd.attempt_dirs([root], ATTEMPT) == ()
 
 

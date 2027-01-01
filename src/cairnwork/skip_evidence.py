@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import re
-import shutil
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from cairnwork.deferred_tests import BaseUncomparable, Comparison
 from cairnwork.gitcmd import GitCommandError, run_git
 from cairnwork.node_file import file_part
+from cairnwork.run_tree import discard_runs
 from cairnwork.textclean import replace_hidden
 from cairnwork.verifiers import run_verifiers
 
@@ -85,8 +85,7 @@ def _base_run_record(task, ctx, specs):
         skips = {run.spec.verifier_id: run.skips for run in recorded}
         nodes = {run.spec.verifier_id: tuple(run.outcomes) for run in recorded}
     finally:  # a base run's logs are not evidence for Core and could show tests to a later worker
-        for run in runs:
-            shutil.rmtree(Path(run.log_path).parent, ignore_errors=True)
+        discard_runs(runs)
     return skips, nodes
 
 
@@ -137,6 +136,7 @@ def _clean_run(run: Any) -> bool:
         and not run.timed_out
         and not run.mutated
         and not run.survivors
+        and not run.forged
         and not run.log_too_big
         and not run.report_too_big
     )

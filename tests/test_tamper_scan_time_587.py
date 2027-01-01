@@ -20,7 +20,9 @@ from cairnwork import tamper_scan as ts
 from cairnwork.tamper_scan_diff import MAX_LINE
 
 LONG = 100_000
-LIMIT = 1.0  # seconds; a quadratic read of LONG takes several, a linear one a few milliseconds
+# CPU seconds, so a busy machine does not count; a quadratic read of LONG takes several, a linear
+# one a few milliseconds.
+LIMIT = 1.0
 
 # (rule name, the shape repeated, a tail that makes the rule refuse the whole line)
 SHAPES = [
@@ -44,9 +46,9 @@ _RULES = {rule.name: rule.pattern for rule in ts.RULES}
 
 
 def _read(pattern, text: str) -> float:
-    start = time.perf_counter()
+    start = time.process_time()
     pattern.search(text)
-    return time.perf_counter() - start
+    return time.process_time() - start
 
 
 def _pattern(name: str, library: bool):
@@ -73,9 +75,9 @@ def test_library_rule_reads_a_long_run_in_linear_time(name: str, unit: str, tail
 
 def _patch_seconds(path: str, line: str) -> tuple[float, list[str]]:
     lines = [(number, line[:MAX_LINE]) for number in range(1, 301)]
-    start = time.perf_counter()
+    start = time.process_time()
     found = ts.scan_added_lines(path, lines)
-    return time.perf_counter() - start, [finding.rule for finding in found]
+    return time.process_time() - start, [finding.rule for finding in found]
 
 
 @pytest.mark.parametrize(

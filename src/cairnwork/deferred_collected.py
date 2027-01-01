@@ -30,7 +30,6 @@ not list, old or new, or whose ids are unknown, named whole (DEFERRED_TESTS_NOT_
 from __future__ import annotations
 
 import logging
-import shutil
 from contextvars import ContextVar
 from pathlib import Path
 
@@ -41,6 +40,7 @@ from cairnwork.deferred_tests import TestCommitRejected
 from cairnwork.gitcmd import GitCommandError, run_git
 from cairnwork.node_file import file_part
 from cairnwork.p2p_function import _without_case
+from cairnwork.run_tree import discard_runs
 from cairnwork.verifier_spec import VerifierSpec
 from cairnwork.verifiers import run_verifiers
 
@@ -148,8 +148,7 @@ def _collect(ctx, commit: str, files: tuple[str, ...], run_id: str) -> Collected
     try:
         got = read_collected(runs[0]) if len(runs) == 1 else None
     finally:
-        for run in runs:  # evidence for this check only, not for Core
-            shutil.rmtree(Path(run.log_path).parent, ignore_errors=True)
+        discard_runs(runs)  # evidence for this check only, not for Core
     if got is None or got.unusable:
         _why()[run_id] = got.unusable if got else "collect-no-record"
         return None
