@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import stat
+import sys
 from contextlib import suppress
 from pathlib import Path
 
@@ -18,6 +19,14 @@ from pathlib import Path
 # (<attempt>-x-v<16 digits>, or {run_id}-vbb) has no dot, so a private dir has exactly one,
 # before that suffix.
 _PRIVATE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,160}\.[a-z0-9_]{8}$")
+
+
+def _shown(path: Path) -> str:
+    """Escape C0 and DEL so displayed paths cannot inject terminal control characters."""
+    return "".join(
+        f"\\x{ord(char):02x}" if ord(char) < 0x20 or ord(char) == 0x7F else char
+        for char in str(path)
+    )
 
 
 def _real_dir(path: Path) -> Path | None:
@@ -89,7 +98,8 @@ def remove_tree(path: Path) -> None:
 def discard_runs(runs) -> None:
     """Remove the private directories of ``runs`` whose results are read and are no evidence for
     Core. All but ``run/`` goes first: the logs can show hidden tests, and a ``run/`` that is too
-    deep would end the removal before it reaches them (``close_private`` has named that one)."""
+    deep would end the removal before it reaches them (``close_private`` has named that one).
+    A private directory that still stays, for a reason outside ``run/``, is named on stderr."""
     for run in runs:
         private = Path(run.log_path).parent
         if _real_dir(private) is None:
@@ -100,3 +110,6 @@ def discard_runs(runs) -> None:
                 with suppress(OSError):
                     entry.unlink()
         remove_tree(private)
+        if os.path.lexists(private):
+            with suppress(OSError, ValueError):  # a closed stderr does not end the removal
+                print(f"ALERT verifier cleanup: {_shown(private)} was not removed", file=sys.stderr)
