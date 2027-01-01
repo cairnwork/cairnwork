@@ -19,6 +19,7 @@ from cairnwork import account_checkout, route
 from cairnwork import verify_candidate as module
 from cairnwork.intake import Intake
 from cairnwork.run_scrub import close_private
+from cairnwork.run_tags import DISCARD_MARK
 from cairnwork.run_tree import discard_runs
 from cairnwork.workers import agy_dispatch
 from cairnwork.workspace import WorkspaceError
@@ -148,7 +149,8 @@ def test_no_removal_of_a_base_run_ends_the_verdict(
     assert out["status"] == status, json.dumps(out, default=str)
     assert "ALERT verifier cleanup" in capsys.readouterr().err
     names = [sorted(c.name for c in p.iterdir()) for p in Intake(state).run_root.glob("*.*")]
-    assert names.count(["run"]) >= (3 if deferred else 1), names  # nothing else of a base run stays
+    # nothing else of a base run stays; the discard's mark stays with run/ (#2273)
+    assert names.count([DISCARD_MARK, "run"]) >= (3 if deferred else 1), names
 
 
 def test_a_discarded_run_loses_its_logs_first_and_the_next_one_goes_too(tmp_path, too_deep):
@@ -161,7 +163,7 @@ def test_a_discarded_run_loses_its_logs_first_and_the_next_one_goes_too(tmp_path
         runs.append(types.SimpleNamespace(log_path=str(log)))
     too_deep(lambda path: Path(path).name == "one.abcd1234")
     discard_runs(runs)
-    assert [p.name for p in tmp_path.rglob("*")] == ["one.abcd1234", "run"]
+    assert sorted(p.name for p in tmp_path.rglob("*")) == [DISCARD_MARK, "one.abcd1234", "run"]
 
 
 def test_every_discarded_run_goes_through_that_function():

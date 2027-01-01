@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 import pwd
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -68,7 +69,9 @@ def test_kill_all_of_a_uid_only_for_a_separate_account(target, owner, other):
     drawn = f"target={target} owner={owner} other={other}"
     if ok:
         assert (left, idle, escaped) == (0, "idle", 0), f"{drawn}: {left} {idle} {escaped}"
-        assert len(kills) == 3 and all(a[1:4] == ["-n", "-u", target] for a in kills), kills
+        # kill_all, require_idle and reap each run every kill form: two on Linux (#2245), else one
+        forms = 2 if sys.platform.startswith("linux") else 1
+        assert len(kills) == 3 * forms and all(a[1:4] == ["-n", "-u", target] for a in kills), kills
     else:
         assert not kills, f"{drawn}: ran {kills}"
         assert (left, idle, usable) == (-1, "refused", False), f"{drawn}: {left} {idle} {usable}"
