@@ -75,12 +75,13 @@ def refusal(call, *args: Any, **kwargs: Any) -> Rejected:
 
 def test_roots_check_lists_each_level_of_a_nested_root_with_the_found_names(repo, monkeypatch):
     base = base_of(repo, {"Tests/unit/deep/test_a.py": "x = 1\n"})
+    ids = [dt.run_git(repo, "rev-parse", f"{base}:{d}").strip() for d in ("Tests", "Tests/unit")]
     calls = spy(monkeypatch)
     dt.check_roots_on_base(repo, base, ("tests/unit/deep",))
     assert calls == [
         ("ls-tree", "-z", base),
-        ("ls-tree", "-z", base, "--", "Tests/"),
-        ("ls-tree", "-z", base, "--", "Tests/unit/"),
+        ("ls-tree", "-z", "--full-tree", ids[0]),
+        ("ls-tree", "-z", "--full-tree", ids[1]),
     ]
 
 
