@@ -25,6 +25,7 @@ from hypothesis import strategies as st
 
 from cairnwork import mask_recheck, treecompare
 from cairnwork.pycache_guard import forged_bytecode
+from cairnwork.run_tags import DISCARD_MARK
 from cairnwork.run_tree import discard_runs
 from cairnwork.verifier_policy import cache_links, run_policy
 from cairnwork_sandbox.backend import SandboxError
@@ -158,6 +159,7 @@ def test_discarding_runs_removes_every_real_one_and_nothing_behind_a_link(kinds)
             if kind == "linked":
                 assert (real / "log").exists() and (real / "logs" / "hidden").exists(), kinds
             elif kind == "deep":
-                assert sorted(p.name for p in private.iterdir()) == ["run"], kinds
+                # the logs went first; the mark stays with run/ (#2273)
+                assert {p.name for p in private.iterdir()} == {"run", DISCARD_MARK}, kinds
             else:
                 assert not private.exists(), kinds
