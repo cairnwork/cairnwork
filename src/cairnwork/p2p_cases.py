@@ -115,7 +115,8 @@ def _changes_are_plain(base: ast.Module, test: ast.Module, chain: tuple[str, ...
     (old, old_exprs), (new, new_exprs) = (_import_time(tree, chain) for tree in (base, test))
     exprs = old_exprs | new_exprs
     types = {t for t in _TYPES if not (_rebound(base, t) or _rebound(test, t))}
-    return all(_plain(*exprs[key], types) for key in (old - new) + (new - old))
+    changed = (exprs[key] for key in (old - new) + (new - old))
+    return all(_plain(expr, annotation, types) for expr, annotation in changed)
 
 
 def _rebound(tree: ast.Module, name: str) -> bool:
