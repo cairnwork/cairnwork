@@ -61,7 +61,8 @@
 
 - 寫在區塊裡的測試，例如版本檢查 `if sys.version_info >= ...:` 底下的 `def test_*`，以及 `try`、`with` 或迴圈裡的測試；
 - 用其他方式綁定的 `test*`／`Test*` 名字；
-- 相對匯入的 `TestCase`，或頂層模組名稱和測試 commit 樹裡（整棵樹、任何深度）某個 `.py` 檔的檔名或某個目錄名相同的 `TestCase`。`Test*` 是 pytest 的類別名稱規則，這類 `TestCase` 可能帶有測試，也可能遮蔽 `unittest`（prepend 模式或 `pythonpath` 可能把任何目錄放到 `sys.path` 最前面）。這裡不重現 `sys.path`，只看名稱，也不讀那個檔裡有沒有測試。樹裡沒有同名路徑時，`unittest`、`django.test` 這類框架 `TestCase` 照常放行。誤拒的代價：repo 裡剛好有 `django/`、`unittest.py` 之類同名路徑時，新增這種匯入的測試 commit 會被拒（失敗關閉）。
+- 相對匯入的 `TestCase`，或頂層模組名稱和測試 commit 樹裡（整棵樹、任何深度）某個頂層模組名（算法見下一條的例外）相同的 `TestCase`。`Test*` 是 pytest 的類別名稱規則，這類 `TestCase` 可能帶有測試，也可能遮蔽 `unittest`（prepend 模式或 `pythonpath` 可能把任何目錄放到 `sys.path` 最前面）。這裡不重現 `sys.path`，只看名稱，也不讀那個檔裡有沒有測試。樹裡沒有同名路徑、同一個測試檔裡 `TestCase` 沒有其他綁定（見下一條）時，`unittest`、`django.test` 這類框架 `TestCase` 照常放行。誤拒的代價：repo 裡剛好有 `django/`、`unittest.py` 之類同名路徑時，新增這種匯入的測試 commit 會被拒（失敗關閉）。
+- 例外（cw#2223）：絕對匯入、頂層模組名稱不在樹裡、且用原名綁定的 `fastapi.testclient`／`starlette.testclient` 的 `TestClient`，以及 `pytest`／`_pytest.reports` 的 `TestReport`，不算（樹裡的 `.py`、`.pyc`、`.so` 檔、無副檔名項目（符號連結）與目錄名都算頂層模組名）。遮蔽只看匯入句裡的頂層名稱，所以樹裡的 `starlette` 不算遮蔽 `fastapi.testclient`。同一個測試檔任何位置（頂層、區塊、函式或類別內）對該名稱另有綁定時，匯入的 `TestClient`／`TestReport`／`TestCase` 不豁免：`class`、`def`、指派與其他寫入（含只有型別標註、`del`）、`global`、`except ... as`、`match` 捕捉、以別名或從非豁免來源匯入到這個名稱；有星號匯入時三個名稱都不豁免。例外：檔內沒有 `TestCase` 的本名匯入時，從豁免來源以別名匯入成 `TestCase`（例如 `TransactionTestCase as TestCase`）照舊放行。執行期對模組屬性或 `sys.modules` 的改寫，靜態讀取看不到；#974 的收集比對（deferred_collected）比的是節點 id，只涵蓋 base 沒有收集到的 id。這些類別自己定義 `__init__`，pytest 不會收集。其他匯入的 `Test*` 名字（包括 repo 自己的類別）照算，因為不讀被匯入的模組。
 
 測試 commit 只要新增或改動這類測試就會被拒（`DEFERRED_TESTS_UNREADABLE`），即使同一個檔案裡另有看得見的新測試也一樣。拒絕訊息點名這些形狀，並告訴作者把測試移到頂層的 `def test_*` 或頂層 `Test*` 類別（#1564）；錯誤碼不變，讀不到都是解析限制，沒有權限分支。
 
