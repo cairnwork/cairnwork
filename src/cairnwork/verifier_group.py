@@ -14,7 +14,7 @@ import subprocess
 import sys
 import time
 
-from cairnwork import verifier_escape
+from cairnwork import proc_ns, verifier_escape
 
 CAP_SECONDS = 2.0
 POLL_SECONDS = 0.1
@@ -44,6 +44,17 @@ def _rows(user: str, timeout: float) -> list[Row] | None:
         if len(parts) == 4 and all(p.isdigit() for p in parts[:3]):
             rows.append((int(parts[0]), int(parts[1]), int(parts[2]), parts[3]))
     return rows
+
+
+def _outside_sandbox(rows: list[Row] | None, group: int, before: set[int]) -> list[Row] | None:
+    """#2232: ``rows`` without the run's own sandbox. bwrap's namespace init and what it runs are in
+    another session, so a run stopped early listed them as escaped. They end with the kill that
+    follows. ``before``: the members read before the listing (one may have exited since); they
+    are read again after it. Only for a run stopped early (#1671) does the count see any."""
+    if rows is None:
+        return None
+    own = before | proc_ns.sandbox_members(group)
+    return [row for row in rows if row[0] not in own]
 
 
 def _lead(rows: list[Row] | None, group: int) -> set[int]:
@@ -76,7 +87,8 @@ def wait_clear(
         left = limit - (_now() - start)
         if left <= 0:
             return first, last
-        rows = _rows(user, min(left, PS_TIMEOUT_SECONDS))
+        own = proc_ns.sandbox_members(group)
+        rows = _outside_sandbox(_rows(user, min(left, PS_TIMEOUT_SECONDS)), group, own)
         last = rows
         if first is None:
             first = rows
@@ -97,22 +109,29 @@ def _live(rows: list[Row] | None, group: int) -> bool:
     return any(p in lead and "Z" not in st for p, _, _, st in rows or ())
 
 
-def count_escaped(account, group: int, deadline: float) -> int:
-    """The account's escaped count (-1: cannot tell) from one listing per look, with the members
-    of a live collector's group left out (the collector itself stays, ``main`` comes off it). The
-    same listing decides both, so a child that comes and goes can never tip the count."""
+def count_escaped(account, group: int, main: int, deadline: float) -> tuple[int, int]:
+    """(the account's escaped count, -1: cannot tell; how much of it is the caller's ``main``) from
+    one listing per look, with the members of a live collector's group left out (the collector
+    itself stays). The same listing decides all three, so a child that comes and goes can never tip
+    the count, and a collector that is no longer listed takes nothing off it."""
     if group <= 0:  # no group known: the account's own count, as before #1849
-        return account._escaped_count(deadline, attempts=1)
+        return account._escaped_count(deadline, attempts=1), main
+    listed = 0
 
     def procs():
+        nonlocal listed
         left = deadline - time.monotonic()
+        own = proc_ns.sandbox_members(group)
         rows = _rows(account.user, min(left, PS_TIMEOUT_SECONDS)) if left > 0 else None
+        rows = _outside_sandbox(rows, group, own)
         if rows is None:
             return None
         skip, lead = _live(rows, group), _lead(rows, group)
+        listed = len(lead)
         return [(p, pp) for p, pp, g, _s in rows if not (skip and g == group and p not in lead)]
 
-    return verifier_escape.escaped_count(procs, account._real_paths, sys.platform == "darwin")
+    count = verifier_escape.escaped_count(procs, account._real_paths, sys.platform == "darwin")
+    return count, min(main, listed)
 
 
 def _not_exempt(account, user: str, first: list[Row], keep) -> int:
@@ -129,10 +148,11 @@ def _not_exempt(account, user: str, first: list[Row], keep) -> int:
 
 def settle(account, group: int, main: int, deadline: float) -> int:
     """#1849: the wait for the group; returns the least count the run must keep, decided per pid
-    at the FIRST listing: what was outside the group (not exempt, as main counts it, less
-    ``main``), plus each non-exempt process of the group, other than the collector, still there
-    when the wait ends. ``main`` comes off the first look's count only, never off a leftover:
-    a count cannot tell the two apart. Unknown is one."""
+    at the FIRST listing: what was outside the group (not exempt, as main counts it), plus each
+    non-exempt process of the group, other than the collector, still there when the wait ends.
+    ``main`` comes off the collector only, and only when the first look lists
+    it: one that ended just before must not take a process outside the group with it. Unknown is
+    one."""
     if group <= 0:
         return 0
     outside: list[int] = []
@@ -156,7 +176,8 @@ def settle(account, group: int, main: int, deadline: float) -> int:
         return 1 if first is None else 0
     if outside[0] < 0 or lead[0] < 0:
         return 1
-    base = max(outside[0] + max(lead[0], 0) - main, 0)  # main's own count, less ``main``
+    base = outside[0] + max(lead[0] - main, 0)
     if _live(last, group):  # a live collector: its group is its own, not a leftover
         return base
-    return base + len(live if last is None else live & _members(last, group))
+    # by pid alone: one that left the group during the wait is a leftover too
+    return base + len(live if last is None else live & {row[0] for row in last})

@@ -197,7 +197,7 @@ def test_timeout_fails_strict_cli_and_consumes_declaration(
 def test_unavailable_account_fails_before_consuming_declaration(
     monkeypatch, state, project, tmp_path, capsys
 ):
-    account = _Account(False)
+    account = _Account(False, run_root=tmp_path / "account-runs")
     monkeypatch.setattr("cairnwork.account_check.blocked", lambda *args: "unavailable")
     argv, record = _setup(monkeypatch, state, project, tmp_path, account=account)
     code, result = _invoke(argv, capsys)

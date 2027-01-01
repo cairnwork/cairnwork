@@ -16,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from functools import partial
 
-from cairnwork import confined
+from cairnwork import confined, proc_cwd
 from cairnwork.confined import ATTEMPT_ENV, Sweep
 from cairnwork.proc_cwd import attempt_dirs, dirs_since
 
@@ -32,11 +32,17 @@ def user_of(account) -> str | None:
     return None if uid is None or uid == os.getuid() else user
 
 
-def run_dirs(attempt_id: str, run_root, account=None) -> tuple[str, ...]:
+def run_dirs(attempt_id: str, run_root, account=None, missed=None) -> tuple[str, ...]:
     """The attempt's run directories (realpaths) under the owner's run root and the verifier
-    account's, taken before cleanup removes them (proc_cwd)."""
+    account's, taken before cleanup removes them (proc_cwd; ``missed``: as for attempt_dirs)."""
     extra = [account.run_root] if account is not None and hasattr(account, "run_root") else []
-    return tuple(str(d) for d in attempt_dirs([run_root, *extra], attempt_id))
+    return tuple(str(d) for d in attempt_dirs([run_root, *extra], attempt_id, missed))
+
+
+def undated(dirs, since: float | None) -> bool:
+    """Whether the look by directory is off although there are directories to look in: on macOS it
+    needs the earliest birth time (``dirs_since``). Elsewhere there is no such look to miss."""
+    return bool(dirs) and since is None and proc_cwd._MACOS
 
 
 def merged(first: Sweep, second: Sweep) -> Sweep:
@@ -69,13 +75,18 @@ def look_at(sweep: Callable[..., Sweep], head: tuple[str, str], accounts, **kw) 
 def look_for(sweep: Callable[..., Sweep], intake, attempt_id: str, mark: str):
     """The look of a dead run's cleanup: ``sweep`` (sweep_marked) naming the verifier account and
     the run's directories, taken before cleanup removes them. An account that cannot be loaded
-    names nothing here; ``clear_account`` then keeps the attempt (its root is unreadable)."""
+    names nothing here. When it could not, or a root or a birth time could not be read, the look
+    says "not listed", so never gone: some were not looked for."""
+    missed: list = []
     try:
         account = intake.verifier_account()
-    except Exception:  # noqa: BLE001 - refused account: the leftover step reports it
+    except Exception:  # noqa: BLE001 - refused account: its processes were not looked for
         account = None
-    dirs = run_dirs(attempt_id, intake.run_root, account)
+        missed.append("verifier account")
+    dirs = run_dirs(attempt_id, intake.run_root, account, missed)
     extra = [account.run_root] if account is not None and hasattr(account, "run_root") else []
-    return partial(sweep, ATTEMPT_ENV, attempt_id, dispatched=mark, cwd_dirs=dirs,
-                   cwd_roots=[intake.run_root, *extra], cwd_since=dirs_since(dirs),
+    since = dirs_since(dirs)
+    look = partial(sweep, ATTEMPT_ENV, attempt_id, dispatched=mark, cwd_dirs=dirs,
+                   cwd_roots=[intake.run_root, *extra], cwd_since=since,
                    account=user_of(account))  # fmt: skip
+    return (lambda: replace(look(), listed=False)) if missed or undated(dirs, since) else look

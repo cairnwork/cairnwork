@@ -52,7 +52,9 @@ def test_b1_product_init_cannot_change_rows_of_other_routes(monkeypatch, broker_
     forged = _rows(report)
     changed = sorted(s for s in honest if honest[s] != forged.get(s))
     assert set(forged) == set(honest)
-    assert not changed, f"B1 CONFIRMED: product import rewrote rows (seq): {changed}"
+    # both rows, so that a run that was refused by chance can be told from a rewritten one
+    detail = [(honest[s], forged.get(s)) for s in changed]
+    assert not changed, f"product import rewrote rows, or a run differed: {changed} {detail}"
 
 
 def test_b1_runner_process_never_loads_product_modules(broker_report):

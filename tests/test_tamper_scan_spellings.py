@@ -269,6 +269,6 @@ LONG_LINES = [  # about 100 KB each (brackets 20 KB: up to 200 unwrap passes, #6
     ("line", "scan"), LONG_LINES, ids=["brackets", "hook", "from", "call", "tuple"]
 )
 def test_new_forms_are_read_in_bounded_time_on_long_lines(line, scan):
-    start = time.perf_counter()
+    start = time.process_time()  # CPU time: a busy machine does not count
     scan(line)
-    assert time.perf_counter() - start < 2.0
+    assert time.process_time() - start < 2.0

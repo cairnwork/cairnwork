@@ -11,21 +11,12 @@ TEST_MODULES = frozenset(
     local_worker_allow_fakes local_worker_fakes namespace_site p2p_crash_driver p2p_side_stub
     pause_fakes pra1353_base_record pra1353_c10 pra1353_consume pra1353_derive pra1353_extra
     pra1353_gate pra1353_launch pra1353_probe pra1353_receipt pra1353_recipes pra1353_runner
-    pra1353_seal property run_root_scope second_observer_support shared_broker_report
+    pra1353_seal property run_root_scope shared_broker_report
     socket_inventory survivor_child test_1039_1353_attacks test_1039_1353_audit
     test_1039_1353_c10_control test_1039_1353_launch test_1039_1353_product_reach
     test_1039_1353_recipes test_1039_1353_reflection test_1039_1353_runner test_1039_1353_static
     test_1039_1353_variants_1468 test_1039_1353_witnesses test_1454_b2_lock_trust
-    test_1454_pr2a_source test_232_core_followups test_acceptance_casebook
-    test_acceptance_casebook_confirm test_acceptance_casebook_crash
-    test_acceptance_casebook_identity test_acceptance_casebook_origin
-    test_acceptance_casebook_origin_935 test_acceptance_casebook_real_core_refusal
-    test_acceptance_casebook_replay test_acceptance_casebook_replay_1453
-    test_acceptance_casebook_replay_binding test_acceptance_casebook_replay_env
-    test_acceptance_casebook_replay_failures test_acceptance_casebook_replay_hardening
-    test_acceptance_casebook_replay_mustblock test_acceptance_casebook_replay_out
-    test_acceptance_casebook_replay_runner test_acceptance_casebook_replay_runner_e2e
-    test_acceptance_casebook_reread test_acceptance_casebook_retain test_acceptance_casebook_rows
+    test_1454_pr2a_source test_232_core_followups
     test_account_checkout
     test_account_prelude_busy test_account_prelude_order test_account_probe_lock
     test_account_remove_timeout test_agy_cleanup_509_1345_1360 test_agy_cwd_fence
@@ -40,8 +31,8 @@ TEST_MODULES = frozenset(
     test_blackbox_hashseed test_blackbox_kinds test_blackbox_once_1353 test_blackbox_probe
     test_blackbox_suggest test_blackbox_suggest_aliases test_blackbox_suggest_output
     test_blackbox_suggest_review test_blackbox_suggest_review2 test_blackbox_suggest_review3
-    test_blackbox_suggest_scope test_blackbox_suggest_scope2 test_blackbox_verify test_blind_warn
-    test_blind_warn_classes test_blind_warn_context test_bracket_nodeid_1276 test_bwrap_482
+    test_blackbox_suggest_scope test_blackbox_suggest_scope2 test_blackbox_verify
+    test_bracket_nodeid_1276 test_bwrap_482
     test_bwrap_482_real test_bwrap_inner_links test_bwrap_link_chars_423 test_bwrap_link_real_423
     test_bwrap_link_scan_1314 test_bwrap_mask_roots test_bwrap_private_trees test_bwrap_probe
     test_bwrap_symlink_masks test_bwrap_two_hop_427 test_bytecode_by_content test_bytecode_hook
@@ -59,8 +50,7 @@ TEST_MODULES = frozenset(
     test_ci_macos_shard test_cli test_clone_history test_clone_templates test_collect_exposed_1413
     test_collect_import_record test_collect_import_teeth test_collect_reader
     test_collect_submodule_record test_collect_submodule_teeth test_commit_candidate_1394
-    test_committed_sys_path test_committed_sys_path_1198 test_committed_sys_path_git
-    test_committed_sys_path_r1 test_completion_ceiling test_confined_group_1163
+    test_completion_ceiling test_confined_group_1163
     test_confined_pipe_499 test_conftest_base_unreadable_1089 test_conftest_check_recursion
     test_conftest_git_env test_conftest_import_e2e test_conftest_names
     test_conftest_names_alias_source_1020 test_conftest_names_fixture_forms
@@ -89,7 +79,7 @@ TEST_MODULES = frozenset(
     test_gitcmd_no_lazy_fetch_489 test_gitcmd_prompt_off_759 test_gitcmd_show_signature_1126
     test_gitcmd_transport_programs test_grant_read_fallback_1361 test_grant_read_nofollow_1361
     test_grant_read_symlink test_hidden_deferred_tests test_hypothesis_storage
-    test_import_origin_1065 test_import_path_normalizer test_import_path_shadow
+    test_import_path_normalizer test_import_path_shadow
     test_import_path_tree test_import_paths test_import_shadow test_ingress test_ingress_deadline
     test_ingress_limits test_init_change_pins_866 test_intake test_intake_1244
     test_intake_config_read_1576 test_intake_config_symlink_1381 test_intake_empty_verifiers
@@ -104,10 +94,8 @@ TEST_MODULES = frozenset(
     test_issue_settle_check_props test_issue_settle_closed test_issue_settle_crash
     test_issue_settle_ledger test_issue_settle_recheck test_issue_task test_issue_task_block_props
     test_issue_trust_recheck test_journal_integrity test_lineage test_lineage_foreign_refs_1266
-    test_lineage_strength test_local_relay test_local_relay_acceptance_paths
-    test_local_relay_diagnostics test_local_relay_gate_plan test_local_relay_proxy
-    test_local_relay_proxy_gate test_local_relay_runtime test_local_relay_safe_summary
-    test_local_relay_wiring test_local_worker_agent test_local_worker_agy_shim
+    test_lineage_strength
+    test_local_worker_agent test_local_worker_agy_shim
     test_local_worker_boundary test_local_worker_canary_evidence test_local_worker_canary_probe_rows
     test_local_worker_capture test_local_worker_codex test_local_worker_context
     test_local_worker_cut_limit test_local_worker_episode test_local_worker_followup
@@ -156,15 +144,14 @@ TEST_MODULES = frozenset(
     test_pause_tree_metadata test_pause_window test_pause_winner test_pin_1546_pause_secret_category
     test_pin_1566_reason_text test_pin_1578_binding_cap test_pin_guard test_pin_guard_bytecode
     test_pin_guard_status test_pin_guard_wiring test_pipeline test_pipeline_blackbox_verify_only
-    test_pipeline_judge_strength_1273 test_pipeline_reason test_plain_result test_plain_result_card
+    test_pipeline_judge_strength_1273 test_pipeline_reason
     test_post_verified test_post_verified_orphan_1125 test_post_verified_process
     test_pra1353_base_record_1450 test_pra1353_base_record_1450_syspath
     test_pra1353_trusted_hardening test_pra1353_trusted_isolation test_pra1353_trusted_symlink
     test_pra1353_trusted_workflow test_pra1353_v4 test_prechecks test_preflight
     test_prepend_shadow_names test_probe_retry test_proc_cwd test_proc_cwd_residuals
-    test_proc_restrict test_proc_start test_production_git_env_fixture test_protected_accept
-    test_protected_accept_attempts test_protected_accept_corpus test_protected_accept_measure
-    test_protected_accept_measure_account test_protected_paths test_protected_policy_text
+    test_proc_restrict test_proc_start test_production_git_env_fixture
+    test_protected_paths test_protected_policy_text
     test_protection test_protection_account test_protection_strength
     test_protection_strict_failures_1353 test_provenance test_provenance_strength test_pycache_guard
     test_pycache_prefix test_pycache_redirect test_pycache_redirect_spellings test_pyright_gate
@@ -182,8 +169,7 @@ TEST_MODULES = frozenset(
     test_sandbox_backend test_sandbox_decision_1458 test_sandbox_ipc test_sandbox_ipc_account
     test_sealed_packages test_sealed_packages_scope test_seatbelt_env_802 test_seatbelt_profile
     test_seatbelt_pyc test_seatbelt_sem test_seatbelt_shasum test_seatbelt_user_record
-    test_second_observer_a test_second_observer_na test_second_observer_round1
-    test_second_observer_round4 test_second_observer_unknown test_seed_record_941
+    test_seed_record_941
     test_session_status test_setup_denied_record test_share_walk test_shared_broker_report
     test_skip_evidence test_skip_origins test_skipped_dependency_hint test_snapshot
     test_socket_paths_blind test_state_location test_stderr_tail_cost_1145 test_subtest_outcomes
@@ -213,17 +199,6 @@ TEST_MODULES = frozenset(
     test_workspace_shown_1257 test_wrapped_dns_env test_xdist_groups trusted_checks_rules
     trusted_checks_syntax verify_helpers workflow_yaml xdist_groups""".split()
     )
-    # Built from parts so this core file never spells the experimental package name.
-    | {
-        f"test_acceptance_{tail}"
-        for tail in (
-            "outcomes",
-            "outcomes_809",
-            "outcomes_core",
-            "outcomes_identity",
-            "outcomes_order",
-        )
-    }
 )
 
 

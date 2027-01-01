@@ -143,11 +143,19 @@ def tree_is_quiet(
         or strict_tree_signal(repo, base_commit, entries)
         or not inherited_signals_only(repo, base_commit, candidate, changed)
         or _nested_pytest_reads_root_config(repo, test_commit or candidate, entries)
+        # the test commit holds the base's copy of a file the candidate changed
+        or _nested_pytest_reads_root_config(repo, candidate, entries, _present(changed))
     )
 
 
-def _nested_pytest_reads_root_config(repo: Path, candidate: str, entries: list) -> bool:
-    """Whether any Python source launches pytest in a tree with pytest configuration."""
+def _present(changed: dict[str, str]) -> set[str]:
+    return {path for path, kind in changed.items() if kind != "DELETE"}
+
+
+def _nested_pytest_reads_root_config(
+    repo: Path, commit: str, entries: list, only: set[str] | None = None
+) -> bool:
+    """Whether any Python source (of ``only``) launches pytest in a tree with pytest config."""
     configs = {
         "pytest.ini",
         ".pytest.ini",
@@ -163,8 +171,8 @@ def _nested_pytest_reads_root_config(repo: Path, candidate: str, entries: list) 
         return False
     try:
         return any(
-            path.endswith(".py") and has_nested_pytest(_blob(repo, candidate, path))
-            for path in paths
+            path.endswith(".py") and has_nested_pytest(_blob(repo, commit, path))
+            for path in (paths if only is None else only)
         )
     except (GitCommandError, OSError, ValueError, UnicodeError):
         return True

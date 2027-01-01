@@ -56,7 +56,11 @@ def _with_agys_sweep(tmp_path, monkeypatch, dispatch, looks):
     signal is sent and no process table is read."""
     _ending(tmp_path, monkeypatch, dispatch, 0, False)
     monkeypatch.setattr(agy_module, "_stop", REAL_STOP)
-    monkeypatch.setattr(agy_module.os, "killpg", lambda *_a: None)
+
+    def gone(*_a):
+        raise ProcessLookupError
+
+    monkeypatch.setattr(agy_module.os, "killpg", gone)  # the group ended with its leader
     answers = iter(looks)
     monkeypatch.setattr(agy_module, "sweep_marked", lambda *_a, **_k: next(answers, looks[-1]))
     copier = threading.Thread(target=lambda: None)

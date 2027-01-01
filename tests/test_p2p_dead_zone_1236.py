@@ -107,7 +107,7 @@ def test_rebinding_after_or_inside_compound_suites_is_still_seen(block: str) -> 
     "condition",
     [
         "0 and 7**7**7**7",
-        "0 and 3**10**7",
+        "0 and 3**10**9",
         "0 and 'a' * 10**12",
         "0 and b'a' * 10**12",
         "0 and 1 << 10**11",
@@ -119,7 +119,9 @@ def test_unused_dos_operands_are_not_evaluated(condition: str) -> None:
     started = time.monotonic()
     tail = _body(f"if {condition}:\n    pass\n")
     assert _verdict("", tail) in {"dropped", "removed"}
-    assert time.monotonic() - started < 2
+    # An operand that takes long to evaluate runs into the classifier's own limits and raises
+    # above; this bound only has to be far from a busy machine's pauses.
+    assert time.monotonic() - started < 30
 
 
 @pytest.mark.parametrize(

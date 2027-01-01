@@ -10,6 +10,7 @@ import warnings
 
 import pytest
 from conftest import commit_change, git
+from deny_raw import raw_streams as raw_streams  # noqa: F401 - fixture
 from test_uncomparable_paths import FIX_DOUBLE, run_cli
 
 from cairnwork.verifier_account import VerifierAccount
@@ -78,7 +79,7 @@ def test_a_plain_base_failure_records_evidence_without_that_path(project, state,
     assert HIT not in run.deny_denials, run.deny_evidence
 
 
-def _caught_denial(project, state, repo, tmp_path, test):
+def _caught_denial(project, state, repo, tmp_path, test, streams=None):
     """A denial the run makes must show in the run's evidence and in the exact set. The host log
     can drop or delay that one record under load (#1227, #1211; #991 saw the same), so one more
     run is allowed when it is missing; a second miss fails, a channel that never records the
@@ -94,18 +95,22 @@ def _caught_denial(project, state, repo, tmp_path, test):
         run = _run_evidence(scratch, tmp_path, test.replace("test_regression", "test_d") + again)
         if ": DENIED: " in line and HIT in run.deny_denials:
             return
+    # the CLI judged its stream in its own process: the streams kept here are not that run's
     assert ": DENIED: " in line, line
-    assert HIT in run.deny_denials, run.deny_evidence
+    raw = streams.about(DENIED) if streams is not None else ""
+    assert HIT in run.deny_denials, f"{run.deny_evidence}\n{raw}"
 
 
-def test_a_denial_the_test_catches_is_recorded_and_changes_no_verdict(
-    project, state, repo, tmp_path
+def test_a_denial_the_test_catches_is_recorded_and_changes_no_verdict(  # noqa: F811
+    project, state, repo, tmp_path, raw_streams
 ):
-    _caught_denial(project, state, repo, tmp_path, CAUGHT)
+    _caught_denial(project, state, repo, tmp_path, CAUGHT, raw_streams)
 
 
-def test_a_child_process_denial_carries_the_run_tag(project, state, repo, tmp_path):
-    _caught_denial(project, state, repo, tmp_path, CHILD)
+def test_a_child_process_denial_carries_the_run_tag(  # noqa: F811
+    project, state, repo, tmp_path, raw_streams
+):
+    _caught_denial(project, state, repo, tmp_path, CHILD, raw_streams)
 
 
 # run_verifiers directly: the owner and the verifier account, a base run and any other run. The
@@ -169,7 +174,7 @@ def _peak(evidence: str) -> int:
 
 
 @pytest.mark.verifier_account
-def test_the_verifier_accounts_denial_is_recorded(repo, tmp_path):
+def test_the_verifier_accounts_denial_is_recorded(repo, tmp_path, raw_streams):  # noqa: F811
     test = CAUGHT.replace("test_regression", "test_d")  # fails on ImportError: no calc here
     run = _run(repo, tmp_path, test, account=VerifierAccount())
     over = "volume over the cap" in run.deny_evidence  # another process's burst
@@ -180,7 +185,8 @@ def test_the_verifier_accounts_denial_is_recorded(repo, tmp_path):
     # #991: the summary names only the first MAX_LISTED denials, and the account's own start-up
     # denials can fill it first; the exact set holds every one the run made
     assert run.deny_evidence.startswith("DENIED: "), run.deny_evidence
-    assert HIT in run.deny_denials, run.deny_evidence
+    # #1227: a missing line is classified from the raw stream (dropped, or untagged: #995)
+    assert HIT in run.deny_denials, f"{run.deny_evidence}\n{raw_streams.about(DENIED)}"
 
 
 def test_a_base_that_floods_the_log_itself_is_unavailable(repo, tmp_path):  # AC-burst-own

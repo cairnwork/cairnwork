@@ -17,11 +17,13 @@ from __future__ import annotations
 
 import calendar
 import os
+import signal
 import subprocess
 import time
 from contextlib import suppress
 
 _PS = "/bin/ps"
+MAX_FREEZE_PASSES = 64  # looks taken at most while freezing a family about to be SIGKILLed
 
 
 class KillGuardError(BaseException):  # noqa: N818 - BaseException: `except Exception` must not eat it
@@ -127,6 +129,19 @@ def _descendants(table: dict[int, tuple[int, int]]) -> set[int]:
     return found
 
 
+def _below(table: dict[int, tuple[int, int]], root: int) -> set[int]:
+    """``root`` and everything under it in ``table``."""
+    found = {root}
+    grew = True
+    while grew:
+        grew = False
+        for pid, (ppid, _pgid) in table.items():
+            if ppid in found and pid not in found:
+                found.add(pid)
+                grew = True
+    return found
+
+
 ACTIVE: list = []  # the guard installed for the running test (conftest)
 
 
@@ -147,6 +162,9 @@ class Guard:
         # pid reused by a stranger has another start time and no longer matches)
         self.lineage: dict[int, int] = {}
         self._now: dict[int, int] = {}  # start times as of the last look
+        # what the last freeze could not guarantee: ("passes", n) when the family was still
+        # growing after n looks, ("sigstop", pid, errno) for a member that could not be stopped
+        self.freeze_gaps: list[tuple] = []
 
     def adopt(self, pid: int) -> None:
         """Remember a detached process of this test; only one that started after the test began
@@ -194,10 +212,42 @@ class Guard:
         led = {table[p][1] for p in own if p in table} | self._led_numbers(table)
         return pid in own or table[pid][1] in led - {os.getpgrp()}  # never our own group
 
+    def _freeze(self, pid: int, stopped: set[int]) -> None:
+        """Stop ``pid`` and what runs below it, so nothing forks between the look at the family
+        and the kill: a child started in that gap is orphaned unseen and then refused as a
+        stranger (a SIGKILLed test driver, its sweep). A stopped process still takes SIGKILL.
+        ``stopped`` is the caller's: it names everything stopped even if this is interrupted."""
+        self.freeze_gaps = []
+        for _ in range(MAX_FREEZE_PASSES):
+            try:
+                table = self._look()
+            except KillGuardError:
+                return
+            fresh = _below(table, pid) - stopped - {os.getpid()}
+            if not fresh:
+                return  # a whole look found nobody new: the family is stopped
+            for member in fresh:
+                stopped.add(member)  # before the signal: an interrupt in between still resumes it
+                try:
+                    self.real_kill(member, signal.SIGSTOP)
+                except OSError as exc:  # gone (ESRCH) or not ours to stop (EPERM): say so
+                    self.freeze_gaps.append(("sigstop", member, exc.errno))
+        self.freeze_gaps.append(("passes", MAX_FREEZE_PASSES))  # still growing: not frozen
+
     def kill(self, pid, sig):
-        if sig != 0 and (not isinstance(pid, int) or pid <= 1 or not self._mine(pid)):
-            raise KillGuardError(f"test signalled pid {pid!r} (signal {sig}): not its own")
-        return self.real_kill(pid, sig)
+        stopped: set[int] = set()
+        sent = False
+        try:
+            if sig == signal.SIGKILL and isinstance(pid, int) and pid in self._live_started():
+                self._freeze(pid, stopped)
+            if sig != 0 and (not isinstance(pid, int) or pid <= 1 or not self._mine(pid)):
+                raise KillGuardError(f"test signalled pid {pid!r} (signal {sig}): not its own")
+            sent = True  # from here the signal is delivered (or raises): pid is not resumed
+            return self.real_kill(pid, sig)
+        finally:
+            for member in stopped if not sent else stopped - {pid}:
+                with suppress(OSError):
+                    self.real_kill(member, signal.SIGCONT)
 
     def killpg(self, group, sig):
         if sig != 0:

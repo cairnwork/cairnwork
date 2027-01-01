@@ -59,6 +59,8 @@ def tree_differences(repo: Path, commit: str, directory: Path) -> list[str]:
         _compare(Path(directory), expected, expected_dirs, seen, differences)
     except OSError as exc:
         return [f"unreadable {exc.filename or exc}"]
+    except RecursionError:  # os.walk on Python 3.11
+        return ["unreadable (directories nested too deep)"]
     differences.extend(f"missing {rel}" for rel in expected if rel not in seen)
     return sorted(differences)
 

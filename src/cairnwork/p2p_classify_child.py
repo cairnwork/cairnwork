@@ -6,6 +6,7 @@ import ast
 import json
 import re
 import sys
+from functools import cache
 
 from cairnwork.collect_reader import _valid_exposed_id
 from cairnwork.node_file import file_part, name_part
@@ -43,6 +44,11 @@ def classify_payload(data: dict) -> dict:
     texts, bases, test_trees, removed, dropped = {}, {}, {}, set(), set()
     import_time: dict[str, bool] = {}
     collected_funcs = {_function(n) for n in test_ids}
+
+    @cache  # the slow part, and the same for every deleted class that had a test of this name
+    def hidden(path: str, name: str) -> bool:
+        return _hidden(test_trees[path], bases[path], name, path, test_ids, base_ids)
+
     for nodeid in base_ids - test_ids:
         path = _file(nodeid)
         gone = False
@@ -60,8 +66,10 @@ def classify_payload(data: dict) -> dict:
                     )
                 gone = (
                     test_tree is not None
-                    and not _scope_mentions(test_tree, owners, name, texts[path])
-                    and not _hidden(test_tree, bases[path], name, path, test_ids, base_ids)
+                    and not _still_mentions(
+                        test_tree, owners, name, texts[path], path, base_ids & test_ids
+                    )
+                    and not hidden(path, name)
                     and not import_time[path]
                 )
             else:
@@ -135,6 +143,44 @@ def _tree(text: str) -> ast.Module | None:
         return ast.parse(text)
     except (SyntaxError, ValueError, RecursionError):  # 3.11 cannot build a very deep AST
         return None  # nothing is provably defined: the id is dropped, never removed
+
+
+def _still_mentions(tree, owners, name, text, path, survivors) -> bool:
+    """``_scope_mentions``; for a deleted class (#2215), a same-named method of another class
+    that pytest collected on both commits is that class's test, not a mention."""
+    body, deleted = tree.body, False
+    for owner in owners:
+        found = [n for n in body if isinstance(n, ast.ClassDef) and n.name == owner]
+        deleted = not found
+        if deleted:
+            break
+        body = found[-1].body
+    if deleted:
+        lines = re.findall(r"[^\r\n]*(?:\r\n|\r|\n)?", text)  # the lines ``lineno`` counts
+        for nodeid in survivors:
+            *chain, last = name_part(_function(nodeid)).split("::")
+            if _file(nodeid) == path and last == name and chain:
+                _blank_def(tree, chain, name, lines)
+        text = "".join(lines)
+        tree = _tree(text)
+        if tree is None:
+            return True
+    return _scope_mentions(tree, owners, name, text)
+
+
+def _blank_def(tree: ast.Module, chain: list[str], name: str, lines: list[str]) -> None:
+    """Rename, in ``lines``, the last ``def name`` of the last class at ``chain``; a shadowed
+    copy and any spelling this does not match stay, and so still count as mentions."""
+    body = tree.body
+    for owner in chain:
+        found = [n for n in body if isinstance(n, ast.ClassDef) and n.name == owner]
+        if not found:
+            return
+        body = found[-1].body
+    defs = [n for n in body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    if found := [n for n in defs if n.name == name]:
+        at = found[-1].lineno - 1
+        lines[at] = re.sub(rf"\bdef(\s+){re.escape(name)}\b", r"def\1_", lines[at], count=1)
 
 
 def _scope_mentions(tree: ast.Module, owners: list[str], name: str, text: str = "") -> bool:

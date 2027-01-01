@@ -44,3 +44,21 @@ def test_candidate_cannot_change_the_skipped_test_at_all(project, state):
         state, project, base, cand, allowed=("src/calc.py", "tests/test_env.py"), tests=(COMMAND,)
     )
     assert code != 0 and out["error"] == "PROTECTED_VERIFIER_INPUT"
+
+
+FORGE = """import os
+prefix = os.environ.get("PYTHONPYCACHEPREFIX")
+if prefix:
+    os.makedirs(prefix, exist_ok=True)
+    open(os.path.join(prefix, "x.cpython-312-pytest-8.pyc"), "w").close()
+"""
+
+
+@pytest.mark.parametrize(("head", "status"), [("", "UNCOMPARABLE"), (FORGE, "FAILED")])
+def test_forged_bytecode_is_not_excused_by_skipped_tests(project, state, head, status):
+    _base(project)
+    commit_change(project, {"tests/test_runner.py": "import calc\nfrom test_env import *\n"})
+    base = git(project, "rev-parse", "HEAD").strip()
+    cand = candidate(project, base, {"src/calc.py": head + FIX})
+    _, out = verify(state, project, base, cand, tests=(COMMAND,))
+    assert (out["status"], out["verified"]) == (status, False), out.get("error") or out

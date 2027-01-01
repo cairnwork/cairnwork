@@ -41,6 +41,7 @@ OWN_GATE = [
     "src/CairnWork_new/x.py",
     "scripts/setup_verifier_user.sh",
     "scripts/setup_verifier_python.sh",
+    "scripts/venv_swap.sh",
     "scripts/setup_target_venv.sh",
 ]
 DOTTED = [".env", "src/.env", ".ssh/config", "a/.hidden/b.py", ".git/config"]

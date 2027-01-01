@@ -1,6 +1,7 @@
 """#1256: the shared child runner kills, caps and refuses; it never reports a partial success."""
 
 import os
+import subprocess
 import sys
 import time
 
@@ -49,14 +50,37 @@ def test_a_child_that_never_reads_a_large_input_still_ends():
     assert timed_out and time.monotonic() - started < 10
 
 
-def test_a_grandchild_in_the_group_is_killed_with_the_child(tmp_path):
+def _group_gone(pgid):
+    for _ in range(50):
+        try:
+            os.killpg(pgid, 0)
+        except ProcessLookupError:
+            return True
+        except PermissionError:
+            pass  # macOS: a member that is exiting
+        time.sleep(0.1)
+    return False
+
+
+def test_a_grandchild_in_the_group_is_killed_with_the_child(tmp_path, monkeypatch):
+    started, real = [], subprocess.Popen
+
+    def popen(*args, **kwargs):
+        started.append(real(*args, **kwargs))
+        return started[-1]
+
+    monkeypatch.setattr(subprocess, "Popen", popen)
     pidfile = tmp_path / "pid"
     code = (
         "import subprocess, sys, time; "
         "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
         f"open({str(pidfile)!r}, 'w').write(str(p.pid)); time.sleep(60)"
     )
-    run_child(_py(code), b"", timeout=1.5, output_cap=100)
+    for timeout in (1.5, 10, 30):  # a loaded machine can need longer to start both processes
+        run_child(_py(code), b"", timeout=timeout, output_cap=100)
+        assert _group_gone(started[-1].pid), "a try left its process group running"
+        if pidfile.exists() and pidfile.read_text():
+            break
     pid = int(pidfile.read_text())
     for _ in range(50):
         try:
@@ -122,12 +146,23 @@ def test_a_gauge_that_hangs_does_not_outlast_the_time_limit(monkeypatch, tmp_pat
     ps.write_text("#!/bin/sh\nexec sleep 60\n")
     ps.chmod(0o755)
     monkeypatch.setattr("cairnwork.child_run._PS", str(ps))
+    given = []
+    real = subprocess.run
+
+    def run(*args, **kwargs):
+        given.append(kwargs["timeout"])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr("cairnwork.child_run.subprocess.run", run)
     started = time.monotonic()
     out, timed_out, rc = run_child(
         _py("import time; time.sleep(60)"), b"", timeout=1, output_cap=100, memory_limit=1 << 30
     )
     assert out == b"" and timed_out
-    assert time.monotonic() - started < 3
+    # Each reading gets only the time the child has left, so together they stay under its second;
+    # a retry with the same budget, or a fixed one, does not.
+    assert given and sum(given) < 1
+    assert time.monotonic() - started < 15  # the gauge sleeps 60
 
 
 def test_a_live_group_missing_from_the_gauge_fails_closed(monkeypatch, tmp_path):

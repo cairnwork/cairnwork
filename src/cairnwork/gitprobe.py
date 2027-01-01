@@ -32,6 +32,41 @@ def storage_exhausted(*dirs: Path) -> bool:
 DEFAULT_PROTOCOLS = ("https", "ssh")
 
 
+def _options(protocols) -> list[str]:
+    """The git options of every transport call on origin: one protocol allow-list (#1298)."""
+    options = ["-c", "core.hooksPath=/dev/null", "-c", "protocol.allow=never"]
+    for protocol in protocols:
+        options.extend(("-c", f"protocol.{protocol}.allow=always"))
+    return options
+
+
+def ls_remote_origin(root: Path, origin: str, *, protocols=DEFAULT_PROTOCOLS) -> None:
+    """ls-remote of origin's HEAD, as fetch_commit runs it; GitCommandError when unreachable."""
+    run_git(
+        root, *_options(protocols), "ls-remote", "--quiet", origin, "HEAD",
+        timeout=NETWORK_TIMEOUT_SECONDS,
+    )  # fmt: skip
+
+
+def origin_reachable(origin: str, *, protocols=DEFAULT_PROTOCOLS) -> bool:
+    """#2042: before the burn, one ls-remote of origin's HEAD from a fresh bare scratch, the same
+    way fetch_commit runs it (never in a supplied repository). Its failure is not detailed here:
+    git's text may carry the origin's credentials."""
+    root = Path(tempfile.mkdtemp(prefix="cairnwork-origin-probe-"))
+    try:
+        try:
+            run_git(root, "-c", "core.hooksPath=/dev/null", "init", "--bare", "--quiet",
+                    "--template=")  # fmt: skip
+        except GitCommandError as exc:
+            raise OSError(f"Cairnwork could not initialize fetch scratch: {exc}") from exc
+        ls_remote_origin(root, origin, protocols=protocols)
+    except GitCommandError:
+        return False
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+    return True
+
+
 def fetch_commit(origin: str | None, oid: str, *, protocols=DEFAULT_PROTOCOLS) -> Path:
     """Fetch an object in verifier-owned storage and return its bare repo path."""
     if not origin:
@@ -42,9 +77,7 @@ def fetch_commit(origin: str | None, oid: str, *, protocols=DEFAULT_PROTOCOLS) -
         )
     root = Path(tempfile.mkdtemp(prefix="cairnwork-test-fetch-"))
     try:
-        options = ["-c", "core.hooksPath=/dev/null", "-c", "protocol.allow=never"]
-        for protocol in protocols:
-            options.extend(("-c", f"protocol.{protocol}.allow=always"))
+        options = _options(protocols)
         try:
             run_git(
                 root,
@@ -58,15 +91,7 @@ def fetch_commit(origin: str | None, oid: str, *, protocols=DEFAULT_PROTOCOLS) -
         except GitCommandError as exc:
             raise OSError(f"Cairnwork could not initialize fetch scratch: {exc}") from exc
         try:
-            run_git(
-                root,
-                *options,
-                "ls-remote",
-                "--quiet",
-                origin,
-                "HEAD",
-                timeout=NETWORK_TIMEOUT_SECONDS,
-            )
+            ls_remote_origin(root, origin, protocols=protocols)
         except GitCommandError as exc:
             raise OSError(f"Cairnwork could not reach origin: {exc}") from exc
         try:

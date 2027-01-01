@@ -57,21 +57,21 @@ def _run(tmp_path, base_files, links, cand_files, delete=(), index_links=None):
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "candidate")
     cand = _git(repo, "rev-parse", "HEAD")
-    start = time.monotonic()
+    start = time.process_time()
     tracemalloc.start()
     try:
         refuse_new_sys_path_mutation(repo, base, cand, [*cand_files, *delete])
     except CandidateRejected as exc:
         return str(exc)
     finally:
-        GATE_SECONDS[0] = time.monotonic() - start
+        GATE_SECONDS[0] = time.process_time() - start
         GATE_PEAK[0] = tracemalloc.get_traced_memory()[1]
         tracemalloc.stop()
     return ""
 
 
 PKG = {"pkg/__init__.py": ""}
-GATE_SECONDS = [0.0]  # wall time of the last gate call, set by _run
+GATE_SECONDS = [0.0]  # CPU time of the last gate call, set by _run
 GATE_PEAK = [0]  # tracemalloc peak (bytes) of the last gate call
 
 
@@ -139,20 +139,25 @@ def test_absolute_target_docs_link_without_stdlib_name_stays_allowed(tmp_path):
     assert _run(tmp_path, PKG, {"docs_link": "@pkg"}, {"pkg/helper.py": BODY}) == ""
 
 
+class _Hang(BaseException):
+    """A TimeoutError is an OSError: the gate's own handlers could swallow it."""
+
+
 def _timed(tmp_path, *args):
-    """Run the gate with a hard alarm so a hang fails the test instead of stalling the suite."""
+    """Run the gate with a hard limit so a loop fails the test instead of stalling the suite. Both
+    limits are CPU time: on a busy host the same work took 0.6 s of CPU and 4 s on the clock."""
 
     def _hang(*_):
-        raise TimeoutError("gate did not return")
+        raise _Hang("gate did not return")
 
-    old = signal.signal(signal.SIGALRM, _hang)
-    signal.alarm(4)
+    old = signal.signal(signal.SIGPROF, _hang)
+    signal.setitimer(signal.ITIMER_PROF, 4)
     try:
         out = _run(tmp_path, *args)
     finally:
-        signal.alarm(0)
-        signal.signal(signal.SIGALRM, old)
-    assert GATE_SECONDS[0] < 2, "gate took 2 s or more"
+        signal.setitimer(signal.ITIMER_PROF, 0)
+        signal.signal(signal.SIGPROF, old)
+    assert GATE_SECONDS[0] < 2, "gate took 2 s of CPU or more"
     assert GATE_PEAK[0] < 64 * 2**20, "gate used 64 MB or more"
     return out
 

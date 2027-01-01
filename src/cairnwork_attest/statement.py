@@ -54,13 +54,14 @@ def run_test_source(state_dir: Path, task_id: str, attempt_id: str) -> str:
     """The hidden-test mode the run journaled (read-only).
 
     ``"none"`` only when there is no journal file (a pre-change state) or the journal has no
-    TEST_SOURCE row for this run (it had no hidden tests). An unreadable or locked journal, or
-    contradictory or unknown rows, raise: no statement is signed on a guess.
+    TEST_SOURCE row for this run (it had no hidden tests). An unreadable or locked journal, one
+    that is not a regular file, or contradictory or unknown rows, raise: no statement is
+    signed on a guess.
     """
     path = Path(state_dir) / "journal.sqlite"
     try:  # only "not found" is no journal; pathlib's is_file() hides every OSError on 3.14 (#1823)
         if not stat.S_ISREG(os.stat(path).st_mode):
-            return "none"
+            raise AttestError("journal.sqlite exists but is not a regular file")
     except (FileNotFoundError, NotADirectoryError):
         return "none"
     try:

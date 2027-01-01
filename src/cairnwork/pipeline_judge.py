@@ -9,10 +9,8 @@ Declared blackbox checks run first (#303/#311).
 
 from __future__ import annotations
 
-import shutil
 from dataclasses import replace
 from functools import partial
-from pathlib import Path
 
 from cairnwork import candidate_env, deferred_collected, failure_evidence, protection
 from cairnwork.account_check import unusable
@@ -43,8 +41,10 @@ from cairnwork.deferred_tests import (
 )
 from cairnwork.node_ids import unmatched_note, without_case
 from cairnwork.p2p import P2PPlan, run_plan
+from cairnwork.preburn_source import source_problem
 from cairnwork.pytest_config import PytestConfigError, gate_import_paths, test_file_rule
 from cairnwork.reasons import explain, verdict_reason
+from cairnwork.run_tree import discard_runs
 from cairnwork.runtime_source import recorded_refusal
 from cairnwork.seed_detail import seed_sensitive_detail
 from cairnwork.skip_evidence import raise_for_env_skips
@@ -63,12 +63,9 @@ def second_seed(seed: str) -> str:
 
 
 def tests_unused(task, *, claim: bool) -> None:
-    """A worker run's half of the single-use rule (deferred_store.consume). Before the worker:
-    the test commit is on no clone here and no run, verify or worker, has used it. Right before
-    the fetch (claim=True) this run registers it, so of two runs racing for one commit only one
-    gets it. The store is checked before the worker too, as verify does (#332/#337/#339): an
-    unimported commit or an unsafe store is refused while nothing is recorded yet. A TaskSpec
-    with no store (library use, no state directory) keeps the mirror check."""
+    """A worker run's half of the single-use rule (deferred_store.consume). Before the worker
+    (claim=False) the commit must be on no clone, unused and sourced (#2042). Right before the
+    fetch (claim=True) this run registers it, so of two racing runs only one gets it (#332/#337)."""
     if not task.test_commit:
         return
     if not claim:
@@ -77,6 +74,8 @@ def tests_unused(task, *, claim: bool) -> None:
         consume(task.test_store.used, task.test_commit, record=claim)
         if not claim:
             task.test_store.require_imported(task.test_commit)
+    if not claim and (problem := source_problem(task)):
+        raise TestCommitRejected(*problem)
 
 
 def _sealing_with_tests(task, ctx: VerifyContext, candidate: str) -> None:
@@ -168,8 +167,7 @@ def tests_with_teeth(
     for run in runs:  # #797 step 1: recorded only, no verdict reads it yet (deny_channel.py)
         if run.deny_evidence:
             result.logs.append(f"base deny evidence {run.spec.verifier_id}: {run.deny_evidence}")
-    for run in runs:  # not evidence for Core; would show the tests to later workers
-        shutil.rmtree(Path(run.log_path).parent, ignore_errors=True)
+    discard_runs(runs)  # not evidence for Core; would show the tests to later workers
     if comparison.kind == "UNCOMPARABLE":
         raise BaseUncomparable(comparison)
     if comparison.kind != "TEETH":
@@ -195,8 +193,7 @@ def _check_seed_replay(ctx, result, runs, targets, base, test_commit, is_test) -
                 f"second base deny evidence {result.attempt_id}-s/{run.spec.verifier_id} "
                 f"(seed {second_ctx.hash_seed}): {run.deny_evidence}"
             )
-    for run in second_runs:
-        shutil.rmtree(Path(run.log_path).parent, ignore_errors=True)
+    discard_runs(second_runs)
     first_failed = _failed_targets(runs, targets)
     second_failed = _failed_targets(second_runs, targets)
     if second_comparison.kind != "TEETH" or first_failed != second_failed:

@@ -7,8 +7,7 @@ cannot see the attempt's marker on them. Their working directory stays readable
 sweep kills such a process of the owner when its working directory is inside one of them
 (``kill_withheld_in``).
 
-Limits: a process that changed directory out of them is not found; neither is one found by a
-second recovery after the first removed the directories (the first sweeps before removing).
+Limits: a process that changed directory out of them, or whose directory was removed, is not found.
 A legitimately empty environment counts as withheld and is then tied only by its directory;
 a shell (Cairnwork's own parent included) sitting in an attempt's run directory with a
 withheld environment would be killed by recovery: run directories are Cairnwork scratch. An
@@ -178,12 +177,13 @@ def _started(pid: int) -> bytes | None:
     return buf.raw[_BSDINFO_START:_BSDINFO_SIZE]
 
 
-def attempt_dirs(roots, attempt_id: str) -> tuple[Path, ...]:
+def attempt_dirs(roots, attempt_id: str, unseen: list | None = None) -> tuple[Path, ...]:
     """Realpaths of the attempt's own run directories under each root: ``<attempt_id>`` and
     ``<attempt_id>-<tag>-v<n>[.suffix]`` (the part after ``-v`` may be digits or ``bb``). Only
     real directories (never a symlink) whose realpath is strictly inside the root's; a malformed
-    attempt id gives none. Never raises: a root that is not a directory or cannot be listed is
-    skipped, and so is an entry that cannot be checked."""
+    attempt id gives none. Never raises: a root or entry that cannot be read is skipped, and its
+    root is added to ``unseen`` (not one that is not there: that is an answer)."""
+    unseen = [] if unseen is None else unseen
     if not isinstance(attempt_id, str) or not ATTEMPT_ID.fullmatch(attempt_id):
         return ()
     tags = rf"(?:[{re.escape(RUN_TAGS)}]|b2)"  # #1190: "-b2" = second-seed base runs before "s"
@@ -191,25 +191,25 @@ def attempt_dirs(roots, attempt_id: str) -> tuple[Path, ...]:
     found: list[Path] = []
     for root in roots:
         try:
-            base = os.path.realpath(root)
-            if not os.path.isdir(base):
-                continue
-            here = []
+            base = os.path.realpath(root, strict=True)  # unresolved: nothing would match
             with os.scandir(base) as entries:
                 for entry in entries:
                     if entry.name != attempt_id and not name.fullmatch(entry.name):
                         continue
                     try:
-                        if not stat.S_ISDIR(os.lstat(entry.path).st_mode):  # a symlink is not
-                            continue
+                        real_dir = stat.S_ISDIR(os.lstat(entry.path).st_mode)  # no symlink
                         real = os.path.realpath(entry.path)
-                    except OSError:  # gone since the listing, or unreadable: skip only it
+                    except FileNotFoundError:  # gone since the listing
                         continue
-                    if real != base and os.path.commonpath([real, base]) == base:
-                        here.append(Path(real))
+                    except OSError:  # unreadable: skip only it
+                        unseen.append(root)
+                        continue
+                    if real_dir and real != base and os.path.commonpath([real, base]) == base:
+                        found.append(Path(real))
+        except (FileNotFoundError, NotADirectoryError):
+            pass
         except (OSError, ValueError):
-            continue
-        found += here
+            unseen.append(root)
     return tuple(dict.fromkeys(found))
 
 

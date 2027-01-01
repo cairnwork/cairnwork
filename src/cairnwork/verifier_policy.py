@@ -7,15 +7,19 @@ import sys
 from pathlib import Path, PurePath
 
 from cairnwork import pytest_config
+from cairnwork_sandbox.backend import SandboxError
 
 
 def run_policy(backend, python, ini, private, checkout, run_dir, account):
-    return backend.policy(
-        read_roots=(*pytest_config.interpreter_roots(python), ini, private / "guard"),
-        write_roots=(checkout.parent, run_dir),
-        mask_home_credentials=account is None,  # account uid can't enter the owner's home
-        no_cache_under=(checkout,),
-    )
+    try:
+        return backend.policy(
+            read_roots=(*pytest_config.interpreter_roots(python), ini, private / "guard"),
+            write_roots=(checkout.parent, run_dir),
+            mask_home_credentials=account is None,  # account uid can't enter the owner's home
+            no_cache_under=(checkout,),
+        )
+    except RecursionError as exc:  # Path.rglob on Python 3.11
+        raise SandboxError("the checkout has directories nested too deep for a policy") from exc
 
 
 def _cache_part(path: str) -> bool:
@@ -69,7 +73,7 @@ def cache_links(checkout: Path, write_roots: tuple[Path, ...] = ()) -> tuple[str
                 )
                 if out or any(map(_cache_part, (rel, os.readlink(path), real))):
                     found.append(f"cache symlink {rel}")
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:  # too deep for os.walk on Python 3.11
         return (f"cache symlink scan failed: {type(exc).__name__}",)
     return tuple(sorted(found))
 

@@ -30,10 +30,11 @@ def _flaky(monkeypatch, module, fails, answer):
     return calls
 
 
-def test_process_environments_stay_unknown_after_a_timeout(monkeypatch):
+def test_process_environments_stay_unknown_when_the_table_cannot_be_read(monkeypatch):
     if sys.platform.startswith("linux"):
-        pytest.skip("Linux reads /proc, not ps")
-    calls = _flaky(monkeypatch, confined, 99, None)
+        pytest.skip("Linux reads /proc, not the kernel process table")
+    calls = []
+    monkeypatch.setattr(confined.darwin_ps, "_kinfo", lambda names: calls.append(names))
     assert confined._processes_with_environment() is None  # fail closed, no second look
     assert len(calls) == 1
     assert confined._sweep_survivors("TOKEN", 1) == 1

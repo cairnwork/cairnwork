@@ -55,7 +55,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import shutil
 import stat
 import sys
 from dataclasses import dataclass
@@ -74,6 +73,7 @@ from cairnwork.p2p_probe_log import probe_log_tail
 from cairnwork.p2p_rejection import P2PRejected
 from cairnwork.p2p_selection import DEFAULT_BUDGET_SECONDS, cap_note, name_rule, select_p2p_targets
 from cairnwork.pytest_config import PytestConfigError, test_file_rule
+from cairnwork.run_tree import discard_runs
 from cairnwork.verifiers import VerifierRun, VerifierSpec, run_verifiers
 from cairnwork.verify_context import VerifyContext
 
@@ -141,8 +141,7 @@ def _probe(task, files, result, ctx: VerifyContext, budget, tag="p"):
             )
             result.logs.append(f"p2p base probe {tag}: {reason}, rc={run.returncode}: {tail}")
     finally:
-        for r in runs:  # base evidence is not for Core
-            shutil.rmtree(Path(r.log_path).parent, ignore_errors=True)
+        discard_runs(runs)  # base evidence is not for Core
     if reason is not None:
         return None, reason
     return run.outcomes, ""

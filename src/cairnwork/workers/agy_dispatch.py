@@ -24,12 +24,13 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import signal
 import subprocess
 import threading
 from dataclasses import dataclass
+from pathlib import Path
 
+from cairnwork.run_tree import remove_tree
 from cairnwork.safe_kill import safe_killpg
 
 STATUS_PREFIX = "NEXUS_AGY_DISPATCH "
@@ -247,7 +248,7 @@ def sweep_worker_run(dispatch: Dispatch, run_root: str) -> bool:
     lines = done.stdout.strip().splitlines()
     if done.returncode != 0 or not lines or lines[-1] != SWEEP_CLEAN:
         return False
-    shutil.rmtree(run_root, ignore_errors=True)
+    remove_tree(Path(run_root))
     return not os.path.lexists(run_root)
 
 

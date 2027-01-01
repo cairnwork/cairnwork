@@ -257,12 +257,12 @@ class VerifierAccount:
         deadline = time.monotonic() + PROBE_DEADLINE_SECONDS
         try:
             kept = settle(self, group, main, deadline)
-            before = count_escaped(self, group, deadline)
+            before, own = count_escaped(self, group, main, deadline)
             seen, deadline = verifier_seen.before_kill(self.user, before, deadline)
             left = self._kill_until_clean(5, deadline)
         except (OSError, subprocess.SubprocessError):
             return survivor_argv.Survivors(1)
-        count = max(before, 0) + 1 if before < 0 or left != 0 else max(before - main, 0)
+        count = max(before, 0) + 1 if before < 0 or left != 0 else max(before - own, 0)
         return verifier_seen.result(max(count, kept), seen, self._real_paths, main, before)
 
     def kill_all(self, attempts: int = 5) -> int:
@@ -280,13 +280,14 @@ class VerifierAccount:
         if not verifier_escape.kill_target_ok(self.user):
             return -1  # fail closed: ``kill -9 -1`` as the owner or root ends the desktop (#1849)
         left = -1
-        for _ in range(attempts):
+        plain = [SUDO, "-n", "-u", self.user, "--", "/bin/kill", "-9", "-1"]
+        for attempt in range(attempts):
             budget = _remaining(deadline)
             if budget <= 0:
                 return -1
             try:
                 subprocess.run(  # noqa: S603 - fixed argv
-                    [SUDO, "-n", "-u", self.user, "--", "/bin/kill", "-9", "-1"],
+                    verifier_escape.kill_argv(plain, self.wrap, attempt),
                     capture_output=True,
                     timeout=min(budget, confined.PS_TIMEOUT_SECONDS),
                     check=False,
