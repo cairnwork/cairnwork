@@ -124,6 +124,16 @@ def test_an_annotation_on_a_rebound_builtin_stays_dropped(head):
     assert run(base, test, "test_a[2]", "test_a[1]") == (set(), {"t.py::test_a[2]"})
 
 
+RUNNER = "@pytest.mark.parametrize('z', [1], **KWARGS)\ndef test_z(z):\n    pass\n"
+IN_CLASS = "class TestZ:\n" + "".join(f"    {line}\n" for line in RUNNER.splitlines())
+
+
+@pytest.mark.parametrize("runner", [RUNNER, IN_CLASS], ids=["function", "method"])
+def test_unchanged_code_moved_ahead_of_the_test_keeps_it_dropped(runner):
+    moved = ONE.replace("import pytest\n", "import pytest\n" + runner)
+    assert run(TWO + runner, moved, "test_a[2]", "test_a[1]") == (set(), {"t.py::test_a[2]"})
+
+
 def test_import_time_code_removed_by_the_test_commit_keeps_it_dropped():
     base = TWO + "def test_b(x=CASES.append(2)):\n    pass\n"
     got = run(base, ONE + "def test_b():\n    pass\n", "test_a[2]", "test_a[1]")
@@ -212,18 +222,25 @@ def test_a_case_lost_by_a_side_route_is_refused_end_to_end(repo, tmp_path, base,
 # BS feeds the mark of "b": the helpers drop one of its cases once pytest runs them (#2325)
 HELPERS = (
     "BS = [1, 2]\ndef trim(v):\n    BS[1:] = []\n    return str(v)\nKWARGS = {'ids': trim}\n"
-    "GEN = (BS.pop() + 3 for _ in 'x')\n@pytest.mark.parametrize('b', BS)\n"
+    "GEN = (BS.pop() + 3 for _ in 'x')\n"
 )
-RUN_BY_PYTEST = {"kwargs-ids": "[5, 9], **KWARGS", "values-generator": "GEN"}
+# (values of "a" in the test commit, whether it moves the unchanged ``test_z`` ahead)
+RUN_BY_PYTEST = {
+    "kwargs-ids": ("[5, 9], **KWARGS", False),
+    "values-generator": ("GEN", False),
+    "moved-ahead": ("[5, 9]", True),
+}
 
 
 @pytest.mark.sandbox
 @pytest.mark.parametrize("shape", sorted(RUN_BY_PYTEST))
 def test_a_case_lost_through_code_the_decorator_runs_is_refused(repo, tmp_path, shape):
-    values = RUN_BY_PYTEST[shape]
-    head, sub = CALC_HEAD + HELPERS, SUB.replace(", a=5", ", a")
-    base = head + MARK.replace("'b'", "'a'").format("[5]") + sub
-    edited = head + MARK.replace("'b'", "'a'").format(values) + sub + MUL_TEST
+    values, ahead = RUN_BY_PYTEST[shape]
+    head, b = CALC_HEAD + HELPERS, "@pytest.mark.parametrize('b', BS)\n"
+    mark, sub = MARK.replace("'b'", "'a'"), SUB.replace(", a=5", ", a")
+    base = head + b + mark.format("[5]") + sub + RUNNER
+    test_n = b + mark.format(values) + sub
+    edited = head + (RUNNER + test_n if ahead else test_n + RUNNER) + MUL_TEST
     commit_change(repo, {"src/calc.py": CALC, "tests/conftest.py": CONFTEST,
                          "tests/test_calc.py": base})  # fmt: skip
     check = (("pytest", ("python3", "-m", "pytest", "-q", "tests/test_calc.py")),)
