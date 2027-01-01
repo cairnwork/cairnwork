@@ -36,12 +36,11 @@ in a class body, inside a block (``if``, ``try``, ``with``, a loop) or not: a ``
 or ``Test*`` class in a block or nested in a class, and a ``test*``/``Test*`` name bound another
 way (assignment, walrus, loop, ``with`` or ``match`` target, ``from x import test_y``, a
 ``TestCase`` imported relatively or from a module whose top-level name is a file stem or a
-directory anywhere in the test commit's tree, see ``local_names``), unless the value is a
+directory anywhere in the test commit's tree, see ``local_names``; an imported ``TestCase`` or
+helper whose name anything else in the file also binds), unless the value is a
 literal, a star import, and a function or class that declares a ``test*`` name ``global``.
 new_tests refuses a test commit that changes one. Names set at run time (``setattr``,
 ``globals()``) are not seen.
-This reads same-file AST bindings, class shells, reachable helpers, and module-level statements;
-it does not execute the file or read imported modules, runtime namespace writes, or pytest config.
 """
 
 from __future__ import annotations
@@ -52,7 +51,13 @@ import hashlib
 from collections.abc import Container
 from pathlib import Path
 
-from cairnwork.deferred_aliases import class_aliases, imported_only, object_is_builtin
+from cairnwork.deferred_aliases import (
+    bound_otherwise,
+    class_aliases,
+    exempt_names,
+    imported_only,
+    object_is_builtin,
+)
 from cairnwork.deferred_overlay import TestCommitRejected
 from cairnwork.gitcmd import GitCommandError, run_git_bytes
 
@@ -63,6 +68,7 @@ _ASSIGNS = (ast.Assign, ast.AnnAssign, ast.AugAssign)
 _ACTS = (ast.Call, ast.NamedExpr, ast.Await, ast.Yield, ast.YieldFrom)  # may act when evaluated
 _XUNIT = frozenset({"setup_module", "teardown_module", "setup_function", "teardown_function",
                     "setUpModule", "tearDownModule", "setup", "teardown"})  # fmt: skip
+_IMPORTABLE = frozenset({"py", "pyc", "pyo", "pyw", "so", "pyd"})  # cw#2223
 
 
 def test_functions(tree: ast.Module) -> tuple[dict[str, str], frozenset[str]]:
@@ -299,7 +305,8 @@ def hidden_tests(tree: ast.Module, local: Container[str] | None = None) -> froze
     for node in tree.body:
         if isinstance(node, ast.ClassDef):
             scan += [item for item in node.body if not isinstance(item, _DEFS)]
-    _hidden(ast.Module(body=scan, type_ignores=[]), found, None, local)
+    taken = bound_otherwise(tree, local)  # cw#2223
+    _hidden(ast.Module(body=scan, type_ignores=[]), found, None, local, taken)
     for node in tree.body:
         if isinstance(node, ast.ClassDef):
             _nested_hidden_context(node, found)
@@ -325,7 +332,7 @@ def _global_test(node: ast.AST) -> bool:
     return any(name.startswith(("test", "Test")) for name in names)
 
 
-def _hidden(node: ast.AST, found: set[str], stmt: ast.AST | None, local) -> None:
+def _hidden(node: ast.AST, found: set[str], stmt: ast.AST | None, local, taken) -> None:
     for child in ast.iter_child_nodes(node):
         here = child if isinstance(child, ast.stmt) else stmt
         if isinstance(child, _DEFS):
@@ -336,28 +343,27 @@ def _hidden(node: ast.AST, found: set[str], stmt: ast.AST | None, local) -> None
         elif isinstance(child, _ASSIGNS) and _literal(child.value):
             continue  # a constant or a display of constants: pytest collects only callables
         else:
-            if here is not None and _binds_test(child, local):
+            if here is not None and _binds_test(child, local, taken):
                 found.add(ast.dump(here))
-            _hidden(child, found, here, local)
+            _hidden(child, found, here, local, taken)
 
 
-def _binds_test(node: ast.AST, local: Container[str] | None) -> bool:
+def _binds_test(node: ast.AST, local: Container[str] | None, taken: set[str]) -> bool:
     """A name binding pytest's default rules could collect: an assignment, walrus, loop, ``with``
     or ``match`` capture target, an imported name (``from x import test_y``, ``import x as
-    test_y``), or a star import, which binds whatever ``test*`` the other module holds. A
-    ``TestCase`` from an absolute import whose top-level module name is not in ``local``
-    (unittest's, a framework's) does not count: such a base class holds no tests."""
+    test_y``), or a star import, which binds whatever ``test*`` the other module holds. Not
+    counted: an import's ``exempt_names`` (unittest's or a framework's ``TestCase``, which holds
+    no tests; a helper class pytest does not collect) unless ``taken``, see
+    ``bound_otherwise``."""
     if isinstance(node, ast.Name):
         names = [node.id] if isinstance(node.ctx, ast.Store) else []
-    elif isinstance(node, (ast.MatchAs, ast.MatchStar)):
-        names = [node.name] if node.name else []
-    elif isinstance(node, ast.MatchMapping):
-        names = [node.rest] if node.rest else []
+    elif isinstance(node, (ast.MatchAs, ast.MatchStar, ast.MatchMapping)):
+        bound = node.rest if isinstance(node, ast.MatchMapping) else node.name
+        names = [bound] if bound else []
     elif isinstance(node, ast.ImportFrom):
         names = [alias.asname or alias.name for alias in node.names]
-        top = (node.module or "").split(".", 1)[0]
-        if local is not None and not node.level and top not in local:
-            names = [name for name in names if name != "TestCase"]
+        exempt = exempt_names(node, local) - taken
+        names = [n for n in names if n not in exempt]
         if "*" in names:
             return True
     elif isinstance(node, ast.Import):  # a plain import binds a module, which pytest never collects
@@ -378,10 +384,9 @@ def _literal(value: ast.expr | None) -> bool:
 
 
 def local_names(repo: Path, commit: str) -> frozenset[str]:
-    """#925: every name the test commit's tree may give a top-level module: the stem of each
-    ``.py`` file and the name of each directory, at any depth (prepend mode or a ``pythonpath``
-    entry may put any directory first on ``sys.path``). One ``ls-tree -r`` of the whole tree; an
-    imported ``TestCase`` whose top-level module has such a name is not trusted."""
+    """#925, cw#2223: every name the tree may give a top-level module, at any depth: directories,
+    the first dot segment of ``_IMPORTABLE`` files, suffix-less identifiers (a symlink). An
+    imported ``TestCase`` or helper from one is not trusted."""
     try:
         raw = run_git_bytes(repo, "ls-tree", "-r", "-z", "--name-only", commit, "--")
     except GitCommandError as exc:
@@ -389,5 +394,7 @@ def local_names(repo: Path, commit: str) -> frozenset[str]:
     names: set[str] = set()
     for path in raw.decode("utf-8", "surrogateescape").split("\0"):
         *dirs, name = path.split("/")
-        names.update([*dirs, name[:-3]] if name.endswith(".py") else dirs)
+        stem, dot, suffix = name.partition(".")
+        ok = suffix.rsplit(".", 1)[-1] in _IMPORTABLE if dot else stem.isidentifier()
+        names.update([*dirs, stem] if ok else dirs)
     return frozenset(names)
