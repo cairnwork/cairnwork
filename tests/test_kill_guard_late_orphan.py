@@ -5,6 +5,7 @@ kill, which the guard never saw below the test. It knows such a process only by 
 driver leads; a driver in the test's own group gives it nothing, and the guard refuses.
 """
 
+import os
 import signal
 import subprocess
 import sys
@@ -13,6 +14,7 @@ from contextlib import suppress
 from pathlib import Path
 
 import pytest
+import test_recovery_leftovers as drill
 from kill_guard import REAL_KILL, Guard, KillGuardError
 
 # Both levels end by themselves (bounded loops and sleeps) even if the test is interrupted.
@@ -60,6 +62,7 @@ def test_a_grandchild_born_after_the_driver_is_killed(tmp_path, new_session):
         late = int(_wait_for(tmp_path / "late"))
         if new_session:
             guard.kill(late, signal.SIGKILL)
+            late = None  # killed: the number is no longer ours to signal
         else:
             with pytest.raises(KillGuardError, match="not its own"):
                 guard.kill(late, signal.SIGKILL)
@@ -70,3 +73,15 @@ def test_a_grandchild_born_after_the_driver_is_killed(tmp_path, new_session):
         if late is not None:
             with suppress(ProcessLookupError):
                 REAL_KILL(late, signal.SIGKILL)  # this test's own orphan, pid from its own file
+
+
+def test_the_p2p_drill_driver_leads_its_own_group(tmp_path, monkeypatch):
+    stand_in = tmp_path / "driver.py"
+    stand_in.write_text("import time\ntime.sleep(30)\n")
+    monkeypatch.setattr(drill, "DRIVER", stand_in)  # the real _driver, with a harmless script
+    proc = drill._driver((tmp_path, "base", "tests"), tmp_path, "n")
+    try:
+        assert os.getpgid(proc.pid) == proc.pid
+    finally:
+        proc.kill()
+        proc.wait(timeout=30)
