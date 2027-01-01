@@ -11,6 +11,7 @@ from typing import Any
 from cairnwork.deferred_tests import OVERLAY_RULE
 from cairnwork.gitcmd import run_git
 from cairnwork.notary_verify import binding_extras
+from cairnwork.run_tags import DISCARD_MARK
 from cairnwork.run_tree import remove_tree as remove_tree
 from cairnwork.verify_cleanup import (
     _index_names,
@@ -101,7 +102,8 @@ def _side(marker: Path) -> Path:
 
 def _stuck(root: Path, attempt_id: str) -> bool:
     """What a run removes itself and could not: a ``.work`` checkout, a clone, an index, and any
-    private directory's ``run/`` (also of one meant to go whole: its ``run/`` is what stops it).
+    private directory's ``run/`` (also of one meant to go whole: its ``run/`` is what stops it),
+    and the mark a discard leaves when it stops part way (``run_tree.discard_private``, #2273).
     A private directory kept without ``run/`` is not: the Core log, the P2P logs ``logs`` names
     and a control run's are kept on purpose (``cleanup`` may still sweep them later). A root that
     cannot be listed, or is not a directory, and a path that cannot be looked at, count as
@@ -112,10 +114,11 @@ def _stuck(root: Path, attempt_id: str) -> bool:
         works, privates, clones = _run_dirs(root, attempt_id)
         dirs = [p.parent if p.name == "run" else p for p in privates]
         runs = [d if _is_link(d) else d / "run" for d in dirs]
+        marks = [d / DISCARD_MARK for d in dirs if not _is_link(d)]  # a discard that stopped
     except OSError:
         return True
     own = [root / n for n in (attempt_id, *_index_names(attempt_id))]
-    return not all(map(path_absent, works + runs + clones + own))
+    return not all(map(path_absent, works + runs + marks + clones + own))
 
 
 def remove_clone(remover, run_root, result) -> None:

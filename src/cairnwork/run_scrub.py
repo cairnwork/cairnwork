@@ -59,6 +59,7 @@ from cairnwork.run_tree import (
     _private_name,
     _real_dir,
     _shown,
+    discard_private,
     root_problem,
     run_tree_ok,
     seal_private,
@@ -261,7 +262,9 @@ def close_private(private: Path, account, discard: bool = False) -> None:
             own, base = _real_dir(private), _real_dir(root)
             if discard and account is None and own and base and own.parent == base:
                 if _private_name(private.name) and shutil.rmtree.avoids_symlink_attacks:
-                    shutil.rmtree(private)
+                    discard_private(private)  # its mark goes last (#2273)
+                    if os.path.lexists(private):
+                        _alert(f"{_shown(private)} could not be closed")
     except (OSError, RecursionError):
         _alert(f"{_shown(private)} could not be closed")
 

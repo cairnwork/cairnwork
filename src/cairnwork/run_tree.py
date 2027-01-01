@@ -15,6 +15,8 @@ import sys
 from contextlib import suppress
 from pathlib import Path
 
+from cairnwork.run_tags import DISCARD_MARK
+
 # tempfile.mkdtemp(prefix=f"{checkout.name}.") appends 8 chars from [a-z0-9_]. checkout.name
 # (<attempt>-x-v<16 digits>, or {run_id}-vbb) has no dot, so a private dir has exactly one,
 # before that suffix.
@@ -97,19 +99,33 @@ def remove_tree(path: Path) -> None:
 
 def discard_runs(runs) -> None:
     """Remove the private directories of ``runs`` whose results are read and are no evidence for
-    Core. All but ``run/`` goes first: the logs can show hidden tests, and a ``run/`` that is too
-    deep would end the removal before it reaches them (``close_private`` has named that one).
-    A private directory that still stays, for a reason outside ``run/``, is named on stderr."""
+    Core (``discard_private``). One that stays, for whatever reason, is named on stderr."""
     for run in runs:
         private = Path(run.log_path).parent
         if _real_dir(private) is None:
             continue  # a link: what it points at is not this run's
-        with suppress(OSError):
-            for entry in [e for e in private.iterdir() if e.name != "run"]:
-                remove_tree(entry)  # not a file or a link
-                with suppress(OSError):
-                    entry.unlink()
-        remove_tree(private)
+        discard_private(private)
         if os.path.lexists(private):
             with suppress(OSError, ValueError):  # a closed stderr does not end the removal
                 print(f"ALERT verifier cleanup: {_shown(private)} was not removed", file=sys.stderr)
+
+
+def discard_private(private: Path) -> None:
+    """Remove a private directory that is no evidence for Core. ``DISCARD_MARK`` is written first
+    and goes with ``run/``, after the rest: a removal that stops part way (``run/`` is often gone
+    already) leaves the mark or ``run/``, and either keeps the attempt's marker
+    (``verify_parts._stuck``, #2273). The logs go first: they can show hidden tests, and a
+    ``run/`` that is too deep would end the removal before it reaches them. A link is not
+    followed or removed."""
+    if _real_dir(private) is None:
+        return  # gone, or a link: what it points at is not this run's
+    with suppress(OSError):  # no mark: the logs still go
+        os.close(os.open(private / DISCARD_MARK, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600))
+    last = {"run", DISCARD_MARK}
+    with suppress(OSError):
+        for entry in [e for e in private.iterdir() if e.name not in last]:
+            remove_tree(entry)  # not a file or a link
+            with suppress(OSError):
+                entry.unlink()
+        if {e.name for e in private.iterdir()} <= last:  # else the mark stays
+            remove_tree(private)
