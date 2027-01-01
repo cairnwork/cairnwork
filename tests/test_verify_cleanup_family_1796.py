@@ -4,6 +4,7 @@ else keeps the marker, lists the attempt under "kept", and the `cleanup` command
 
 import json
 import os
+import secrets
 import subprocess
 import sys
 
@@ -15,7 +16,7 @@ from cairnwork import verify_candidate as module
 from cairnwork.confined import ATTEMPT_ENV, UNLISTED, Sweep
 from cairnwork.intake import Intake
 
-AID = "a0123456789abcdef"
+AID = "a" + secrets.token_hex(8)  # its own: the sweep reads every process of this user
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="root removes any directory")
 
