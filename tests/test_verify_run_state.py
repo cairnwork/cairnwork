@@ -176,7 +176,9 @@ def test_a_killed_run_is_cleaned_up(project, state):
     )  # fmt: skip
 
     def hanging():
-        ps = subprocess.run(["ps", "-axo", "command"], capture_output=True, text=True).stdout
+        ps = subprocess.run(
+            ["ps", "-axo", "command"], capture_output=True, text=True, errors="replace"
+        ).stdout  # another program's arguments need not be UTF-8
         # the CLI's own argv also names the test file: only count the verifier itself
         return any(
             name in line and "pytest" in line and "verify_cli" not in line
