@@ -71,10 +71,63 @@ def test_nothing_listed_is_not_enough_until_every_form_ran(
         kills.append(argv)
         if len(kills) - 1 in late:
             raise subprocess.TimeoutExpired(argv, 1)
+        return SimpleNamespace(returncode=0, stderr=b"")
 
     monkeypatch.setattr(VerifierAccount, "_list", lambda self, deadline, attempts: [])
     monkeypatch.setattr(verifier_account.subprocess, "run", run)
     assert VerifierAccount(user="x").kill_all(attempts) == left and len(kills) == tries
+
+
+def answer(monkeypatch, platform, plain, other=None, listed=()):
+    """(processes left, kill tries) when each form ends with the given (status, stderr)."""
+    kill_all(monkeypatch, platform, [PLAIN])  # sets the stand-ins
+    kills: list[Any] = []
+
+    def run(argv, **kwargs):
+        kills.append(argv)
+        status, text = other if other and argv[-4:] == DASHES else plain
+        return SimpleNamespace(returncode=status, stdout=b"", stderr=text)
+
+    monkeypatch.setattr(VerifierAccount, "_list", lambda self, deadline, attempts: list(listed))
+    monkeypatch.setattr(verifier_account.subprocess, "run", run)
+    return VerifierAccount(user="x").kill_all(), len(kills)
+
+
+RAN = (0, b"")
+SUDO_NO = (1, b"sudo: a password is required\n")
+SORRY = (1, b"Sorry, user a is not allowed to execute '/bin/kill -9 -1' as x on h.\n")
+BWRAP_NO = (1, b"bwrap: Creating new namespace failed: Operation not permitted\n")
+HOSTNAME = b"sudo: unable to resolve host h: Name or service not known\n"
+
+
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
+@pytest.mark.parametrize("failure", [SUDO_NO, SORRY, (1, HOSTNAME + SUDO_NO[1])])
+def test_a_wrapper_that_never_ran_the_kill_is_not_zero(monkeypatch, platform, failure):
+    assert answer(monkeypatch, platform, failure) == (-1, 5)
+
+
+@pytest.mark.parametrize(("plain", "other"), [(RAN, BWRAP_NO), (SUDO_NO, RAN)])
+def test_one_form_stopped_by_its_wrapper_has_not_run(monkeypatch, plain, other):
+    assert answer(monkeypatch, "linux", plain, other) == (-1, 5)
+
+
+@pytest.mark.parametrize(
+    "ended",
+    [
+        (1, b"kill: (-1): No such process\n"),  # kill itself: it found nothing
+        (1, b""),
+        (0, HOSTNAME),
+        (1, HOSTNAME),  # a warning, not a refusal
+        (-9, b""),  # the kill took its own wrapper down
+        (137, b""),
+    ],
+)
+def test_a_kill_that_ran_counts_whatever_its_status(monkeypatch, ended):
+    assert answer(monkeypatch, "linux", ended) == (0, 2)
+
+
+def test_a_failed_wrapper_still_reports_what_is_listed(monkeypatch):
+    assert answer(monkeypatch, "linux", SUDO_NO, listed=[(100, 1)]) == (1, 5)
 
 
 def test_a_process_no_form_ends_is_reported(monkeypatch):

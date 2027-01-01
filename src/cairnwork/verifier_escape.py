@@ -187,8 +187,23 @@ def kill_argv(plain: list[str], wrap: Callable[..., list[str]], attempt: int) ->
     return plain
 
 
-def every_form_ran(ran: set[int], attempt: int) -> bool:
-    """Note that this try of ``kill_argv`` ran; True once each of its forms has. One form may signal
-    nothing on this host, so a listing with nothing in it says little until the other ran too."""
-    ran.add(attempt % 2)
-    return len(ran) == 2 or not sys.platform.startswith("linux")
+def every_form_ran(ran: set[int], attempt: int, done: subprocess.CompletedProcess[bytes]) -> bool:
+    """Note this try of ``kill_argv`` if its kill ran; True once each of its forms has. One form
+    may signal nothing on this host, so an empty listing says little until the other ran too. Off
+    Linux there is one form, and it has to have run."""
+    if not _wrapper_failed(done):
+        ran.add(attempt % 2)
+    return len(ran) == 2 or (bool(ran) and not sys.platform.startswith("linux"))
+
+
+def _wrapper_failed(done: subprocess.CompletedProcess[bytes]) -> bool:
+    """True when sudo or bwrap gave up before kill ran: exit 1 with its own message (#2329). Any
+    other end is kill's, a signal included (kill -9 -1 ends the bwrap it runs in). A sudo that
+    cannot resolve the host name only warns and runs the command."""
+    if done.returncode != 1:
+        return False
+    return any(
+        line.startswith((b"sudo:", b"bwrap:", b"Sorry, "))
+        and not line.startswith(b"sudo: unable to resolve host")
+        for line in done.stderr.splitlines()
+    )
