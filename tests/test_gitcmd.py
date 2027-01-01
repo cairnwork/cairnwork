@@ -9,6 +9,7 @@ from test_issue_runner import FakeGitHub, _completed, _git_without_credentials, 
 import cairnwork.gitcmd as gitcmd
 import cairnwork.issue_runner as runner
 from cairnwork.gitcmd import NETWORK_TIMEOUT_SECONDS, GitCommandError, run_git, stderr_tail
+from cairnwork.gitversion import require_no_lazy_fetch
 from cairnwork.intake import Intake
 
 
@@ -21,6 +22,8 @@ def test_a_failing_push_reports_gits_stderr(repo, tmp_path):
 
 
 def test_a_failure_without_stderr_keeps_the_short_message(monkeypatch, tmp_path):
+    require_no_lazy_fetch()  # cached: let the real git answer before the fake does (#1788)
+
     def boom(argv, **kw):  # the hook listing finds none; the command itself times out
         if "--list" in argv:
             return subprocess.CompletedProcess(argv, 0, b"", b"")
@@ -69,6 +72,8 @@ def test_stderr_tail_redacts_a_tab_inside_the_userinfo():
     [("-c", "x=y", "--no-pager", "push"), ("-C", "p", "push"), ("-c", "x=y", "-C", "p", "push")],
 )
 def test_the_error_names_the_subcommand_not_a_leading_option_value(monkeypatch, tmp_path, args):
+    require_no_lazy_fetch()  # cached: let the real git answer before the fake does (#1788)
+
     def boom(argv, **kw):  # the hook listing finds none; the command itself times out
         if "--list" in argv:
             return subprocess.CompletedProcess(argv, 0, b"", b"")

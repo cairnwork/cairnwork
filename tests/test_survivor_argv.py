@@ -78,7 +78,11 @@ def test_a_real_leaked_process_is_named_and_still_counted(tmp_path, monkeypatch)
     shown = survivors.argv[0]  # macOS ps names the framework binary, not the venv link
     assert shown != survivor_argv.UNREAD and "python" in shown.lower()
     assert "leaky_marker" not in survivors.argv[0]  # third word is the cut
-    assert subprocess.run(["/usr/bin/pgrep", "-f", "leaky_marker"], check=False).returncode == 1
+    # LC_ALL=C: in a UTF-8 locale macOS pgrep exits 3 if any process has a non-UTF-8 argument
+    gone = subprocess.run(
+        ["/usr/bin/pgrep", "-f", "leaky_marker"], check=False, env={**os.environ, "LC_ALL": "C"}
+    )
+    assert gone.returncode == 1
 
 
 def test_the_base_verdict_detail_lists_the_argv():
