@@ -13,7 +13,8 @@ from cairnwork.deferred_tests import TestCommitRejected as Rejected
 HIDDEN_REASON = (
     "a test inside a module-level if/try/with/loop block, a nested test class,"
     " a star import, a class-level global, a rebound test name or an imported"
-    " TestCase (local, renamed or relative) changed; Cairnwork cannot tell which tests"
+    " TestCase, TestClient or TestReport (local, renamed or relative, or its name also"
+    " bound another way in the same file) changed; Cairnwork cannot tell which tests"
     " it adds. Define it with a top-level def test_* or in a top-level Test* class"
 )
 ATTACHED_REASON = (

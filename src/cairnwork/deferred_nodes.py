@@ -31,16 +31,16 @@ own decorators read by name, in turn. So whatever in the file runs at import or 
 changes every test (#979 r3, by construction). A class pytest does not collect keeps only its
 own decorators (#925: removing a class-level skip changes them all).
 
-``hidden_tests`` (#925): what may give pytest a test that is not read above, at module level or
-in a class body, inside a block (``if``, ``try``, ``with``, a loop) or not: a ``test*`` function
-or ``Test*`` class in a block or nested in a class, and a ``test*``/``Test*`` name bound another
-way (assignment, walrus, loop, ``with`` or ``match`` target, ``from x import test_y``, a
-``TestCase`` imported relatively or from a module whose top-level name is a file stem or a
-directory anywhere in the test commit's tree, see ``local_names``; an imported ``TestCase`` or
-helper whose name anything else in the file also binds), unless the value is a
-literal, a star import, and a function or class that declares a ``test*`` name ``global``.
-new_tests refuses a test commit that changes one. Names set at run time (``setattr``,
-``globals()``) are not seen.
+``hidden_tests`` (#925): what may give pytest a test not read above, at module level or in a class
+body, in a block (``if``, ``try``, ``with``, a loop) or not: a ``test*`` function or ``Test*`` class
+in a block or nested in a class; a ``test*``/``Test*`` name bound another way (assignment, walrus,
+loop, ``with`` or ``match`` target, import) unless the value is a literal; a star import; a function
+or class declaring a ``test*`` name ``global``. An imported ``TestCase``, ``TestClient`` or
+``TestReport`` counts unless its import is exempt (``exempt_names``: absolute, top-level module not
+in ``local_names``, the test commit tree's directory, importable file and suffix-less names) and
+nothing else binds the name (``bound_otherwise``). new_tests refuses a test commit that changes one.
+This reads only this file's AST: it does not execute it or read imported modules, run-time namespace
+writes (``setattr``, ``globals()``) or pytest config.
 """
 
 from __future__ import annotations
