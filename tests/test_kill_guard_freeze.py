@@ -17,15 +17,24 @@ from kill_guard import Guard
 
 FORKER = (
     "import subprocess, sys, time\n"
-    "while True:\n"
+    "end = time.monotonic() + 60\n"  # ends by itself if the test is killed before its cleanup
+    "while time.monotonic() < end:\n"
     "    subprocess.Popen(['sleep', sys.argv[1]])\n"
     "    time.sleep(0.005)\n"
 )
 
 
 def _pgrep(tag: str) -> list[int]:
-    out = subprocess.run(["pgrep", "-f", f"sleep {tag}"], capture_output=True, text=True).stdout
-    return [int(p) for p in out.split()]
+    # In a UTF-8 locale macOS pgrep gives up (exit 3) if any process on the host has a command
+    # line that is not valid UTF-8; an error must not read as "no such process".
+    out = subprocess.run(
+        ["pgrep", "-f", f"sleep {tag}"],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "LC_ALL": "C"},
+    )
+    assert out.returncode in (0, 1), out.stderr
+    return [int(p) for p in out.stdout.split()]
 
 
 def test_children_forked_while_the_guard_looks_are_still_the_tests_own(monkeypatch):
@@ -56,12 +65,7 @@ def test_children_forked_while_the_guard_looks_are_still_the_tests_own(monkeypat
                 refused.append(pid)
         assert refused == []
     finally:
-        for pid in _pgrep(tag):
-            try:
-                kill_guard.REAL_KILL(pid, signal.SIGKILL)
-            except OSError:
-                pass
-        child.kill()
+        _cleanup(tag, child)
 
 
 def _state(pid: int) -> str:
@@ -87,13 +91,13 @@ def _family(tag: str):
 
 
 def _cleanup(tag, child):
+    child.kill()  # first: a failing _pgrep must not leave it running (one of them keeps forking)
+    child.wait()
     for pid in _pgrep(tag):
         try:
             kill_guard.REAL_KILL(pid, signal.SIGKILL)
         except OSError:
             pass
-    child.kill()
-    child.wait()
 
 
 def test_a_killed_family_is_not_left_stopped():

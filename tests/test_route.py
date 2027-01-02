@@ -221,7 +221,11 @@ def test_requests_outside_the_schema_are_refused(state, project):
 
 def _runner_pid(task_id):
     listing = subprocess.run(
-        ["/bin/ps", "-axww", "-o", "pid=,command="], capture_output=True, text=True, check=True
+        ["/bin/ps", "-axww", "-o", "pid=,command="],
+        capture_output=True,
+        text=True,
+        errors="replace",
+        check=True,
     ).stdout
     for line in listing.splitlines():
         if "cairnwork.route" in line and f"--task-id {task_id}" in line:

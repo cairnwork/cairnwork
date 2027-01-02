@@ -22,7 +22,11 @@ def wait_for_sandboxed_pytest(root_pid: int, timeout: float = 90.0) -> None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         out = subprocess.run(
-            ["/bin/ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True, check=True
+            ["/bin/ps", "-axo", "pid=,ppid=,command="],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            check=True,
         ).stdout
         rows = [line.split(None, 2) for line in out.splitlines() if line.strip()]
         table = {int(r[0]): (int(r[1]), r[2] if len(r) > 2 else "") for r in rows}

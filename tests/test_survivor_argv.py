@@ -56,12 +56,13 @@ def test_a_real_leaked_process_is_named_and_still_counted(tmp_path, monkeypatch)
     if not sys.platform.startswith(("linux", "darwin")):
         pytest.skip("needs /proc or ps")
     script = tmp_path / "leaky_server.py"
+    marker = f"leaky_marker_{uuid.uuid4().hex}"  # its own: pgrep looks at the whole host
     flag = (
         tmp_path / "left-the-group"
     )  # the child says so: killed before setsid, it would not count
     script.write_text(
         "import subprocess, sys, time, pathlib\n"
-        f"subprocess.Popen([sys.executable, '-c', {LEAK!r}, 'leaky_marker', {str(flag)!r}])\n"
+        f"subprocess.Popen([sys.executable, '-c', {LEAK!r}, {marker!r}, {str(flag)!r}])\n"
         f"while not pathlib.Path({str(flag)!r}).exists():\n    time.sleep(0.05)\n"
     )
     env = {"PATH": os.environ["PATH"], confined.RUN_TOKEN_VAR: uuid.uuid4().hex}
@@ -77,8 +78,12 @@ def test_a_real_leaked_process_is_named_and_still_counted(tmp_path, monkeypatch)
     assert survivors == 1  # the rule is unchanged: one survivor
     shown = survivors.argv[0]  # macOS ps names the framework binary, not the venv link
     assert shown != survivor_argv.UNREAD and "python" in shown.lower()
-    assert "leaky_marker" not in survivors.argv[0]  # third word is the cut
-    assert subprocess.run(["/usr/bin/pgrep", "-f", "leaky_marker"], check=False).returncode == 1
+    assert marker not in survivors.argv[0]  # third word is the cut
+    # LC_ALL=C: in a UTF-8 locale macOS pgrep exits 3 if any process has a non-UTF-8 argument
+    gone = subprocess.run(
+        ["/usr/bin/pgrep", "-f", marker], check=False, env={**os.environ, "LC_ALL": "C"}
+    )
+    assert gone.returncode == 1
 
 
 def test_the_base_verdict_detail_lists_the_argv():
