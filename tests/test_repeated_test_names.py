@@ -80,10 +80,12 @@ def test_an_unchanged_repeat_does_not_block_a_new_test(shape):
     _refuse(text + "def test_new():\n    assert 0\n", "# moved\n\n" + text)
 
 
-def test_a_new_repeat_that_replaces_an_existing_test_is_refused():
+def test_a_base_test_that_a_new_definition_replaces_is_left_to_p2p():
+    """It is no new test; P2P names the loss (TEST_COMMIT_DROPS_BASE_TESTS, #1127)."""
     old = "def test_a():\n    assert 1\n"
-    with pytest.raises(TestCommitRejected):
-        _refuse(old + "def test_a():\n    assert 2\n", old)
+    _refuse(old + "def test_a():\n    assert 2\n", old)
+    with pytest.raises(TestCommitRejected):  # changed as well as replaced
+        _refuse("def test_a():\n    assert 3\ndef test_a():\n    assert 2\n", old)
 
 
 PASSES = {

@@ -14,8 +14,9 @@ _ACCESSORS = ("getter", "setter", "deleter")
 
 def refuse_repeated(path: str, tree: ast.Module, old: ast.Module) -> None:
     """DEFERRED_TESTS_UNREADABLE when a replaced test of ``path`` is new or changed. One that is
-    unchanged, or gone (renamed, removed), is not refused."""
-    if changed := repeated(tree) - repeated(old):
+    unchanged, or gone (renamed, removed), is not refused; nor is one the base file holds as it is
+    and a new definition now replaces: P2P refuses that when a base test is lost (#1127)."""
+    if changed := repeated(tree) - repeated(old, every=True):
         names = ", ".join(sorted({name for name, _ in changed}))
         raise TestCommitRejected(
             "DEFERRED_TESTS_UNREADABLE",
@@ -24,11 +25,12 @@ def refuse_repeated(path: str, tree: ast.Module, old: ast.Module) -> None:
         )
 
 
-def repeated(tree: ast.Module) -> frozenset[tuple[str, str]]:
+def repeated(tree: ast.Module, every: bool = False) -> frozenset[tuple[str, str]]:
     """(dotted name, digest) of each test function, test method or test class that a later ``def``
-    or ``class`` of the same name replaces, at module level or in a class body, at any depth."""
+    or ``class`` of the same name replaces, at module level or in a class body, at any depth;
+    with ``every``, of the tests nothing replaces too."""
     found: set[tuple[str, str]] = set()
-    _scan(tree.body, "", {}, found)
+    _scan(tree.body, "", {}, found, every)
     return frozenset(found)
 
 
@@ -37,6 +39,7 @@ def _scan(
     prefix: str,
     outer: dict[str, tuple[str, bool]],
     found: set[tuple[str, str]],
+    every: bool,
 ) -> None:
     """``outer``: the classes seen so far, name -> (digest with its bases', is it a TestCase)."""
     seen = dict(outer)
@@ -57,9 +60,9 @@ def _scan(
             )
             test = case or item.name.startswith("Test")
             text += "".join(digest for digest, _ in known)  # the tests it inherits
-            _scan(item.body, f"{prefix}{item.name}.", seen, found)
+            _scan(item.body, f"{prefix}{item.name}.", seen, found, every)
             seen[item.name] = (_digest(text), case)
-        if test and id(item) in replaced:
+        if test and (every or id(item) in replaced):
             found.add((prefix + item.name, _digest(text)))
 
 
