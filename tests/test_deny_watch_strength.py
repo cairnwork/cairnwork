@@ -62,13 +62,12 @@ def _child(tmp_path: Path, body: str) -> tuple[list[str], str, Path]:
     return [sys.executable, "-c", code], token, ready
 
 
-def _start(tmp_path: Path, argv: list[str], *, path: Path | str | None = None, interval="0.05"):
+def _start(tmp_path: Path, argv: list[str], *, path: Path | None = None, interval="0.05"):
     out = tmp_path / "stream"
     fd = os.open(out, os.O_WRONLY | os.O_CREAT, 0o600)
     try:
-        os.write(fd, b"x" * (BACKSTOP if path == "full" else 0))
         proc = subprocess.Popen(
-            [sys.executable, "-I", WATCH, str(fd), str(path if path not in (None, "full") else out)]
+            [sys.executable, "-I", WATCH, str(fd), str(path or out)]
             + [str(BACKSTOP), interval, *argv],
             stdin=subprocess.PIPE,
             stdout=subprocess.DEVNULL,
@@ -86,7 +85,7 @@ def _eof(proc: subprocess.Popen) -> None:
 
 
 def _wait_ready(ready: Path) -> None:
-    end = time.monotonic() + 60  # a loaded CI machine took over 10 s to start it (#406)
+    end = time.monotonic() + 60  # a loaded machine may take long to start it
     while time.monotonic() < end:
         if ready.exists() and ready.read_text():
             return
@@ -130,16 +129,22 @@ def test_a_stream_that_ignores_sigterm_is_killed(tmp_path):
 
 def test_a_stream_file_exactly_at_the_backstop_stops_the_stream(tmp_path):
     argv, token, ready = _child(tmp_path, "")
-    proc = _start(tmp_path, argv, path="full")  # stdin stays open: only the size can stop it
-    _wait_ready(ready)
+    proc = _start(tmp_path, argv)  # stdin stays open: only the size can stop it
+    _wait_ready(ready)  # first: a file full from the start stops it before it is ready (#406)
+    assert proc.poll() is None
+    (tmp_path / "stream").write_bytes(b"x" * BACKSTOP)
     assert proc.wait(timeout=5) == 0
     assert _gone(token)
 
 
 def test_a_stream_file_that_cannot_be_looked_at_stops_the_stream(tmp_path):
     argv, token, ready = _child(tmp_path, "")
-    proc = _start(tmp_path, argv, path=tmp_path / "missing")
+    looked_at = tmp_path / "looked-at"
+    looked_at.touch()
+    proc = _start(tmp_path, argv, path=looked_at)
     _wait_ready(ready)
+    assert proc.poll() is None
+    looked_at.unlink()
     assert proc.wait(timeout=5) == 0
     assert _gone(token)
 

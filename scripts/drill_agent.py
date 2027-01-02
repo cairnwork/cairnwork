@@ -128,10 +128,10 @@ def agy_processes(attempt: str) -> list[int]:
         capture_output=True,
         text=True,
         errors="replace",  # an unrelated process may have a non-UTF-8 argument
-        check=False,
+        check=True,  # no listing is not "none left"
     ).stdout
     marker = f"{ATTEMPT_ENV}={attempt}"
-    return [int(line.split()[0]) for line in listing.splitlines() if marker in line.split()]
+    return [int(line.split()[0]) for line in listing.split("\n") if marker in line.split()]
 
 
 def restart(work: Path, model: str) -> dict:
