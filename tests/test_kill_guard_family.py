@@ -58,6 +58,31 @@ def test_a_child_left_without_its_parent_is_still_the_tests_own(monkeypatch, tmp
     assert sent == [("real", ROOT, 9), ("real", KID, 9)]
 
 
+def _refusal(pid):
+    with pytest.raises(KillGuardError) as refused:
+        os.kill(pid, 9)
+    return str(refused.value).partition("not its own")[2]
+
+
+def test_a_refusal_says_what_the_guard_knew(monkeypatch):
+    """#1939: an orphan was refused and the message did not say which of these it was."""
+    text = " [seen below this test with start {}, start now {}; looks that read nothing: {}; {}]"
+    whole = "last freeze: complete or none"
+    sent = _setup(monkeypatch, {KID: (1, KID), STRANGER: (1, STRANGER)}, {KID: OLD, STRANGER: NEW})
+    guard = kill_guard.ACTIVE[0]
+    guard.lineage[KID] = NEW
+    assert _refusal(KID) == text.format(NEW, OLD, 0, whole)  # seen before, another process now
+    assert _refusal(STRANGER) == text.format(None, NEW, 0, whole)  # never seen
+    monkeypatch.setattr(kill_guard, "_starts", dict)
+    assert _refusal(STRANGER) == text.format(None, None, 1, whole)  # no start times
+    monkeypatch.setattr(kill_guard, "_ps", lambda: (1, ""))
+    guard._freeze(ROOT, set())  # the table could not be read, so ROOT's family is not remembered
+    _fake_ps(monkeypatch, {ME: (1, ME), KID: (1, KID)}, {ME: OLD, KID: OLD})
+    guard.freeze_gaps = [("sigstop", KID, 1)]
+    assert _refusal(KID) == text.format(NEW, OLD, 2, f"last freeze: [('sigstop', {KID}, 1)]")
+    assert _refusal("7") == "" and sent == []
+
+
 def test_a_stranger_that_reuses_the_number_of_an_orphan_is_refused(monkeypatch, tmp_path):
     sent = _setup(monkeypatch, {ROOT: (1, ROOT), KID: (ROOT, KID)}, {ROOT: NEW, KID: NEW})
     adopt_helpers.adopt_on_kill(monkeypatch, _pid_file(tmp_path, str(ROOT)))
