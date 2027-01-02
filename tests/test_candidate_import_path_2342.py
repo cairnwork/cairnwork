@@ -1,7 +1,9 @@
 """Issue #2342: the config key ``import_paths`` is not pytest's ``import_path``.
 
-Only ``import_paths`` ending a word, after no letter or digit, stops matching; every other name
-holding ``import_path`` stays refused. The first cases use the #1779 harness: the base carries
+Only ``import_paths`` ending a word, after no letter or digit, stops matching, and not inside a
+literal that is subscripted directly; every other name holding ``import_path`` stays refused. An
+escaped newline right before the key (``"\\nimport_paths"``) is still refused: a known false
+refusal, left on the safe side. The first cases use the #1779 harness: the base carries
 ``import inspect``, so only the statement check decides. The last ones bind an alias in the base,
 which the candidate only uses.
 """
@@ -40,6 +42,9 @@ MUST_BLOCK = [
     "m = helper.import_pathss\n",
     "m = pyimport_paths(p)\n",  # holds the separate word pyimport
     "m = import_paths\u00e9(p)\n",
+    "m = x1import_paths(p)\n",
+    "m = \u00e9import_paths(p)\n",
+    "import pydoc\nf = pydoc.locate('_pytest.pathlib.import_paths'[:-1])\n",
 ]
 
 MUST_PASS = [
@@ -52,6 +57,7 @@ MUST_PASS = [
     "v = getattr(task, 'import_paths')\n",
     "from compat import normalize_import_paths\n",
     "v = normalize_import_paths(p)\n",
+    "v = task['import_paths'][0]\n",
 ]
 
 

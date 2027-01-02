@@ -258,8 +258,13 @@ def _names(node: ast.AST) -> set[str]:
     return found
 
 
+# ``import_paths`` after no letter or digit, not in a directly subscripted literal. Known false
+# refusal: right after an escaped newline the ``n`` counts as a letter.
+_CONFIG_KEY = re.compile(r"(?<![^\W_])import_paths\b(?![^'\"\n]*['\"]\[)")
+
+
 def _has_word(text: str, words: tuple[bytes, ...]) -> bool:
-    raw = re.sub(r"(?<![^\W_])import_paths\b", " ", text).encode("utf-8", "surrogatepass")
+    raw = _CONFIG_KEY.sub(" ", text).encode("utf-8", "surrogatepass")
     return any(word in raw for word in words)
 
 
