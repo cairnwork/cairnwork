@@ -16,6 +16,7 @@ fixture_probe.py).
 from __future__ import annotations
 
 import logging
+import os
 import re
 import subprocess
 from pathlib import Path, PurePosixPath
@@ -38,12 +39,14 @@ TREE_NOTES = ("TREE_OVER_CAP", "TREE_UNREADABLE", "TREE_RUN_FAILED")  # names: n
 
 
 def _on_base(repo: Path, base: str, path: str) -> bool:
+    """Whether the base has ``path``. The base is listed whole: with core.precomposeunicode, git
+    on macOS rewrites an NFD path argument to NFC and finds nothing (#2309)."""
     done = subprocess.run(
-        ["git", "-C", str(repo), "cat-file", "-e", f"{base}:{path}"],
+        ["git", "-C", str(repo), "ls-tree", "-r", "-z", "--name-only", base, "--"],
         capture_output=True,
         check=False,
     )
-    return done.returncode == 0
+    return done.returncode == 0 and os.fsencode(path) in done.stdout.split(b"\0")
 
 
 def named_deleted(deleted, roots: tuple[str, ...]) -> tuple[str, ...]:

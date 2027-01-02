@@ -113,6 +113,7 @@ def test_symlink_above_test_root_is_untargetable(name: str) -> None:
 
 def test_publish_git_never_lets_a_partial_clone_fetch_lazily() -> None:
     publish = _module("cairnwork_attest.publish")
+    publish.git_executable()  # cached: find the real git before the fake answers
     seen: list[dict[str, str]] = []
 
     def run(argv: list[str], **kw: Any) -> SimpleNamespace:
