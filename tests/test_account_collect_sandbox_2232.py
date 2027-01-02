@@ -70,7 +70,8 @@ def test_a_sandbox_member_that_outlives_the_kill_is_not_clean(monkeypatch, alive
     monkeypatch.setattr(VerifierAccount, "_list", lambda self, deadline, attempts: after)
     monkeypatch.setattr(VerifierAccount, "_real_paths", lambda self, pids: {})  # none exempt
     monkeypatch.setattr(verifier_seen, "before_kill", lambda user, count, deadline: ({}, deadline))
-    done = SimpleNamespace(run=lambda *a, **k: None, SubprocessError=subprocess.SubprocessError,
+    ran = SimpleNamespace(returncode=0)  # the kill ran
+    done = SimpleNamespace(run=lambda *a, **k: ran, SubprocessError=subprocess.SubprocessError,
                            TimeoutExpired=subprocess.TimeoutExpired)  # fmt: skip
     monkeypatch.setattr(verifier_account, "subprocess", done)  # no real kill
     assert (int(ACCOUNT.reap(1, group=100)) > 0) is alive

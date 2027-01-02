@@ -54,7 +54,8 @@ def test_only_the_runs_sandbox_is_left_out_and_only_before_the_kill(below, outsi
         patch.setattr(verifier_seen, "before_kill", lambda user, count, deadline: (None, deadline))
         patch.setattr(VerifierAccount, "_list", lambda self, deadline, attempts: after)
         patch.setattr(VerifierAccount, "_real_paths", lambda self, pids: {})
-        kill = SimpleNamespace(run=lambda *a, **k: None, SubprocessError=OSError,
+        ran = SimpleNamespace(returncode=0)  # the kill ran
+        kill = SimpleNamespace(run=lambda *a, **k: ran, SubprocessError=OSError,
                                TimeoutExpired=TimeoutError)  # fmt: skip
         patch.setattr(verifier_account, "subprocess", kill)  # no real kill
         account = VerifierAccount(user="x", root=Path("/nonexistent"))

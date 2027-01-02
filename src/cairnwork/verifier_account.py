@@ -287,7 +287,7 @@ class VerifierAccount:
             if budget <= 0:
                 return -1
             try:
-                subprocess.run(  # noqa: S603 - fixed argv
+                done = subprocess.run(  # noqa: S603 - fixed argv
                     verifier_escape.kill_argv(plain, self.wrap, attempt),
                     capture_output=True,
                     timeout=min(budget, confined.PS_TIMEOUT_SECONDS),
@@ -296,7 +296,7 @@ class VerifierAccount:
             except subprocess.TimeoutExpired:
                 continue  # a loaded host: ask again
             left = self._escaped_count(deadline)
-            if verifier_escape.every_form_ran(ran, attempt) and left == 0:
+            if verifier_escape.every_form_ran(ran, attempt, done) and left == 0:
                 return 0
         return left or -1
 
