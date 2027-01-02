@@ -5,189 +5,245 @@ that adds or changes an earlier one is refused, as no verifier can run it."""
 from __future__ import annotations
 
 import ast
-from dataclasses import dataclass, field
+from collections import Counter
+from collections.abc import Container, Iterable, Iterator
 
-from cairnwork.deferred_aliases import _NAMESPACE, _rebound, class_aliases, imported_only
-from cairnwork.deferred_nodes import _DEFS, _base_name
+from cairnwork.deferred_aliases import _NAMESPACE, _rebound
 from cairnwork.deferred_overlay import TestCommitRejected
 
-_ACCESSORS = ("getter", "setter", "deleter")
-_NO_TEST = {"pytest.fixture", "typing.overload", "typing_extensions.overload"}
-_BLOCKS = (ast.If, ast.For, ast.While, ast.With, ast.Try, ast.TryStar, ast.Match)
+_Def = ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
+_ACCESSORS = {"getter", "setter", "deleter"}
+# decorators whose result pytest does not collect: name -> the modules it comes from
+_NO_TEST = {"fixture": {"pytest"}, "overload": {"typing", "typing_extensions"}}
+_WORDS = {"property", *_NO_TEST}
 
 
-def refuse_repeated(path: str, tree: ast.Module, old: ast.Module) -> None:
+def refuse_repeated(
+    path: str, tree: ast.Module, old: ast.Module, local: Container[str] = frozenset()
+) -> None:
     """DEFERRED_TESTS_UNREADABLE when a replaced test of ``path`` is new or changed. One that is
     unchanged, or gone (renamed, removed), is not refused; nor is one the base file holds as it is
-    and a new definition now replaces: P2P refuses that when a base test is lost (#1127)."""
-    if not (now := repeated(tree)):
+    and a new definition now replaces: P2P refuses that when a base test is lost (#1127).
+    ``local``: the names the test commit's tree may give a top-level module (``local_names``)."""
+    if not (now := repeated(tree, local)):
         return
-    if changed := now - repeated(old, every=True):
+    if changed := now - definitions(old, {name for name, _ in now}):
         names = ", ".join(sorted({name for name, _ in changed}))
         raise TestCommitRejected(
             "DEFERRED_TESTS_UNREADABLE",
             f"{path}: defined more than once in the same scope: {names}; only the last definition"
-            " runs, so an earlier one the base file does not hold as it is never does. Give each"
-            " test its own name",
+            " runs, and an earlier one is not in the base file as it is here. Give each test its"
+            " own name",
         )
 
 
-def repeated(tree: ast.Module, every: bool = False) -> frozenset[tuple[str, str]]:
+def repeated(tree: ast.Module, local: Container[str] = frozenset()) -> set[tuple[str, str]]:
     """(dotted name, dump) of each test function, test method or test class that a later ``def``
     or ``class`` of the same name replaces, at module level or in a class body, at any depth, and
-    of each test only the replaced class inherits in the file; with ``every``, of the tests nothing
-    replaces too. Only these are dumped: a helper's depth is no matter (as in test_functions)."""
-    rows: list[_Row] = []
-    _scan(tree.body, "", {}, _Names(tree), rows)
+    of each test such a class may inherit in the file, run elsewhere or not. Only these are
+    dumped, so a helper's depth is no matter (as in test_functions)."""
     found: set[tuple[str, str]] = set()
-    for row in rows:
-        if every or row.live is not None:
-            found.add((row.name, ast.dump(row.item)))
-            lost = [t for t in row.inherited if every or id(t) not in (row.live or ())]
-            found.update((row.name, "inherited " + ast.dump(t)) for t in lost)
-    return frozenset(found)
+    file = _File(tree, local)
+    for prefix, owner, defs in _scopes(tree):
+        last = {item.name: item for item in defs}
+        for at, item in enumerate(defs):
+            if last[item.name] is not item and file.is_test(item, owner, defs[:at]):
+                found |= file.dumps(prefix + item.name, item)
+    return found
 
 
-@dataclass(frozen=True)
-class _Row:
-    name: str
-    item: ast.stmt
-    inherited: list[ast.stmt]
-    live: set[int] | None  # replaced: the ids of the tests the last definition holds
+def definitions(tree: ast.Module, names: Container[str]) -> set[tuple[str, str]]:
+    """The same of every definition of ``names``, replaced or not, a test or not."""
+    file, scopes = _File(tree), _scopes(tree)
+    rows = ((prefix + item.name, item) for prefix, _, defs in scopes for item in defs)
+    return {dump for name, item in rows if name in names for dump in file.dumps(name, item)}
 
 
-@dataclass(frozen=True)
-class _Class:
-    case: bool = False
-    tests: dict[str, ast.stmt | None] = field(default_factory=dict)  # None: the name is no test
-    properties: frozenset[str] = frozenset()
-
-
-def _scan(
-    body: list[ast.stmt], prefix: str, outer: dict[str, _Class], names: _Names, rows: list[_Row]
-) -> _Class:
-    """The tests and properties ``body`` ends up binding; ``outer``: the classes seen so far."""
-    seen, aliases = dict(outer), class_aliases(body)
-    bound: dict[str, ast.stmt | None] = {}
-    properties: set[str] = set()
-    held: list[tuple[ast.stmt, list[ast.stmt]]] = []
-    last: dict[str, tuple[ast.stmt, _Class]] = {}
-    for item in body:
-        if not isinstance(item, (*_DEFS, ast.ClassDef)):
-            continue
-        name, made, inherited = item.name, _Class(), []
+def _scopes(
+    node: ast.Module | ast.ClassDef, prefix: str = ""
+) -> Iterator[tuple[str, ast.ClassDef | None, list[_Def]]]:
+    """(name prefix, class, its ``def`` and ``class`` statements) of the module and each class."""
+    defs = [item for item in node.body if isinstance(item, _Def)]
+    yield prefix, node if isinstance(node, ast.ClassDef) else None, defs
+    for item in defs:
         if isinstance(item, ast.ClassDef):
-            bases = [b.id for b in item.bases if isinstance(b, ast.Name)]
-            known = [aliases.get(id(item), {}).get(b, b) for b in bases]
-            parents = [seen[b] for b in known if b in seen]
-            own = _scan(item.body, f"{prefix}{name}.", seen, names, rows)
-            tests: dict[str, ast.stmt | None] = {}
-            for parent in reversed(parents):
-                tests |= parent.tests
-            inherited = [t for n, t in tests.items() if t is not None and n not in own.tests]
-            case = any(_base_name(b).endswith("TestCase") for b in item.bases)
-            made = _Class(
-                case or any(p.case for p in parents),
-                tests | own.tests,
-                frozenset() if item.decorator_list or item.keywords else own.properties,
-            )
-            seen[name], test = made, made.case or name.startswith("Test")
-            properties.discard(name)
-        else:
-            seen.pop(name, None)
-            is_property = names.makes_property(item, properties, seen)
-            (properties.add if is_property else properties.discard)(name)
-            test = name.startswith("test") and not is_property and not names.discards(item)
-            if name.startswith("test"):
-                bound[name] = item if test else None
-        last[name] = (item, made)
-        if test:
-            held.append((item, inherited))
-    for item, inherited in held:
-        final, holds = last[item.name]
-        live = None if final is item else {id(t) for t in holds.tests.values()}
-        rows.append(_Row(prefix + item.name, item, inherited, live))
-    return _Class(tests=bound, properties=frozenset(properties))
+            yield from _scopes(item, f"{prefix}{item.name}.")
 
 
-class _Names:
-    """What a decorator of the file surely is. Nothing is sure of a name bound twice or in a
-    block, or in a file that names a way to write a namespace at run time: then the function it
-    decorates counts as a test."""
+class _File:
+    """What the names of one file may reach, and the few decorators surely known to make no test:
+    those of ``_NO_TEST`` and a property's, each in its usual spelling. Any doubt makes a test."""
 
-    def __init__(self, tree: ast.Module) -> None:
-        nodes = list(ast.walk(tree))
-        rebound = _rebound(tree)
-        self._sure = rebound is not None and not any(map(_writes_names, nodes))
-        origins: dict[str, set[str]] = {}
+    def __init__(self, tree: ast.Module, local: Container[str] = frozenset()) -> None:
+        self._top, self._local, nodes = tree.body, local, list(ast.walk(tree))
+        self._classes: dict[str, list[ast.ClassDef]] = {}
+        self._reads: dict[str, set[str]] = {}
         for node in nodes:
-            if isinstance(node, (ast.Import, ast.ImportFrom)):
-                for a in node.names:
-                    bound = (a.asname or a.name).split(".")[0]
-                    origins.setdefault(bound, set()).add(_origin(node, a))
-        top = imported_only(tree)
-        self._imports = {n: min(o) for n, o in origins.items() if n in top and len(o) == 1}
-        self._stored = {n.attr for n in nodes if isinstance(n, ast.Attribute) and _written(n)}
-        self._stored |= {n.id for n in nodes if isinstance(n, ast.Name) and _written(n)}
-        self._stored |= origins.keys() - self._imports.keys()
-        blocks = [n for n in tree.body if isinstance(n, _BLOCKS)]
-        blocks += [
-            n
-            for c in nodes
-            if isinstance(c, ast.ClassDef)
-            for n in c.body
-            if isinstance(n, _BLOCKS)
-        ]
-        inner = (n for block in blocks for n in ast.walk(block))
-        self._stored |= {n.name for n in inner if isinstance(n, (*_DEFS, ast.ClassDef))}
-        self._builtin = "property" not in (rebound or set()) | origins.keys() | self._stored
+            if isinstance(node, ast.ClassDef):
+                self._classes.setdefault(node.name, []).append(node)
+                self._reads.setdefault(node.name, set()).update(_names(node.bases))
+            elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and node.value:
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                for name in _names(targets):
+                    self._reads.setdefault(name, set()).update(_names([node.value]))
+        self._bound = _bound(nodes)
+        star = _rebound(tree) is None
+        self._property = not star and not self._bound["property"] and not _writes_names(nodes)
+        self._imports = self._property and not _sets_names(nodes)
 
-    def discards(self, item: ast.stmt) -> bool:
-        """``@pytest.fixture`` or ``@typing.overload`` outermost: what it makes is no test."""
-        first = _outermost(item)
+    def dumps(self, name: str, item: _Def) -> set[tuple[str, str]]:
+        found = {(name, ast.dump(item))}
+        if isinstance(item, ast.ClassDef):
+            for base in self._reached(item):
+                for test in base.body:
+                    if isinstance(test, _Def) and test.name.startswith("test"):
+                        found.add((name, "may inherit " + ast.dump(test)))
+        return found
+
+    def is_test(self, item: _Def, owner: ast.ClassDef | None, before: list[_Def]) -> bool:
+        if isinstance(item, ast.ClassDef):
+            names = _names(item.bases) | self._reached_names(item)
+            return item.name.startswith("Test") or any(n.endswith("TestCase") for n in names)
+        if not item.name.startswith("test"):
+            return False
+        if owner is not None:
+            if not self._plain(owner):
+                return True
+            if self._property and self._is_property(item, owner, before):
+                return False
+        return not (self._imports and self._discards(item))
+
+    def _reached_names(self, item: ast.ClassDef) -> set[str]:
+        seen: set[str] = set()
+        names = _names(item.bases)
+        while names:
+            seen |= names
+            names = {n for name in names for n in self._reads.get(name, ())} - seen
+        return seen
+
+    def _reached(self, item: ast.ClassDef) -> list[ast.ClassDef]:
+        """Every class of the file ``item`` may inherit from, by name, in no order."""
+        return [c for n in self._reached_names(item) for c in self._classes.get(n, ())]
+
+    def _plain(self, item: ast.ClassDef) -> bool:
+        """No metaclass or class decorator: every base is ``object`` or an earlier class of the
+        file, bound once, that is plain too."""
+        if item.decorator_list or item.keywords or getattr(item, "type_params", None):
+            return False
+        for base in item.bases:
+            if not isinstance(base, ast.Name):
+                return False
+            if base.id == "object" and not self._bound["object"]:
+                continue
+            known = self._classes.get(base.id, [])
+            if self._bound[base.id] != 1 or not known or known[0].lineno >= item.lineno:
+                return False
+            if not self._plain(known[0]):
+                return False
+        return True
+
+    def _is_property(self, item: _Def, owner: ast.ClassDef, before: list[_Def]) -> bool:
+        """``@property`` outermost, or ``@name.setter`` and the like right after one of its own
+        name in the same class body, where nothing else binds that name."""
+        direct = Counter(d.name for d in owner.body if isinstance(d, _Def))
+        if _bound(ast.walk(owner))[item.name] != direct[item.name]:
+            return False
+        held = False
+        for d in (d for d in (*before, item) if d.name == item.name):
+            first = d.decorator_list[0] if d.decorator_list else None
+            held = (isinstance(first, ast.Name) and first.id == "property") or (
+                held
+                and isinstance(first, ast.Attribute)
+                and first.attr in _ACCESSORS
+                and isinstance(first.value, ast.Name)
+                and first.value.id == item.name
+            )
+        return held
+
+    def _discards(self, item: _Def) -> bool:
+        """``@pytest.fixture``, ``@fixture``, ``@typing.overload`` or ``@overload`` outermost,
+        called or not, its first name bound once, by a top-level import under its own name."""
+        first = item.decorator_list[0] if item.decorator_list else None
         first = first.func if isinstance(first, ast.Call) else first
-        root, _, rest = _dotted(first).partition(".")
-        origin = ".".join(filter(None, (self._imports.get(root), rest)))
-        return self._sure and origin in _NO_TEST and not self._stored & {root, *rest.split(".")}
-
-    def makes_property(self, item: ast.stmt, here: set[str], classes: dict[str, _Class]) -> bool:
-        """``@property`` outermost, or an accessor of a property of this scope or of an earlier
-        class: pytest calls no property."""
-        *of, last = _dotted(_outermost(item)).split(".")
-        if not self._sure or not self._builtin or self._stored & {*of, last}:
+        root = first.value if isinstance(first, ast.Attribute) else first
+        if not isinstance(root, ast.Name) or self._bound[root.id] != 1:
             return False
-        if not of:
-            return last == "property"
-        if last not in _ACCESSORS or len(of) > 2:
-            return False
-        if len(of) == 1:
-            return of[0] in here
-        return of[1] in classes.get(of[0], _Class()).properties
+        word = first.attr if isinstance(first, ast.Attribute) else root.id
+        for stmt in self._top:
+            if isinstance(first, ast.Attribute) and isinstance(stmt, ast.Import):
+                modules = {a.name for a in stmt.names if a.name == root.id and not a.asname}
+            elif isinstance(first, ast.Name) and isinstance(stmt, ast.ImportFrom):
+                named = any(a.name == word and not a.asname for a in stmt.names)
+                modules = {stmt.module or ""} if named and not stmt.level else set()
+            else:
+                continue
+            if any(m in _NO_TEST.get(word, ()) and m not in self._local for m in modules):
+                return True
+        return False
 
 
-def _writes_names(node: ast.AST) -> bool:
-    name = getattr(node, "id", getattr(node, "attr", getattr(node, "name", None)))
-    name = node.value if isinstance(node, ast.Constant) else name
-    return isinstance(name, str) and name.split(".")[0] in _NAMESPACE
+def _names(nodes: Iterable[ast.expr]) -> set[str]:
+    """Every name and attribute the expressions spell."""
+    found = [n for node in nodes for n in ast.walk(node)]
+    return {n.id for n in found if isinstance(n, ast.Name)} | {
+        n.attr for n in found if isinstance(n, ast.Attribute)
+    }
 
 
-def _written(node: ast.Attribute | ast.Name) -> bool:
-    return isinstance(node.ctx, (ast.Store, ast.Del))
+def _bound(nodes: Iterable[ast.AST]) -> Counter[str]:
+    """How often each name is bound among ``nodes``, in any scope and by any statement."""
+    times: Counter[str] = Counter()
+    for node in nodes:
+        if isinstance(node, _Def):
+            times[node.name] += 1
+        elif isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
+            times[node.id] += 1
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            times.update(node.names)
+        elif isinstance(node, (ast.MatchAs, ast.MatchStar, ast.ExceptHandler)) and node.name:
+            times[node.name] += 1
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            times[node.rest] += 1
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            times.update((a.asname or a.name).split(".")[0] for a in node.names)
+    return times
 
 
-def _origin(node: ast.Import | ast.ImportFrom, alias: ast.alias) -> str:
-    if isinstance(node, ast.ImportFrom):
-        return "." * node.level + f"{node.module or ''}.{alias.name}"
-    return alias.name if alias.asname else alias.name.split(".")[0]
+def _writes_names(nodes: list[ast.AST]) -> bool:
+    """Something may give one of ``_WORDS`` another value at run time: a way to write a namespace,
+    a write to an attribute of that name, or its name in a string or as an argument's."""
+    for node in nodes:
+        name = _named(node)
+        if isinstance(node, ast.Constant):
+            if name.split(".")[-1] in _WORDS:
+                return True
+        elif isinstance(node, ast.keyword) and node.arg in _WORDS:
+            return True
+        elif isinstance(node, ast.Attribute) and not isinstance(node.ctx, ast.Load):
+            if node.attr in _WORDS:
+                return True
+        if name.split(".")[0] in _NAMESPACE - {"setattr"}:
+            return True
+    return False
 
 
-def _outermost(item: ast.stmt) -> ast.expr | None:
-    return next(iter(getattr(item, "decorator_list", ())), None)
+def _sets_names(nodes: list[ast.AST]) -> bool:
+    """Something may set an attribute of a module by a name it does not spell out: any mention of
+    ``setattr`` but a call like ``setattr(x, "name", v)`` or ``patch.setattr("a.name", v)``."""
+    spelled: set[int] = set()
+    for node in nodes:
+        if isinstance(node, ast.Call) and len(node.args) in (2, 3) and not node.keywords:
+            name = node.args[-2]
+            if isinstance(name, ast.Constant) and isinstance(name.value, str):
+                spelled.add(id(node.func))
+    return any(
+        _named(node) in ("setattr", "__setattr__") and id(node) not in spelled for node in nodes
+    )
 
 
-def _dotted(node: ast.expr | None) -> str:
-    parts: list[str] = []
-    while isinstance(node, ast.Attribute):
-        parts.append(node.attr)
-        node = node.value
-    return ".".join([node.id, *reversed(parts)]) if isinstance(node, ast.Name) else ""
+def _named(node: ast.AST) -> str:
+    """The name a node reads, writes or spells in a string; empty for none."""
+    for field in ("id", "attr", "name", "value"):
+        if isinstance(name := getattr(node, field, None), str):
+            return name
+    return ""

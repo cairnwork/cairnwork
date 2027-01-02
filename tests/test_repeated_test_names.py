@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import sys
 
 import pytest
 from test_hidden_deferred_tests import REGRESSION, _new_tests
@@ -144,14 +145,20 @@ OVERLOAD = (
 FIXTURE = "@{0}\ndef test_a():\n    {{}}\n@{0}\ndef test_a():\n    pass\n"
 NO_TEST_LOST = {
     "property-chain": "class Box:\n" + PROPERTY + SETTER.format("test_a") + SETTER.format("test_a"),
-    "property-of-a-class": "class P:\n" + PROPERTY + "class Q:\n" + SETTER.format("P.test_a") * 2,
     "overload": "from typing import overload\n" + OVERLOAD.format("overload"),
-    "overload-dotted": "import typing as t\n" + OVERLOAD.format("t.overload"),
+    "overload-dotted": "import typing\n" + OVERLOAD.format("typing.overload"),
+    "fixture-imported": "from pytest import fixture\n" + FIXTURE.format("fixture()"),
+    "property-in-a-plain-subclass": "class P(object):\n    x = 1\nclass Q(P):\n"
+    + PROPERTY
+    + SETTER.format("test_a") * 2,
+    "property-beside-a-setattr": "def put(o, n, v):\n    setattr(o, n, v)\n    o.test_a = v\n"
+    "class Box:\n" + PROPERTY + SETTER.format("test_a") * 2,
+    "fixture-beside-a-spelled-setattr": "import pytest\ndef put(mp, o):\n"
+    "    mp.setattr(o, 'x', 1)\n    mp.setattr('os.sep', '/')\n" + FIXTURE.format("pytest.fixture"),
     "overload-extensions": "import typing_extensions\n"
     + OVERLOAD.format("typing_extensions.overload"),
     "fixture": "import pytest\n" + FIXTURE.format("pytest.fixture"),
     "fixture-called": "import pytest\n" + FIXTURE.format("pytest.fixture(name='a')"),
-    "fixture-imported": "from pytest import fixture as made\n" + FIXTURE.format("made"),
 }
 
 
@@ -162,7 +169,59 @@ def test_what_pytest_never_collects_is_no_lost_test(shape):
 
 
 METHOD_A = "    def test_a(self):\n        assert 2\n"
+META = "class M(type):\n    pass\n"
+REPEAT = METHOD_A * 2
 UNSURE = {
+    "module-from-elsewhere": "import pytest as other\nfrom helpers import pytest\n"
+    + FIXTURE.format("pytest.fixture"),
+    "word-from-elsewhere": "from pytest import fixture as other\nfrom helpers import fixture\n"
+    + FIXTURE.format("fixture"),
+    "accessor-of-another-name": "class TestA:\n" + PROPERTY + SETTER.format("other") * 2,
+    "match-as-between": "class TestA:\n"
+    + PROPERTY
+    + "    match reg:\n        case test_a:\n            pass\n"
+    + SETTER.format("test_a") * 2,
+    "match-star-between": "class TestA:\n"
+    + PROPERTY
+    + "    match reg:\n        case [*test_a]:\n            pass\n"
+    + SETTER.format("test_a") * 2,
+    "renamed-fixture": "from pytest import fixture as made\n" + FIXTURE.format("made"),
+    "renamed-module": "import typing as t\n" + OVERLOAD.format("t.overload"),
+    "relative-import": "from .pytest import fixture\n" + FIXTURE.format("fixture"),
+    "import-in-a-block": "if 1:\n    import pytest\n" + FIXTURE.format("pytest.fixture"),
+    "another-word-of-pytest": "import pytest\n" + FIXTURE.format("pytest.overload"),
+    "under-another-root": "import pytest\n" + FIXTURE.format("reg.pytest.fixture"),
+    "fixture-beside-an-unspelled-setattr": "import pytest\nsetattr(pytest, name, keep)\n"
+    + FIXTURE.format("pytest.fixture"),
+    "fixture-beside-setattr-by-another-name": "import pytest\nput = setattr\n"
+    + FIXTURE.format("pytest.fixture"),
+    "fixture-named-in-a-string": "import pytest\nsetattr(pytest, 'fixture', keep)\n"
+    + FIXTURE.format("pytest.fixture"),
+    "fixture-named-in-an-argument": "import pytest\nswap(pytest, fixture=keep)\n"
+    + FIXTURE.format("pytest.fixture"),
+    "metaclass": META + "class TestA(metaclass=M):\n" + PROPERTY * 2,
+    "metaclass-of-a-base": META
+    + "class B(metaclass=M):\n    pass\nclass TestA(B):\n"
+    + PROPERTY * 2,
+    "fixture-under-a-metaclass": "import pytest\n"
+    + META
+    + "class TestA(metaclass=M):\n    @pytest.fixture\n"
+    + "    @pytest.fixture\n".join([METHOD_A] * 2),
+    "base-not-read": "class TestA(Base[int]):\n" + PROPERTY * 2,
+    "base-imported": "from helpers import Base\nclass TestA(Base):\n" + PROPERTY * 2,
+    "base-bound-twice": "class B:\n    pass\ndef put():\n    global B\nclass TestA(B):\n"
+    + PROPERTY * 2,
+    "base-later": "class TestA(B):\n" + PROPERTY * 2 + "class B:\n    pass\n",
+    "own-object": "class object(metaclass=M):\n    pass\nclass TestA(object):\n" + PROPERTY * 2,
+    "class-under-a-decorator": "@swap\nclass TestA:\n" + PROPERTY * 2,
+    "accessor-of-another-class": "class P:\n"
+    + PROPERTY
+    + "class Q:\n"
+    + SETTER.format("P.test_a") * 2,
+    "match-between": "class TestA:\n"
+    + PROPERTY
+    + "    match reg:\n        case {{**test_a}}:\n            pass\n"
+    + SETTER.format("test_a") * 2,
     "accessor-of-a-function": KEEP
     + "class TestA:\n    @keep\n"
     + METHOD_A
@@ -229,7 +288,13 @@ UNSURE = {
 @pytest.mark.parametrize("shape", sorted(UNSURE))
 def test_a_decorator_that_is_not_surely_the_known_one_makes_a_test(shape):
     with pytest.raises(TestCommitRejected):
-        _refuse(UNSURE[shape].replace("{}", NEW))
+        _refuse(UNSURE[shape].replace("{}", NEW).replace("{{", "{").replace("}}", "}"))
+
+
+@pytest.mark.skipif(sys.version_info < (3, 12), reason="syntax of Python 3.12")
+def test_a_class_with_type_parameters_is_not_plain():
+    with pytest.raises(TestCommitRejected):
+        _refuse("class TestA[property]:\n" + PROPERTY.replace("{}", NEW) * 2)
 
 
 DEEP = {
@@ -249,30 +314,35 @@ BASE = "class Base:\n    def helper(self):\n        return {}\n    def test_i(se
 PAIR = "class TestC(Base):\n" + METHOD_A + "class TestC({}):\n" + METHOD_A
 
 
-def test_a_base_change_counts_only_for_a_test_the_last_class_lacks():
-    old = BASE.format(1, ONE)
-    _refuse(BASE.format(2, NEW) + PAIR.format("Base"), old + PAIR.format("Base"))
-    _refuse(BASE.format(2, ONE) + PAIR.format("object"), old + PAIR.format("object"))
-    for last in ("object", "Base"):
-        over = PAIR.format(last) + "    def test_i(self):\n        pass\n"
-        with pytest.raises(TestCommitRejected, match="scope: TestC;"):
-            _refuse(BASE.format(1, NEW) + over, old + over)
-    alias = "Alias = Base\n" + PAIR.format("object").replace("(Base)", "(Alias)")
+@pytest.mark.parametrize("last", ["Base", "object"])
+@pytest.mark.parametrize("first", ["Base", "Base[int]", "mixed.Base", "Alias", "Middle"])
+def test_a_base_test_that_changes_counts_for_a_replaced_class(first, last):
+    """Which class runs it is not worked out: the change is refused, run elsewhere or not."""
+    between = "Alias = Base\nclass Middle(Alias):\n    pass\n"
+    pair = between + PAIR.replace("(Base)", f"({first})").format(last)
+    old = BASE.format(1, ONE) + pair
+    _refuse(BASE.format(2, ONE) + pair, old)  # a helper of the base
     with pytest.raises(TestCommitRejected, match="scope: TestC;"):
-        _refuse(BASE.format(1, NEW) + alias, old + alias)
+        _refuse(BASE.format(1, NEW) + pair, old)
 
 
-def test_an_inherited_test_that_never_ran_there_is_not_lost():
-    own = "class TestC(Base):\n    def test_i(self):\n        pass\nclass TestC:\n    x = 1\n"
-    _refuse(BASE.format(1, NEW) + own, BASE.format(1, ONE) + own)
-    fixture = "import pytest\n" + BASE.replace(
-        "    def test_i", "    @pytest.fixture\n    def test_i"
-    )
-    pair = PAIR.format("object")
-    _refuse(fixture.format(1, NEW) + pair, fixture.format(1, ONE) + pair)
-    two = "class First:\n    def test_i(self):\n        pass\n" + BASE
-    pair = PAIR.replace("(Base)", "(First, Base)").format("First")
-    _refuse(two.format(1, NEW) + pair, two.format(1, ONE) + pair)
+@pytest.mark.parametrize("module", ["pytest", "typing"])
+def test_a_module_the_tree_may_hold_is_not_trusted(module):
+    made = {"pytest": FIXTURE.replace("{{}}", "pass"), "typing": OVERLOAD}[module]
+    word = {"pytest": "fixture", "typing": "overload"}[module]
+    for head, name in (
+        (f"import {module}", f"{module}.{word}"),
+        (f"from {module} import {word}", word),
+    ):
+        tree = ast.parse(f"{head}\n{made.format(name)}")
+        assert not repeated(tree, {"other"})
+        assert [n for n, _ in repeated(tree, {module})][:1] == ["test_a"]
+
+
+@pytest.mark.parametrize("shape", ["property-chain", "fixture", "overload"])
+def test_an_untouched_repeat_stays_when_the_rest_raises_a_doubt(shape):
+    old = NO_TEST_LOST[shape].replace("{}", ONE)
+    _refuse(old + "def test_new():\n    globals()['x'] = setattr\n", old)
 
 
 def test_every_repeated_name_is_listed_once():

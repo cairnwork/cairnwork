@@ -203,7 +203,7 @@ def new_tests(repo: Path, base: str, test_commit: str, paths: tuple[str, ...]) -
                 " it adds. Define it with a top-level def test_* or in a top-level Test* class",
             )
         deferred_attached.refuse_attached(path, tree, old)  # #994
-        deferred_repeated.refuse_repeated(path, tree, old)
+        deferred_repeated.refuse_repeated(path, tree, old, local)
         for node_id, body in after.items():
             if before.get(node_id) != body:
                 if "::" in node_id and node_id.split("::", 1)[0] in uncollected:
