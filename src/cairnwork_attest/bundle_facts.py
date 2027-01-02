@@ -9,21 +9,12 @@ import binascii
 import hashlib
 import json
 import re
-from pathlib import Path
 from typing import Any
 
-from cairnwork_attest.bundle import BundleError, read_bundle
+from cairnwork_attest.bundle import BundleError
 from cairnwork_attest.statement import TEST_SOURCES
 
 _OID = re.compile(r"^[0-9a-f]{40}$")
-
-
-def bundle_facts(path: Path) -> dict[str, Any]:
-    try:
-        envelope = read_bundle(path)
-    except (BundleError, OSError):
-        return null_facts()
-    return facts_from_envelope(envelope)
 
 
 def null_facts() -> dict[str, Any]:
