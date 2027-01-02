@@ -99,13 +99,13 @@ def test_functions(tree: ast.Module) -> tuple[dict[str, str], frozenset[str]]:
                     for n, b in tests.items()
                 }
                 functions.update({f"{node.name}::{n}": body for n, body in tests.items()})
-                if blocked:
+                if blocked > 1:
                     uncollected.add(node.name)
             _nested_members(node, node.name, functions, reach, classes, external)
     return functions, frozenset(uncollected)
 
 
-_Class = tuple[dict[str, str], bool, bool, str]
+_Class = tuple[dict[str, str], int, bool, str]
 
 
 def _members(
@@ -115,8 +115,8 @@ def _members(
     aliases: dict[str, str] | None = None,
     external: frozenset[str] = frozenset(),
 ) -> _Class:
-    """A class's methods, its own first, then every base's that it does not define; and whether
-    it has an ``__init__`` or ``__new__`` (its own or a base's); and whether it is a TestCase
+    """A class's methods, its own first, then every base's that it does not define; its flag for
+    ``__init__``/``__new__``: 0 none, 1 guessed from an imported base, 2 known; if it is a TestCase
     subclass (a base named ``*TestCase``, or an earlier class that is one); and its marks: the
     class less its ``test*`` methods, with what it reads in turn, so each base class defined
     earlier in the file too (pytest applies their marks along the MRO, #925, #968, #979)."""
@@ -125,7 +125,7 @@ def _members(
         for item in node.body
         if isinstance(item, _DEFS)
     }
-    blocked, case, own = bool(_NOT_COLLECTED & methods.keys()), False, set(methods)
+    blocked, case, own = 2 * bool(_NOT_COLLECTED & methods.keys()), False, set(methods)
     marks = reach([_shell(node)])  # decorators, bases, keywords, every statement but its tests
     for base in node.bases:
         last = _base_name(base)
@@ -134,17 +134,17 @@ def _members(
         target = (aliases or {}).get(target, target)
         if target in classes:
             inherited, base_blocked, base_case, _ = classes[target]  # its marks: reach follows it
-            blocked, case = blocked or base_blocked, case or base_case
+            blocked, case = max(blocked, base_blocked), case or base_case
             for name, body in inherited.items():  # every base's: the MRO may pick a later one's
                 if name not in own:  # (#1009); a change to any of them reads as a change
                     methods[name] = _digest(methods.get(name, "") + body)  # bounded per level
         elif target == "object" and reach.plain_object:
             continue  # the builtin: no tests and no flags from any earlier class (#2215)
         elif target and not target.endswith("TestCase"):
-            # An unresolved or ambiguous base may name any earlier same-file class. An imported-only
-            # base is not one of them, so it pulls in no methods; its flags stay unknown (#1833).
+            # An unresolved base may be any earlier class. An imported one adds no method (#1833)
+            # and only a guessed flag: it keeps the ids as they were but refuses nothing (#2330).
             for inherited, base_blocked, base_case, _ in classes.values():
-                blocked = blocked or base_blocked
+                blocked = max(blocked, min(base_blocked, 1) if target in external else base_blocked)
                 case = case or base_case
                 for name, body in inherited.items():
                     if name not in own and target not in external:

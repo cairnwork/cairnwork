@@ -83,11 +83,11 @@ def test_each_way_to_write_a_namespace_is_enough_by_itself(name: str, use: str) 
 @pytest.mark.parametrize(
     "prefix", ["from helpers import object\n", "from helpers import Base as object\n"]
 )
-def test_an_imported_object_keeps_the_earlier_class_flags(prefix: str) -> None:
-    # as any imported base (#1833): no methods, but the flags stay unknown
+def test_an_imported_object_takes_no_init_flag_from_an_earlier_class(prefix: str) -> None:
+    # as any imported base: no methods (#1833) and, since #2330, no ``__init__`` flag
     source = prefix + "class TestA:\n    def __init__(self):\n        pass\n"
     source += _B.format(base="object")
-    assert derive(ast.parse(source))[1] == frozenset({"TestA", "TestB"})
+    assert derive(ast.parse(source))[1] == frozenset({"TestA"})
 
 
 def test_object_bound_to_an_earlier_class_is_still_inherited() -> None:
