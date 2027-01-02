@@ -20,7 +20,9 @@ _TOKENS: list[str] = []
 
 
 def _pids(token: str) -> list[int]:
-    out = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout
+    out = subprocess.run(
+        ["ps", "-axo", "pid=,command="], capture_output=True, text=True, errors="replace"
+    ).stdout
     return [
         int(row.split()[0])
         for row in out.splitlines()

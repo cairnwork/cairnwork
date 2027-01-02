@@ -20,6 +20,7 @@ from publish_helpers import (
     make_publish_env,
 )
 
+from cairnwork.gitversion import require_no_lazy_fetch
 from cairnwork_attest import publish as publish_module
 from cairnwork_attest.cli import main
 from cairnwork_attest.dsse import _sign_bytes
@@ -29,6 +30,7 @@ pytestmark = pytest.mark.usefixtures("production_git_env")  # publish._git inher
 
 
 def test_publish_git_timeout_is_a_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    require_no_lazy_fetch()  # cached: let the real git answer before the fake does (#1788)
     repo = tmp_path / "repo"
     repo.mkdir()
 

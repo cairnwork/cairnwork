@@ -117,6 +117,7 @@ def test_second_run_is_noop_and_reuses_bytes(
     rc, _, obj = _run(capsys, env.argv())
     assert rc == 0
     assert _codes(obj) == [("statement", "OK"), ("publish", "NOOP"), ("check_run", "CREATED")]
+    assert len(http.calls) == 2  # really sent again: the first run may have died before its own
     assert env.bundle.read_bytes() == first
 
 

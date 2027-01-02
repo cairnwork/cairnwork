@@ -6,6 +6,7 @@ Counterexample search only (NO_CEX_FOUND / COUNTEREXAMPLE)."""
 from __future__ import annotations
 
 import os
+import secrets
 import signal
 import subprocess
 import sys
@@ -103,7 +104,7 @@ def test_fs_006_confined_log_creation_refuses_existing_paths(kind):
             confined.execute(
                 [sys.executable, "-S", "-c", f"open({str(marker)!r},'w')"],
                 _cwd(root),
-                {confined.RUN_TOKEN_VAR: "tok"},
+                {confined.RUN_TOKEN_VAR: secrets.token_hex(16)},
                 10,
                 log,
                 scope_roots=(str(root),),
@@ -120,7 +121,7 @@ def test_fs_006b_confined_log_is_private_and_exclusive(popen_spy):
         code, timed_out, survivors = confined.execute(
             [sys.executable, "-S", "-c", "print('hi')"],
             _cwd(root),
-            {confined.RUN_TOKEN_VAR: "tok-6b"},
+            {confined.RUN_TOKEN_VAR: secrets.token_hex(16)},
             10,
             log,
             scope_roots=(str(root),),
@@ -134,7 +135,7 @@ def test_fs_007_group_is_killed_on_every_way_out(popen_spy, mode):
     """FS-007: after confined.execute ends (interrupt, timeout) the group is dead; if the group
     kill is refused, survivors is non-zero; confined.py:75-86."""
     with pytest.MonkeyPatch.context() as mp, tmpdir() as root:
-        env = {confined.RUN_TOKEN_VAR: f"tok-7-{mode}"}
+        env = {confined.RUN_TOKEN_VAR: secrets.token_hex(16)}
         nap = (
             2 if mode == "refused_kill" else 60
         )  # a refused kill leaves them alive: keep that short

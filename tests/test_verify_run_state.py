@@ -176,7 +176,9 @@ def test_a_killed_run_is_cleaned_up(project, state):
     )  # fmt: skip
 
     def hanging():
-        ps = subprocess.run(["ps", "-axo", "command"], capture_output=True, text=True).stdout
+        ps = subprocess.run(
+            ["ps", "-axo", "command"], capture_output=True, text=True, errors="replace"
+        ).stdout  # another program's arguments need not be UTF-8
         # the CLI's own argv also names the test file: only count the verifier itself
         return any(
             name in line and "pytest" in line and "verify_cli" not in line
@@ -202,19 +204,21 @@ def test_a_killed_run_is_cleaned_up(project, state):
 
 def test_cleanup_stops_a_dead_run_s_orphan_process(state):
     import os
+    import secrets
     import time
 
     from cairnwork.confined import ATTEMPT_ENV
 
+    attempt = "a" + secrets.token_hex(8)  # its own: cleanup looks at every process of the user
     (state / "verify-runs").mkdir()
-    (state / "verify-runs" / "adead000000000003").write_text(proc_start.boot_mark())
+    (state / "verify-runs" / attempt).write_text(proc_start.boot_mark())
     orphan = subprocess.Popen(
         [sys.executable, "-c", "import time; time.sleep(60)"],
-        env={**os.environ, ATTEMPT_ENV: "adead000000000003"},
+        env={**os.environ, ATTEMPT_ENV: attempt},
     )
     try:
         time.sleep(0.5)
-        assert cli(state, "cleanup")[1] == {"cleaned": ["adead000000000003"]}
+        assert cli(state, "cleanup")[1] == {"cleaned": [attempt]}
         time.sleep(1)
         assert orphan.poll() is not None
     finally:
