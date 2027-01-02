@@ -66,12 +66,15 @@ def test_a_timed_out_kill_is_tried_again(monkeypatch):
         return SimpleNamespace(returncode=1, stdout="", stderr="")  # ps: nothing left
 
     monkeypatch.setattr(va.subprocess, "run", fake)
-    assert account.kill_all() == 0 and len(kills) == 2
+    assert account.kill_all() == 0
+    assert len(kills) == 2 + sys.platform.startswith("linux")  # there both forms have to run
 
 
 def _fake_account(ps_before, ps_after):
     """ps answers (stdout or an exception) in order; every kill succeeds."""
     answers = [ps_before, *ps_after]
+    if sys.platform.startswith("linux"):  # listed once more there: after the other form of the kill
+        answers.append(answers[-1])
     seen = {"killed": False, "ps_before_kill": 0}
 
     def fake(argv, **kwargs):

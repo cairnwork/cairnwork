@@ -275,11 +275,12 @@ class VerifierAccount:
         """How many processes are left after the kills (-1: unknown).
 
         Repeated a few times: a process that forks while the signal is delivered can leave a
-        child behind. Everything shares ``deadline``; when it passes the answer is unknown.
+        child behind. Everything shares ``deadline``; when it passes the answer is unknown. A
+        count of zero stands only once every form of the kill has run (``every_form_ran``).
         """
         if not verifier_escape.kill_target_ok(self.user):
             return -1  # fail closed: ``kill -9 -1`` as the owner or root ends the desktop (#1849)
-        left = -1
+        left, ran = -1, set[int]()
         plain = [SUDO, "-n", "-u", self.user, "--", "/bin/kill", "-9", "-1"]
         for attempt in range(attempts):
             budget = _remaining(deadline)
@@ -295,9 +296,9 @@ class VerifierAccount:
             except subprocess.TimeoutExpired:
                 continue  # a loaded host: ask again
             left = self._escaped_count(deadline)
-            if left == 0:
-                break
-        return left
+            if verifier_escape.every_form_ran(ran, attempt) and left == 0:
+                return 0
+        return left or -1
 
     def require_idle(self) -> None:
         """Before a locked section: end anything a dead or failed run left behind."""

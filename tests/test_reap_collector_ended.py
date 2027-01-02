@@ -1,5 +1,7 @@
 """A collector that ends while reap() looks takes no other process off the count with it."""
 
+import time
+
 import pytest
 from test_reap_group_1849 import MAIN, OUT, _acct
 
@@ -36,3 +38,9 @@ def test_a_collector_that_ends_and_leaves_nothing_is_clean(monkeypatch):
 
     _, acct = _acct(monkeypatch, [(MAIN, MAIN, None), (101, MAIN, None)], hook=end)
     assert acct.reap(1, group=MAIN) == 0
+
+
+@pytest.mark.parametrize("main", [0, 1])
+def test_only_what_the_caller_names_comes_off_the_count(monkeypatch, main):
+    _, acct = _acct(monkeypatch, [(MAIN, MAIN, None)])  # the collector is still listed
+    assert vg.count_escaped(acct, MAIN, main, time.monotonic() + 30) == (1, main)
