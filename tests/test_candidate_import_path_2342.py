@@ -1,11 +1,21 @@
-"""Issue #2342: ``import_path`` (pytest's function) matches as a whole name, not as a substring.
+"""Issue #2342: the config key ``import_paths`` is not pytest's ``import_path``.
 
-Same harness as the #1779 cases: the base carries ``import inspect``, so only the statement check
-decides.
+Only ``import_paths`` at a word end stops matching; every other name holding ``import_path`` stays
+refused. The first cases use the #1779 harness: the base carries ``import inspect``, so only the
+statement check decides. The last ones bind an alias in the base, which the candidate only uses.
 """
 
 import pytest
-from test_candidate_machinery_words_1779 import _verdict
+from conftest import git
+from test_candidate_machinery_words_1779 import HEAD, NAME, TAIL, _verdict
+
+from cairnwork.candidate_sys_path import refuse_new_sys_path_mutation
+from cairnwork.workspace import CandidateRejected
+
+HELPER = "pkg/helper.py"
+IMP = "from _pytest.pathlib import import_path"
+AS_PRIVATE = {HELPER: f"{IMP} as _import_path\n"}
+AS_PUBLIC = {HELPER: f"{IMP} as my_import_path\n"}
 
 MUST_BLOCK = [
     "m = import_path(p)\n",
@@ -45,3 +55,55 @@ def test_import_path_by_name_stays_refused(tmp_path, added):
 @pytest.mark.parametrize("added", MUST_PASS)
 def test_longer_name_holding_import_path_is_not_refused(tmp_path, added):
     assert _verdict(tmp_path, "", added) is None
+
+
+# (base files, base lines of the judged file, added lines): main refused each one.
+BASE_BOUND = {
+    "helper-alias": (AS_PRIVATE, "", "from pkg.helper import _import_path\nm = _import_path(x)\n"),
+    "same-file-alias": ({}, f"{IMP} as _import_path\n", "m = _import_path(x)\n"),
+    "assigned-alias": ({}, f"{IMP}\nmy_import_path = import_path\n", "m = my_import_path(x)\n"),
+    "helper-star": (AS_PUBLIC, "", "from pkg.helper import *\nmy_import_path(x)\n"),
+    "package-star": (
+        {"pkg/sub/__init__.py": f"{IMP} as my_import_path\n__all__ = ['my_import_path']\n"},
+        "",
+        "from pkg.sub import *\nmy_import_path(x)\n",
+    ),
+    "star-in-base": (AS_PUBLIC, "from pkg.helper import *\n", "my_import_path(x)\n"),
+    "alias-as-value": ({}, f"{IMP} as _import_path\n", "f = _import_path\n"),
+    "module-attribute": (AS_PRIVATE, "from pkg import helper\n", "f = helper._import_path\n"),
+    "getattr-string": (
+        AS_PUBLIC,
+        "from pkg import helper\n",
+        "f = getattr(helper, 'my_import_path')\n",
+    ),
+    "locate-string": (
+        AS_PRIVATE,
+        "import pydoc\n",
+        "f = pydoc.locate('pkg.helper._import_path')\n",
+    ),
+    "getmodule": (
+        {HELPER: f"{IMP} as _import_path\ndef obj():\n    pass\n"},
+        "from pkg.helper import obj\n",
+        "f = inspect.getmodule(obj)._import_path\n",
+    ),
+}
+
+
+@pytest.mark.parametrize(("files", "base_extra", "added"), BASE_BOUND.values(), ids=BASE_BOUND)
+def test_use_of_a_longer_name_bound_in_the_base_stays_refused(tmp_path, files, base_extra, added):
+    git(tmp_path, "init", "-q")
+    git(tmp_path, "config", "user.email", "a@b")
+    git(tmp_path, "config", "user.name", "a")
+    main = HEAD + base_extra + TAIL
+    for name, text in {"pkg/__init__.py": "", NAME: main, **files}.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-qm", "base")
+    base = git(tmp_path, "rev-parse", "HEAD")
+    (tmp_path / NAME).write_text(main + added)
+    git(tmp_path, "commit", "-qam", "candidate")
+    cand = git(tmp_path, "rev-parse", "HEAD")
+    with pytest.raises(CandidateRejected) as err:
+        refuse_new_sys_path_mutation(tmp_path, base, cand, [NAME])
+    assert err.value.code == "CANDIDATE_SYS_PATH_MUTATION"
