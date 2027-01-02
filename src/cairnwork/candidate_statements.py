@@ -21,7 +21,7 @@ import name) is split into snake_case and camelCase words and hits when any word
 attribute with such a word hits whatever its receiver is, except the fixed pairs in ``SAFE_ATTRS``
 (``re.compile``) when the file imports the module plainly, never rebinds that name, and the change
 adds no module of that name. A string hits when a component split on any non-identifier character
-is one of the words. Others match by substring, ignoring ``import_paths`` at a word end (#2342).
+is one of the words. Others match by substring, ignoring a trailing ``import_paths`` (#2342).
 """
 
 from __future__ import annotations
@@ -259,7 +259,7 @@ def _names(node: ast.AST) -> set[str]:
 
 
 def _has_word(text: str, words: tuple[bytes, ...]) -> bool:
-    raw = re.sub(rb"import_paths\b", b" ", text.encode("utf-8", "surrogatepass"))  # a config key
+    raw = re.sub(r"(?<![^\W_])import_paths\b", " ", text).encode("utf-8", "surrogatepass")
     return any(word in raw for word in words)
 
 
