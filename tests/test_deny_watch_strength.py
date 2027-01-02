@@ -86,7 +86,7 @@ def _eof(proc: subprocess.Popen) -> None:
 
 
 def _wait_ready(ready: Path) -> None:
-    end = time.monotonic() + 10
+    end = time.monotonic() + 60  # a loaded CI machine took over 10 s to start it (#406)
     while time.monotonic() < end:
         if ready.exists() and ready.read_text():
             return
