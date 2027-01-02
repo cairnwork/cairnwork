@@ -134,6 +134,147 @@ def test_a_nested_class_knows_an_outer_base():
     assert [name for name, _ in repeated(ast.parse(text))] == ["TestO.Flow"]
 
 
+PROPERTY = "    @property\n    def test_a(self):\n        {}\n"
+SETTER = "    @{}.setter\n    def test_a(self, value):\n        pass\n"
+KEEP = "def keep(fn):\n    fn.setter = lambda g: g\n    return fn\n"
+OVERLOAD = (
+    "@{0}\ndef test_a(x: int = 1) -> None: ...\n@{0}\ndef test_a(x: str = '') -> None: ...\n"
+    "def test_a(x=1):\n    pass\n"
+)
+FIXTURE = "@{0}\ndef test_a():\n    {{}}\n@{0}\ndef test_a():\n    pass\n"
+NO_TEST_LOST = {
+    "property-chain": "class Box:\n" + PROPERTY + SETTER.format("test_a") + SETTER.format("test_a"),
+    "property-of-a-class": "class P:\n" + PROPERTY + "class Q:\n" + SETTER.format("P.test_a") * 2,
+    "overload": "from typing import overload\n" + OVERLOAD.format("overload"),
+    "overload-dotted": "import typing as t\n" + OVERLOAD.format("t.overload"),
+    "overload-extensions": "import typing_extensions\n"
+    + OVERLOAD.format("typing_extensions.overload"),
+    "fixture": "import pytest\n" + FIXTURE.format("pytest.fixture"),
+    "fixture-called": "import pytest\n" + FIXTURE.format("pytest.fixture(name='a')"),
+    "fixture-imported": "from pytest import fixture as made\n" + FIXTURE.format("made"),
+}
+
+
+@pytest.mark.parametrize("shape", sorted(NO_TEST_LOST))
+def test_what_pytest_never_collects_is_no_lost_test(shape):
+    _refuse(NO_TEST_LOST[shape].replace("{}", NEW), NO_TEST_LOST[shape].replace("{}", ONE))
+    _refuse(NO_TEST_LOST[shape].replace("{}", NEW))
+
+
+METHOD_A = "    def test_a(self):\n        assert 2\n"
+UNSURE = {
+    "accessor-of-a-function": KEEP
+    + "class TestA:\n    @keep\n"
+    + METHOD_A
+    + SETTER.format("test_a"),
+    "accessor-of-another-object": "class TestA:\n" + METHOD_A + SETTER.format("reg.test_a"),
+    "test-before-a-property": "class TestA:\n" + METHOD_A + PROPERTY + SETTER.format("test_a"),
+    "own-property": "def property(fn):\n    return fn\nclass TestA:\n" + PROPERTY * 2,
+    "imported-property": "from helpers import property\nclass TestA:\n" + PROPERTY * 2,
+    "star": "from helpers import *\nclass TestA:\n" + PROPERTY * 2,
+    "namespace": "globals().update(x=1)\nclass TestA:\n" + PROPERTY * 2,
+    "property-under-another": "class TestA:\n" + PROPERTY.replace("@", "@keep\n    @") * 2,
+    "own-fixture": "def fixture(fn):\n    return fn\n" + FIXTURE.format("fixture"),
+    "fixture-not-imported": FIXTURE.format("pytest.fixture"),
+    "fixture-written": "import pytest\npytest.fixture = keep\n" + FIXTURE.format("pytest.fixture"),
+    "fixture-of-another": "from helpers import fixture\n" + FIXTURE.format("fixture"),
+    "fixture-two-origins": "from pytest import fixture\nfrom zoo import fixture\n"
+    + FIXTURE.format("fixture"),
+    "class-rebound": "class P:\n"
+    + PROPERTY
+    + "P = reg\nclass TestA:\n"
+    + SETTER.format("P.test_a") * 2,
+    "class-in-a-block": "class P:\n"
+    + PROPERTY
+    + "if 1:\n    class P:\n        test_a = reg\nclass TestA:\n"
+    + SETTER.format("P.test_a") * 2,
+    "class-decorated": "@swap\nclass P:\n"
+    + PROPERTY
+    + "class TestA:\n"
+    + SETTER.format("P.test_a") * 2,
+    "property-replaced": "class P:\n"
+    + PROPERTY
+    + METHOD_A
+    + "class TestA:\n"
+    + SETTER.format("P.test_a") * 2,
+    "fixture-imported-and-own": "from pytest import fixture\ndef fixture(fn):\n    return fn\n"
+    + FIXTURE.format("fixture"),
+    "class-imported": "class P:\n"
+    + PROPERTY
+    + "from helpers import P\nclass TestA:\n"
+    + SETTER.format("P.test_a") * 2,
+    "class-now-a-function": "class P:\n"
+    + PROPERTY
+    + "def P():\n    pass\nclass TestA:\n"
+    + SETTER.format("P.test_a") * 2,
+    "class-now-the-name": "class TestA:\n"
+    + PROPERTY
+    + "    class test_a:\n        pass\n"
+    + SETTER.format("test_a") * 2,
+    "name-in-a-block-between": "class TestA:\n"
+    + PROPERTY
+    + "    if 1:\n        @keep\n        def test_a(self):\n            pass\n"
+    + SETTER.format("test_a") * 2,
+    "accessor-of-nothing-known": "class TestA:\n" + SETTER.format("other") * 2,
+    "no-accessor": "class TestA:\n"
+    + PROPERTY
+    + SETTER.format("test_a").replace("setter", "fget") * 2,
+    "name-rebound-between": "class TestA:\n"
+    + PROPERTY
+    + "    test_a = reg\n"
+    + SETTER.format("test_a") * 2,
+}
+
+
+@pytest.mark.parametrize("shape", sorted(UNSURE))
+def test_a_decorator_that_is_not_surely_the_known_one_makes_a_test(shape):
+    with pytest.raises(TestCommitRejected):
+        _refuse(UNSURE[shape].replace("{}", NEW))
+
+
+DEEP = {
+    "elif": "def deep(q):\n    if q == 0: return 0\n"
+    + "".join(f"    elif q == {i}: return {i}\n" for i in range(1, 400)),
+    "sum": "def deep():\n    return " + " + ".join(["1"] * 1500) + "\n",
+}
+
+
+@pytest.mark.parametrize("shape", sorted(DEEP))
+def test_a_deep_helper_is_never_dumped(shape):
+    repeat = FUNC.format(ONE)
+    _refuse(DEEP[shape] + repeat + "def test_new():\n    assert 0\n", DEEP[shape] + repeat)
+
+
+BASE = "class Base:\n    def helper(self):\n        return {}\n    def test_i(self):\n        {}\n"
+PAIR = "class TestC(Base):\n" + METHOD_A + "class TestC({}):\n" + METHOD_A
+
+
+def test_a_base_change_counts_only_for_a_test_the_last_class_lacks():
+    old = BASE.format(1, ONE)
+    _refuse(BASE.format(2, NEW) + PAIR.format("Base"), old + PAIR.format("Base"))
+    _refuse(BASE.format(2, ONE) + PAIR.format("object"), old + PAIR.format("object"))
+    for last in ("object", "Base"):
+        over = PAIR.format(last) + "    def test_i(self):\n        pass\n"
+        with pytest.raises(TestCommitRejected, match="scope: TestC;"):
+            _refuse(BASE.format(1, NEW) + over, old + over)
+    alias = "Alias = Base\n" + PAIR.format("object").replace("(Base)", "(Alias)")
+    with pytest.raises(TestCommitRejected, match="scope: TestC;"):
+        _refuse(BASE.format(1, NEW) + alias, old + alias)
+
+
+def test_an_inherited_test_that_never_ran_there_is_not_lost():
+    own = "class TestC(Base):\n    def test_i(self):\n        pass\nclass TestC:\n    x = 1\n"
+    _refuse(BASE.format(1, NEW) + own, BASE.format(1, ONE) + own)
+    fixture = "import pytest\n" + BASE.replace(
+        "    def test_i", "    @pytest.fixture\n    def test_i"
+    )
+    pair = PAIR.format("object")
+    _refuse(fixture.format(1, NEW) + pair, fixture.format(1, ONE) + pair)
+    two = "class First:\n    def test_i(self):\n        pass\n" + BASE
+    pair = PAIR.replace("(Base)", "(First, Base)").format("First")
+    _refuse(two.format(1, NEW) + pair, two.format(1, ONE) + pair)
+
+
 def test_every_repeated_name_is_listed_once():
     text = "def test_a(): 1\ndef test_a(): 2\ndef test_a(): 3\ndef test_b(): 1\ndef test_b(): 2\n"
     with pytest.raises(TestCommitRejected, match="scope: test_a, test_b;"):
