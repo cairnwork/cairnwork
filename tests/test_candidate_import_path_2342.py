@@ -1,11 +1,11 @@
 """Issue #2342: the config key ``import_paths`` is not pytest's ``import_path``.
 
 Only ``import_paths`` ending a word, after no letter or digit, stops matching, and not inside a
-literal that is subscripted directly; every other name holding ``import_path`` stays refused. An
-escaped newline right before the key (``"\\nimport_paths"``) is still refused: a known false
-refusal, left on the safe side. The first cases use the #1779 harness: the base carries
-``import inspect``, so only the statement check decides. The last ones bind an alias in the base,
-which the candidate only uses.
+str, bytes or f-string literal that is subscripted directly (a slice can cut it down to another
+name); every other name holding ``import_path`` stays refused. An escaped newline right before
+the key (``"\\nimport_paths"``) is still refused: a known false refusal, left on the safe side.
+The first cases use the #1779 harness: the base carries ``import inspect``, so only the
+statement check decides. The last ones bind an alias in the base, which the candidate only uses.
 """
 
 import pytest
@@ -44,7 +44,20 @@ MUST_BLOCK = [
     "m = import_paths\u00e9(p)\n",
     "m = x1import_paths(p)\n",
     "m = \u00e9import_paths(p)\n",
-    "import pydoc\nf = pydoc.locate('_pytest.pathlib.import_paths'[:-1])\n",
+] + [
+    "import pydoc\n" + line + "\n"
+    for line in (
+        "f = pydoc.locate('_pytest.pathlib.import_paths'[:-1])",
+        "f = pydoc.locate(f'_pytest.pathlib.import_paths'[:-1])",
+        "f = pydoc.locate(b'_pytest.pathlib.import_paths'[:-1].decode())",
+        "f = pydoc.locate('_pytest.pathlib.import_paths x'[:-3])",
+        'f = pydoc.locate("_pytest.pathlib.import_paths\'"[:-2])',
+        "f = pydoc.locate('_pytest.pathlib.import_paths\"'[:-2])",
+        "f = pydoc.locate('_pytest.pathlib.import_paths-\"-'[:-4])",
+        "f = pydoc.locate(\"_pytest.pathlib.import_paths''\"[:-3])",
+        "f = pydoc.locate(f'_pytest.pathlib.import_paths{\"\"}'[:-1])",
+        "f = pydoc.locate(f\"_pytest.pathlib.import_paths{x['a']}\"[:-2])",
+    )
 ]
 
 MUST_PASS = [
@@ -58,6 +71,17 @@ MUST_PASS = [
     "from compat import normalize_import_paths\n",
     "v = normalize_import_paths(p)\n",
     "v = task['import_paths'][0]\n",
+    "run(import_paths='[]')\n",
+    "import_paths = '[]'\n",
+    "v = cfg.get(import_paths, '[]')\n",
+    "assert task.import_paths == '[src]'\n",
+    "v = normalize_import_paths('[a]')\n",
+    "print(task.import_paths, '[core]')\n",
+    "v = json.dumps(import_paths) + '[x]'\n",
+    "v = args.import_paths or '[]'\n",
+    "text = 'import_paths = \"[src]\"'\n",
+    "def g(import_paths, sep='['):\n    return None\n",
+    "'''import_paths: see '[core]' table.'''\n",
 ]
 
 
@@ -121,3 +145,47 @@ def test_use_of_a_longer_name_bound_in_the_base_stays_refused(tmp_path, files, b
     with pytest.raises(CandidateRejected) as err:
         refuse_new_sys_path_mutation(tmp_path, base, cand, [NAME])
     assert err.value.code == "CANDIDATE_SYS_PATH_MUTATION"
+
+
+GROWTH_LIMIT = 10  # linear is about 4, quadratic about 16
+
+
+def _growth(work, small: int, runs: int = 3) -> float:
+    """Best time of ``work(4 * small)`` over best time of ``work(small)``; a busy machine slows
+    both alike. One warm-up call first so imports and caches do not land on the short side."""
+    import time
+
+    work(small // 4)
+
+    def best(size: int) -> float:
+        times = []
+        for _ in range(runs):
+            started = time.perf_counter()
+            work(size)
+            times.append(time.perf_counter() - started)
+        return min(times)
+
+    return best(small * 4) / max(best(small), 1e-6)
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda n: "x = '" + "import_paths " * n + "'\n",  # one long line
+        lambda n: "x = [\n" + "import_paths,\n" * n + "]\n",  # short lines unparse into one
+    ],
+    ids=["one-line", "many-lines"],
+)
+def test_the_config_key_check_is_not_quadratic(make):
+    from cairnwork.candidate_statements import machinery_changed
+    from cairnwork.candidate_sys_path import (
+        _MACHINERY_WORDS,
+        _REACH_WORDS,
+        DYNAMIC_ACCESS_DENYLIST,
+    )
+
+    def work(n: int) -> None:
+        source = make(n).encode()
+        machinery_changed(None, source, _MACHINERY_WORDS, _REACH_WORDS, DYNAMIC_ACCESS_DENYLIST)
+
+    assert _growth(work, small=2000) < GROWTH_LIMIT
