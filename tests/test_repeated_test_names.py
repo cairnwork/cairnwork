@@ -110,12 +110,26 @@ def test_what_still_runs_is_not_refused(shape):
     _refuse(*PASSES[shape])
 
 
-def test_another_names_setter_still_replaces():
+@pytest.mark.parametrize("decorator", ["other.setter", "test_a.mark"])
+def test_another_decorator_still_replaces(decorator):
     text = (
         "class TestA:\n    def test_a(self):\n        assert 2\n"
-        "    @other.setter\n    def test_a(self, value):\n        pass\n"
+        f"    @{decorator}\n    def test_a(self, value):\n        pass\n"
     )
     assert [name for name, _ in repeated(ast.parse(text))] == ["TestA.test_a"]
+
+
+def test_a_class_is_no_accessor():
+    text = "class TestA:\n    x = 1\n@TestA.setter\nclass TestA:\n    x = 2\n"
+    assert [name for name, _ in repeated(ast.parse(text))] == ["TestA"]
+
+
+def test_a_nested_class_knows_an_outer_base():
+    text = (
+        "class Root(TestCase):\n    pass\nclass TestO:\n"
+        "    class Flow(Root):\n        x = 1\n    class Flow(Root):\n        x = 2\n"
+    )
+    assert [name for name, _ in repeated(ast.parse(text))] == ["TestO.Flow"]
 
 
 def test_every_repeated_name_is_listed_once():
