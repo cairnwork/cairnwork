@@ -16,6 +16,7 @@ _ACCESSORS = {"getter", "setter", "deleter"}
 # decorators whose result pytest does not collect: name -> the modules it comes from
 _NO_TEST = {"fixture": {"pytest"}, "overload": {"typing", "typing_extensions"}}
 _WORDS = {"property", *_NO_TEST}
+_DOUBT = (_NAMESPACE | {"__code__", "_pytest"}) - {"setattr"}  # may change them at run time
 
 
 def refuse_repeated(
@@ -97,7 +98,7 @@ class _File:
             for base in self._reached(item):
                 for test in base.body:
                     if isinstance(test, _Def) and test.name.startswith("test"):
-                        found.add((name, "may inherit " + ast.dump(test)))
+                        found.add((name, f"may inherit {base.name}." + ast.dump(test)))
         return found
 
     def is_test(self, item: _Def, owner: ast.ClassDef | None, before: list[_Def]) -> bool:
@@ -222,7 +223,7 @@ def _writes_names(nodes: list[ast.AST]) -> bool:
         elif isinstance(node, ast.Attribute) and not isinstance(node.ctx, ast.Load):
             if node.attr in _WORDS:
                 return True
-        if name.split(".")[0] in _NAMESPACE - {"setattr"}:
+        if not _DOUBT.isdisjoint(name.split(".")):
             return True
     return False
 
@@ -243,7 +244,7 @@ def _sets_names(nodes: list[ast.AST]) -> bool:
 
 def _named(node: ast.AST) -> str:
     """The name a node reads, writes or spells in a string; empty for none."""
-    for field in ("id", "attr", "name", "value"):
+    for field in ("id", "attr", "name", "module", "value"):
         if isinstance(name := getattr(node, field, None), str):
             return name
     return ""
