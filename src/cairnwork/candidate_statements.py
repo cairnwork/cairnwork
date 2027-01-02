@@ -15,13 +15,13 @@ early return before it), and base machinery reached through aliases, registries 
 not hot; broader lexical matching raised hot statements in real signalling files, so these are
 left to the blackbox and verifier checks.
 Exact names (#1779): vars, globals, locals, exec, eval, compile, breakpoint, marshal and pickle
-are matched as whole words, not as substrings. An identifier (name, attribute, def, argument,
-import name) is split into snake_case and camelCase words and hits when any word is one of them
+are matched as whole words, not as substrings. An identifier (name, attribute, def, argument or
+import) is split into snake_case and camelCase words and hits when any word is one of them
 (``subprocess_exec``, ``compile_command``); ``evaluate``, ``executor`` and ``compiled`` do not. An
 attribute with such a word hits whatever its receiver is, except the fixed pairs in ``SAFE_ATTRS``
 (``re.compile``) when the file imports the module plainly, never rebinds that name, and the change
 adds no module of that name. A string hits when a component split on any non-identifier character
-is one of the words. Every other word keeps the substring match.
+is a word. ``import_path`` hits only whole (#2342). Every other word keeps the substring match.
 """
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ _PARSE_ERRORS = (SyntaxError, ValueError, UnicodeError, RecursionError, MemoryEr
 
 Key = tuple[str, str]
 _EXACT = frozenset(
-    {"vars", "globals", "locals", "exec", "eval", "compile", "breakpoint", "marshal", "pickle"}
+    "vars globals locals exec eval compile breakpoint marshal pickle import_path".split()
 )
 
 
@@ -280,7 +280,7 @@ def _hit(node: ast.AST, words: _Words) -> bool:
 
 
 def _word_hit(identifier: str, exact: frozenset[str]) -> bool:
-    return any(word.lower() in exact for word in _WORD_RE.findall(identifier))
+    return identifier in exact or any(w.lower() in exact for w in _WORD_RE.findall(identifier))
 
 
 def _string_hit(value: str | bytes, exact: frozenset[str]) -> bool:
