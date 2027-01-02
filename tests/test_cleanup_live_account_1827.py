@@ -4,6 +4,7 @@ account's run root count; a sweep that is not clean never yields "done" on eithe
 
 import contextlib
 import os
+import secrets
 import subprocess
 import sys
 import time
@@ -20,7 +21,7 @@ from cairnwork.confined import Sweep
 from cairnwork.intake import Intake
 from cairnwork.verifier_account import VerifierAccount
 
-AID = "a0123456789abcdef"
+AID = "a" + secrets.token_hex(8)  # its own: the sweep reads every process of this user
 USER = "cwacct1827"
 UID = 4242
 

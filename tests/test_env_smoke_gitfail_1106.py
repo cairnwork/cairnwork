@@ -5,6 +5,7 @@ import subprocess
 
 import pytest
 
+from cairnwork.gitversion import require_no_lazy_fetch
 from scripts import env_smoke
 from scripts.env_smoke import _mirror_multi_branch_reason
 
@@ -52,6 +53,8 @@ def test_git_config_error_exit_is_refused(repo, monkeypatch, code):
 
 
 def test_git_not_runnable_is_refused(repo, monkeypatch):
+    require_no_lazy_fetch()  # cached: let the real git answer before the fake does (#1788)
+
     def boom(args, **kwargs):
         raise FileNotFoundError("git")
 

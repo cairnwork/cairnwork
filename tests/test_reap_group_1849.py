@@ -3,6 +3,7 @@ but the collector itself, so the collector's own exiting children are not counte
 The count formula and the verdict stay as they were; processes outside the group, and any still
 there at the cap, are counted as before; an unreadable group lookup means no wait (fail closed)."""
 
+import secrets
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -306,7 +307,7 @@ def test_reap_gets_the_collectors_group_from_execute_and_the_flag_is_on(monkeypa
     monkeypatch.setattr(confined.subprocess, "Popen", Spy)
     account = SimpleNamespace(wrap=lambda argv, profile, env: argv, reap=reap)
     (tmp_path / "p").write_text("")
-    env = {confined.RUN_TOKEN_VAR: "t", "PATH": "/usr/bin:/bin"}
+    env = {confined.RUN_TOKEN_VAR: secrets.token_hex(16), "PATH": "/usr/bin:/bin"}
     ve._execute(
         ["/usr/bin/true"], tmp_path / "p", str(tmp_path), env, 20, tmp_path / "log", account, None
     )
