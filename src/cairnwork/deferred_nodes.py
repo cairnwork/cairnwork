@@ -31,16 +31,16 @@ own decorators read by name, in turn. So whatever in the file runs at import or 
 changes every test (#979 r3, by construction). A class pytest does not collect keeps only its
 own decorators (#925: removing a class-level skip changes them all).
 
-``hidden_tests`` (#925): what may give pytest a test that is not read above, at module level or
-in a class body, inside a block (``if``, ``try``, ``with``, a loop) or not: a ``test*`` function
-or ``Test*`` class in a block or nested in a class, and a ``test*``/``Test*`` name bound another
-way (assignment, walrus, loop, ``with`` or ``match`` target, ``from x import test_y``, a
-``TestCase`` imported relatively or from a module whose top-level name is a file stem or a
-directory anywhere in the test commit's tree, see ``local_names``; an imported ``TestCase`` or
-helper whose name anything else in the file also binds), unless the value is a
-literal, a star import, and a function or class that declares a ``test*`` name ``global``.
-new_tests refuses a test commit that changes one. Names set at run time (``setattr``,
-``globals()``) are not seen.
+``hidden_tests`` (#925): what may give pytest a test not read above, at module level or in a class
+body, in a block (``if``, ``try``, ``with``, a loop) or not: a ``test*`` function or ``Test*`` class
+in a block or nested in a class; a ``test*``/``Test*`` name bound another way (assignment, walrus,
+loop, ``with`` or ``match`` target, import) unless the value is a literal; a star import; a function
+or class declaring a ``test*`` name ``global``. An imported ``TestCase``, ``TestClient`` or
+``TestReport`` counts unless its import is exempt (``exempt_names``: absolute, top-level module not
+in ``local_names``, the test commit tree's directory, importable file and suffix-less names) and
+nothing else binds the name (``bound_otherwise``). new_tests refuses a test commit that changes one.
+This reads only this file's AST: it does not execute it or read imported modules, run-time namespace
+writes (``setattr``, ``globals()``) or pytest config.
 """
 
 from __future__ import annotations
@@ -99,13 +99,13 @@ def test_functions(tree: ast.Module) -> tuple[dict[str, str], frozenset[str]]:
                     for n, b in tests.items()
                 }
                 functions.update({f"{node.name}::{n}": body for n, body in tests.items()})
-                if blocked:
+                if blocked > 1:
                     uncollected.add(node.name)
             _nested_members(node, node.name, functions, reach, classes, external)
     return functions, frozenset(uncollected)
 
 
-_Class = tuple[dict[str, str], bool, bool, str]
+_Class = tuple[dict[str, str], int, bool, str]
 
 
 def _members(
@@ -115,8 +115,8 @@ def _members(
     aliases: dict[str, str] | None = None,
     external: frozenset[str] = frozenset(),
 ) -> _Class:
-    """A class's methods, its own first, then every base's that it does not define; and whether
-    it has an ``__init__`` or ``__new__`` (its own or a base's); and whether it is a TestCase
+    """A class's methods, its own first, then every base's that it does not define; its flag for
+    ``__init__``/``__new__``: 0 none, 1 guessed from an imported base, 2 known; if it is a TestCase
     subclass (a base named ``*TestCase``, or an earlier class that is one); and its marks: the
     class less its ``test*`` methods, with what it reads in turn, so each base class defined
     earlier in the file too (pytest applies their marks along the MRO, #925, #968, #979)."""
@@ -125,7 +125,7 @@ def _members(
         for item in node.body
         if isinstance(item, _DEFS)
     }
-    blocked, case, own = bool(_NOT_COLLECTED & methods.keys()), False, set(methods)
+    blocked, case, own = 2 * bool(_NOT_COLLECTED & methods.keys()), False, set(methods)
     marks = reach([_shell(node)])  # decorators, bases, keywords, every statement but its tests
     for base in node.bases:
         last = _base_name(base)
@@ -134,17 +134,17 @@ def _members(
         target = (aliases or {}).get(target, target)
         if target in classes:
             inherited, base_blocked, base_case, _ = classes[target]  # its marks: reach follows it
-            blocked, case = blocked or base_blocked, case or base_case
+            blocked, case = max(blocked, base_blocked), case or base_case
             for name, body in inherited.items():  # every base's: the MRO may pick a later one's
                 if name not in own:  # (#1009); a change to any of them reads as a change
                     methods[name] = _digest(methods.get(name, "") + body)  # bounded per level
         elif target == "object" and reach.plain_object:
             continue  # the builtin: no tests and no flags from any earlier class (#2215)
         elif target and not target.endswith("TestCase"):
-            # An unresolved or ambiguous base may name any earlier same-file class. An imported-only
-            # base is not one of them, so it pulls in no methods; its flags stay unknown (#1833).
+            # An unresolved base may be any earlier class. An imported one adds no method (#1833)
+            # and only a guessed flag: it keeps the ids as they were but refuses nothing (#2330).
             for inherited, base_blocked, base_case, _ in classes.values():
-                blocked = blocked or base_blocked
+                blocked = max(blocked, min(base_blocked, 1) if target in external else base_blocked)
                 case = case or base_case
                 for name, body in inherited.items():
                     if name not in own and target not in external:

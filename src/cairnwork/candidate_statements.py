@@ -21,7 +21,7 @@ import name) is split into snake_case and camelCase words and hits when any word
 attribute with such a word hits whatever its receiver is, except the fixed pairs in ``SAFE_ATTRS``
 (``re.compile``) when the file imports the module plainly, never rebinds that name, and the change
 adds no module of that name. A string hits when a component split on any non-identifier character
-is one of the words. Every other word keeps the substring match.
+is one of the words. Others match by substring, ignoring a trailing ``import_paths`` (#2342).
 """
 
 from __future__ import annotations
@@ -258,8 +258,13 @@ def _names(node: ast.AST) -> set[str]:
     return found
 
 
+# ``import_paths`` after no letter or digit. Known false refusal: right after an escaped newline
+# the ``n`` counts as a letter.
+_CONFIG_KEY = re.compile(r"(?<![^\W_])import_paths\b")
+
+
 def _has_word(text: str, words: tuple[bytes, ...]) -> bool:
-    raw = text.encode("utf-8", "surrogatepass")
+    raw = _CONFIG_KEY.sub(" ", text).encode("utf-8", "surrogatepass")
     return any(word in raw for word in words)
 
 
@@ -268,6 +273,8 @@ def _hit(node: ast.AST, words: _Words) -> bool:
     if _has_word(ast.unparse(node), words.sub):
         return True
     for sub in ast.walk(node):
+        if isinstance(sub, ast.Subscript) and _sliced_literal_hit(sub.value, words.sub):
+            return True
         if isinstance(sub, ast.Constant):
             if isinstance(sub.value, (str, bytes)) and _string_hit(sub.value, words.exact):
                 return True
@@ -277,6 +284,18 @@ def _hit(node: ast.AST, words: _Words) -> bool:
         elif any(_word_hit(name, words.exact) for name in _identifiers(sub)):
             return True
     return False
+
+
+def _sliced_literal_hit(value: ast.expr, words: tuple[bytes, ...]) -> bool:
+    """A literal that is subscripted directly (``'x.import_paths'[:-1]``) can cut the config key
+    down to another name, so its text is matched without dropping ``import_paths``."""
+    if not (
+        isinstance(value, ast.JoinedStr)
+        or (isinstance(value, ast.Constant) and isinstance(value.value, (str, bytes)))
+    ):
+        return False
+    raw = ast.unparse(value).encode("utf-8", "surrogatepass")
+    return any(word in raw for word in words)
 
 
 def _word_hit(identifier: str, exact: frozenset[str]) -> bool:

@@ -165,6 +165,8 @@ class Guard:
         # what the last freeze could not guarantee: ("passes", n) when the family was still
         # growing after n looks, ("sigstop", pid, errno) for a member that could not be stopped
         self.freeze_gaps: list[tuple] = []
+        self.blind_looks = 0  # looks that could not read the table or the start times: nobody
+        # was remembered
 
     def adopt(self, pid: int) -> None:
         """Remember a detached process of this test; only one that started after the test began
@@ -176,8 +178,10 @@ class Guard:
     def _look(self) -> dict[int, tuple[int, int]]:
         """Read the table and remember who is below this process right now: a descendant whose
         parent is later killed is reparented to launchd and no longer shows as one."""
+        self.blind_looks += 1  # until both are read
         table = _table()
         self._now = _starts()
+        self.blind_looks -= bool(self._now)
         for pid in _descendants(table):
             if pid in self._now:
                 self.lineage[pid] = self._now[pid]
@@ -187,6 +191,16 @@ class Guard:
         reaped = {p.pid for p in self.started if p.pid in table and p.poll() is not None}
         same = {p for p, start in self.lineage.items() if self._now.get(p) == start}
         return (_descendants(table) | same) - reaped
+
+    def _known(self, pid) -> str:
+        """What a refusal rests on, for the message only (#1939)."""
+        if not isinstance(pid, int):
+            return ""
+        return (
+            f" [seen below this test with start {self.lineage.get(pid)}, start now"
+            f" {self._now.get(pid)}; looks that read nothing: {self.blind_looks};"
+            f" last freeze: {self.freeze_gaps or 'complete or none'}]"
+        )
 
     def _live_started(self) -> set[int]:
         """Pids of recorded children that are still unreaped (their number is still theirs)."""
@@ -241,7 +255,8 @@ class Guard:
             if sig == signal.SIGKILL and isinstance(pid, int) and pid in self._live_started():
                 self._freeze(pid, stopped)
             if sig != 0 and (not isinstance(pid, int) or pid <= 1 or not self._mine(pid)):
-                raise KillGuardError(f"test signalled pid {pid!r} (signal {sig}): not its own")
+                why = self._known(pid)
+                raise KillGuardError(f"test signalled pid {pid!r} (signal {sig}): not its own{why}")
             sent = True  # from here the signal is delivered (or raises): pid is not resumed
             return self.real_kill(pid, sig)
         finally:

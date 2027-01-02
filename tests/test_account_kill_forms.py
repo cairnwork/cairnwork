@@ -3,6 +3,7 @@
 import subprocess
 import time
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -45,10 +46,35 @@ def test_a_kill_that_refuses_the_plain_form_gets_the_other_one(monkeypatch):
     assert kills[1][kills[1].index("--") + 1] == "/usr/bin/bwrap"
 
 
-@pytest.mark.parametrize("platform", ["linux", "darwin"])
-def test_the_plain_form_is_first_and_enough_where_it_works(monkeypatch, platform):
+@pytest.mark.parametrize(("platform", "tries"), [("linux", 2), ("darwin", 1)])
+def test_the_plain_form_is_first_and_enough_where_it_works(monkeypatch, platform, tries):
     left, kills = kill_all(monkeypatch, platform, [PLAIN])
-    assert left == 0 and [k[-3:] for k in kills] == [PLAIN]
+    assert left == 0 and kills[0][-3:] == PLAIN and len(kills) == tries
+
+
+@pytest.mark.parametrize(
+    ("late", "attempts", "left", "tries"),
+    [
+        ((), 5, 0, 2),  # both forms ran
+        ((1,), 5, 0, 4),  # the other form passed its limit once: it has to run
+        ((1, 3), 5, -1, 5),  # it never ran to its end: unknown, not zero
+        ((), 1, -1, 1),
+    ],
+)
+def test_nothing_listed_is_not_enough_until_every_form_ran(
+    monkeypatch, late, attempts, left, tries
+):
+    kill_all(monkeypatch, "linux", [PLAIN])  # sets the stand-ins; nothing is listed
+    kills: list[Any] = []
+
+    def run(argv, **kwargs):
+        kills.append(argv)
+        if len(kills) - 1 in late:
+            raise subprocess.TimeoutExpired(argv, 1)
+
+    monkeypatch.setattr(VerifierAccount, "_list", lambda self, deadline, attempts: [])
+    monkeypatch.setattr(verifier_account.subprocess, "run", run)
+    assert VerifierAccount(user="x").kill_all(attempts) == left and len(kills) == tries
 
 
 def test_a_process_no_form_ends_is_reported(monkeypatch):

@@ -51,7 +51,8 @@ def test_a_real_account_still_gets_the_kill(monkeypatch, calls):
         verifier_account.pwd, "getpwnam", lambda _u: SimpleNamespace(pw_uid=os.getuid() + 7)
     )
     assert VerifierAccount(user="other")._kill_until_clean(3, time.monotonic() + 30) == 0
-    assert len(calls) == 1 and "-9" in calls[0][0]
+    assert len(calls) == 1 + sys.platform.startswith("linux")  # both forms of the kill
+    assert all("-9" in call[0] for call in calls)
 
 
 @pytest.mark.parametrize("group", [0, 1, -1, os.getpgrp()])

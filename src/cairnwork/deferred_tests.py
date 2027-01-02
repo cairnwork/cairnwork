@@ -176,16 +176,15 @@ def new_tests(repo: Path, base: str, test_commit: str, paths: tuple[str, ...]) -
     that already failed on the base for another reason (e.g. the environment).
 
     Top-level ``test*`` functions and ``test*`` methods of top-level ``Test*`` and TestCase-subclass
-    classes, including
-    those a class inherits from one defined earlier in the file (deferred_nodes.py), compared by
-    AST (decorators included, line numbers not). A new or changed test in a class pytest does not
-    collect (an ``__init__`` or ``__new__``) is refused, DEFERRED_TESTS_NOT_COLLECTED: no verifier
-    can run it (#660). Not seen: tests changed only through a fixture, helper or module constant,
-    classes inherited from another module (deferred_opaque, #1878), custom
-    python_functions/python_classes. Such a test commit is refused (no teeth found, or the base
-    run's DEFERRED_TESTS_NOT_RUN) when the file has no other new test; one beside a visible new
-    test is not. A changed test inside a module-level
-    block or a nested test class is refused, DEFERRED_TESTS_UNREADABLE (#925)."""
+    classes, including those a class inherits from one defined earlier in the file
+    (deferred_nodes.py), compared by AST (decorators included, line numbers not). A new or changed
+    test in a class pytest does not collect (an ``__init__`` or ``__new__``) is refused,
+    DEFERRED_TESTS_NOT_COLLECTED: no verifier can run it (#660). Not seen: tests changed only
+    through a fixture, helper or module constant, classes inherited from another module
+    (deferred_opaque, #1878), custom python_functions/python_classes. Such a test commit is refused
+    (no teeth found, or the base run's DEFERRED_TESTS_NOT_RUN) when the file has no other new test;
+    one beside a visible new test is not. A changed test inside a module-level block or a nested
+    test class is refused, DEFERRED_TESTS_UNREADABLE (#925)."""
     found, local = set(), local_names(repo, test_commit)  # #925
     for path in paths:
         if not path.endswith(".py"):
@@ -199,7 +198,8 @@ def new_tests(repo: Path, base: str, test_commit: str, paths: tuple[str, ...]) -
                 "DEFERRED_TESTS_UNREADABLE",
                 f"{path}: a test inside a module-level if/try/with/loop block, a nested test class,"
                 " a star import, a class-level global, a rebound test name or an imported"
-                " TestCase (local, renamed or relative) changed; Cairnwork cannot tell which tests"
+                " TestCase, TestClient or TestReport (local, renamed or relative, or its name also"
+                " bound another way in the same file) changed; Cairnwork cannot tell which tests"
                 " it adds. Define it with a top-level def test_* or in a top-level Test* class",
             )
         deferred_attached.refuse_attached(path, tree, old)  # #994
